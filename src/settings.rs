@@ -561,6 +561,7 @@ pub enum Field {
     FadedGroupsVisible,
     TabsStyle,
     LabelMode,
+    ShowItemCounts,
     /// (virtual) `ScrollbarMode == 1`.
     HideScrollbars,
     InheritViewFromParent,
@@ -675,6 +676,7 @@ impl Settings {
             FadedGroupsVisible => b(layout_flags().any_group_faded),
             TabsStyle => self.tabs_style as i64,
             LabelMode => self.label_mode as i64,
+            ShowItemCounts => b(self.show_item_counts),
             HideScrollbars => b(self.scrollbar_mode == 1),
             InheritViewFromParent => b(self.folder_portals_inherit_view),
             ShowInTaskbar => b(self.show_in_taskbar),
@@ -779,6 +781,7 @@ impl Settings {
             FadedGroupsVisible | PeekWinSpaceNote | PeekToggleFallback | PeekHoldFallback | PeekHookFailed => {},
             TabsStyle => self.tabs_style = v.clamp(0, 3) as u32,
             LabelMode => self.label_mode = v.clamp(0, 2) as u32,
+            ShowItemCounts => self.show_item_counts = on,
             HideScrollbars => self.scrollbar_mode = if on { 1 } else { 0 },
             InheritViewFromParent => self.folder_portals_inherit_view = on,
             ShowInTaskbar => self.show_in_taskbar = on,

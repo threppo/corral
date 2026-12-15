@@ -368,6 +368,7 @@ pub fn content(page: Page) -> PageContent {
             master: None,
             sections: vec![
                 sec("Background", vec![
+                    Row::new(RowKind::Navigate, "Look presets", Some("Apply a curated glass, minimal, or high-legibility look in one click.")),
                     Row::new(RowKind::Color, "Color", Some("Behind the icons and the titlebar.")),
                     Row::new(RowKind::ValueSlider, "See-through", Some("How much of the wallpaper shows through.")),
                     Row::new(RowKind::ValueSlider, "Blur", Some("Softens the wallpaper behind Corrals. Also used by Camouflage.")),
@@ -378,6 +379,7 @@ pub fn content(page: Page) -> PageContent {
                     Row::new(RowKind::Segmented, "Show the titlebar", Some("On hover keeps the desktop calmer.")).b(Field::LabelMode).choices(&[("Always",2),("On hover",1),("Never",0)]),
                     Row::new(RowKind::Color, "Text color", Some("Auto picks light or dark text for contrast.")),
                     Row::new(RowKind::Segmented, "Titlebar shade", Some("Darken the titlebar so the name stands out.")).choices(&[("None",0),("Dark",1),("Darker",2)]),
+                    Row::new(RowKind::Toggle, "Show item counts", Some("Show how many items or tasks are inside each Corral.")).b(Field::ShowItemCounts),
                 ]),
                 sec("Icons", vec![
                     Row::new(RowKind::Segmented, "Camouflage", Some("Override Camouflage for this Corral.")).choices(&[("Like all Corrals",0),("On",1),("Off",2)]),

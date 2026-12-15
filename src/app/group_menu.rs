@@ -675,27 +675,64 @@ impl App {
                 append_entries(view_menu, &view_menu_entries(&view));
                 let _ = AppendMenuW(menu, MF_POPUP, view_menu.0 as usize, w!("&View"));
             }
-            if let Ok(sort) = CreatePopupMenu() {
-                let _ = AppendMenuW(sort, MF_STRING, BASE + SORT_NONE as usize, w!("None"));
-                let _ = AppendMenuW(sort, MF_SEPARATOR, 0, PCWSTR::null());
-                for (offset, label) in [(SORT_NAME, w!("Name")), (SORT_SIZE, w!("Size")), (SORT_TYPE, w!("Item type")), (SORT_MODIFIED, w!("Date modified")), (SORT_CREATED, w!("Date created"))] {
-                    let _ = AppendMenuW(sort, MF_STRING, BASE + offset as usize, label);
-                }
-                if method != sorting::METHOD_NONE {
+            if !matches!(group.content, GroupContent::Notes { .. }) {
+                if let Ok(sort) = CreatePopupMenu() {
+                    let _ = AppendMenuW(sort, MF_STRING, BASE + SORT_NONE as usize, w!("None"));
                     let _ = AppendMenuW(sort, MF_SEPARATOR, 0, PCWSTR::null());
-                    let _ = AppendMenuW(sort, MF_STRING, REVERSE_ID, w!("Reverse order"));
-                    if flags & sorting::FLAG_REVERSE != 0 {
-                        CheckMenuItem(sort, REVERSE_ID as u32, (MF_BYCOMMAND | MF_CHECKED).0);
+                    for (offset, label) in [(SORT_NAME, w!("Name")), (SORT_SIZE, w!("Size")), (SORT_TYPE, w!("Item type")), (SORT_MODIFIED, w!("Date modified")), (SORT_CREATED, w!("Date created"))] {
+                        let _ = AppendMenuW(sort, MF_STRING, BASE + offset as usize, label);
                     }
+                    if method != sorting::METHOD_NONE {
+                        let _ = AppendMenuW(sort, MF_SEPARATOR, 0, PCWSTR::null());
+                        let _ = AppendMenuW(sort, MF_STRING, REVERSE_ID, w!("Reverse order"));
+                        if flags & sorting::FLAG_REVERSE != 0 {
+                            CheckMenuItem(sort, REVERSE_ID as u32, (MF_BYCOMMAND | MF_CHECKED).0);
+                        }
+                    }
+                    // radio on the current method (None while not maintained)
+                    let shown = if flags & sorting::FLAG_NOT_MAINTAINED != 0 { sorting::METHOD_NONE } else { method };
+                    if let Some(offset) = SORT_COMMANDS.iter().find(|(_, method)| *method == shown).map(|(command, _)| *command) {
+                        let item = (BASE + offset as usize) as u32;
+                        let _ = CheckMenuRadioItem(sort, item, item, item, MF_BYCOMMAND.0);
+                    }
+                    let _ = AppendMenuW(menu, MF_POPUP, sort.0 as usize, w!("S&ort by"));
                 }
-                // radio on the current method (None while not maintained)
-                let shown = if flags & sorting::FLAG_NOT_MAINTAINED != 0 { sorting::METHOD_NONE } else { method };
-                if let Some(offset) = SORT_COMMANDS.iter().find(|(_, method)| *method == shown).map(|(command, _)| *command) {
-                    let item = (BASE + offset as usize) as u32;
-                    let _ = CheckMenuRadioItem(sort, item, item, item, MF_BYCOMMAND.0);
-                }
-                let _ = AppendMenuW(menu, MF_POPUP, sort.0 as usize, w!("S&ort by"));
             }
+            self.append_look_and_title_menu(menu, id);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CONFIGURE_ID, w!("Configure Corral..."));
+            crate::app_icon::set_menu_item_icon(menu, CONFIGURE_ID as u32, self.group_dpi(id));
+            let _ = SetForegroundWindow(owner);
+            // QA hook: the CORRAL_QA_PORTAL_MENU queue answers this menu too (hex ids)
+            let choice = match qa_portal_menu_choice() {
+                Some(answer) => answer as usize,
+                None => TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.0, screen.1, 0, owner, None).0 as usize,
+            };
+            let _ = DestroyMenu(menu);
+            (choice, tab_members)
+        };
+        log(&format!("group {id}: title menu choice {choice:#x}"));
+        if self.column_command(id, choice as u32) { return; }
+        if self.tab_menu_command(id, choice, &tab_members) { return }
+        if self.handle_look_and_title_command(id, choice) { return }
+        match choice {
+            RENAME_ID => self.begin_naming(id),
+            FIND_ID => self.open_group_search(id),
+            CONFIGURE_ID => self.open_settings_window(),
+            REVERSE_ID => self.set_group_sort(id, None, sorting::FLAG_REVERSE),
+            c if c.checked_sub(BASE).and_then(|id| sort_method_for_command(id as u32)).is_some() => {
+                if let Some(method) = sort_method_for_command((c - BASE) as u32) {
+                    self.set_group_sort(id, Some(method), 0);
+                }
+            }
+            c if c > BASE => self.view_command(id, (c - BASE) as u32),
+            _ => {}
+        }
+    }
+
+    /// Shared Title icon, Show item counts, and Look presets menu entries for Corrals and Folder Gates.
+    pub(super) fn append_look_and_title_menu(&self, menu: HMENU, id: u64) {
+        unsafe {
             if let Ok(glyph_menu) = CreatePopupMenu() {
                 let current_glyph = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| g.icon_glyph.as_deref());
                 let _ = AppendMenuW(glyph_menu, MF_STRING, CMD_GLYPH_NONE, w!("None"));
@@ -727,47 +764,36 @@ impl App {
                 }
                 let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, w!("Look &presets"));
             }
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, CONFIGURE_ID, w!("Configure Corral..."));
-            crate::app_icon::set_menu_item_icon(menu, CONFIGURE_ID as u32, self.group_dpi(id));
-            let _ = SetForegroundWindow(owner);
-            // QA hook: the CORRAL_QA_PORTAL_MENU queue answers this menu too (hex ids)
-            let choice = match qa_portal_menu_choice() {
-                Some(answer) => answer as usize,
-                None => TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.0, screen.1, 0, owner, None).0 as usize,
-            };
-            let _ = DestroyMenu(menu);
-            (choice, tab_members)
-        };
-        log(&format!("group {id}: title menu choice {choice:#x}"));
-        if self.column_command(id, choice as u32) { return; }
-        if self.tab_menu_command(id, choice, &tab_members) { return }
+        }
+    }
+
+    /// Handle commands appended by [`App::append_look_and_title_menu`]. Returns `true` if handled.
+    pub(super) fn handle_look_and_title_command(&mut self, id: u64, choice: usize) -> bool {
         match choice {
-            RENAME_ID => self.begin_naming(id),
-            FIND_ID => self.open_group_search(id),
-            CONFIGURE_ID => self.open_settings_window(),
             CMD_SHOW_COUNTS => {
                 self.persist_setting(|s| s.show_item_counts = !s.show_item_counts);
                 self.refresh_all();
+                true
             }
-            CMD_GLYPH_NONE => self.set_group_glyph(id, None),
+            CMD_GLYPH_NONE => {
+                self.set_group_glyph(id, None);
+                true
+            }
             c if (CMD_GLYPH_FIRST..CMD_GLYPH_FIRST + crate::look_presets::TITLE_GLYPHS.len()).contains(&c) => {
                 let (key, _, _) = crate::look_presets::TITLE_GLYPHS[c - CMD_GLYPH_FIRST];
                 self.set_group_glyph(id, Some(key.to_string()));
+                true
             }
             c if (CMD_PRESET_FIRST..CMD_PRESET_FIRST + crate::look_presets::LookPreset::ALL.len()).contains(&c) => {
                 let preset = crate::look_presets::LookPreset::ALL[c - CMD_PRESET_FIRST];
                 self.apply_look_preset(preset);
+                true
             }
-            CMD_PRESET_REVERT => self.revert_look_preset(),
-            REVERSE_ID => self.set_group_sort(id, None, sorting::FLAG_REVERSE),
-            c if c.checked_sub(BASE).and_then(|id| sort_method_for_command(id as u32)).is_some() => {
-                if let Some(method) = sort_method_for_command((c - BASE) as u32) {
-                    self.set_group_sort(id, Some(method), 0);
-                }
+            CMD_PRESET_REVERT => {
+                self.revert_look_preset();
+                true
             }
-            c if c > BASE => self.view_command(id, (c - BASE) as u32),
-            _ => {}
+            _ => false,
         }
     }
 

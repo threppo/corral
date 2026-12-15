@@ -20,13 +20,19 @@ use super::{App, EM_SETSEL, Item, log, scale};
 use super::input::naming_proc;
 use super::selection;
 
-/// Corral's own entries appended to the desktop background menu (above the shell id range).
+/// Corral's own entries appended to the desktop background / item menus (above the shell id range).
 const MENU_REFRESH: u32 = 0x9001;
 const MENU_CONFIGURE: u32 = 0x9002;
 const MENU_EXIT: u32 = 0x9003;
 const MENU_PASTE: u32 = 0x9004;
 const MENU_ROUND_UP_DECIDE: u32 = 0x9005;
 const MENU_PASTE_LINK: u32 = 0x9006;
+const MENU_QUICK_LOOK: u32 = 0x9007;
+const MENU_PIN_TO_TOP: u32 = 0x9008;
+const MENU_FIND: u32 = 0x9009;
+const MENU_NEW_NOTE: u32 = 0x900A;
+const MENU_PRESET_FIRST: u32 = 0x9010;
+const MENU_PRESET_REVERT: u32 = 0x901F;
 
 pub(super) const GATE_NEW_RENAME_TIMER: usize = 0x4780_0000;
 const GATE_NEW_RENAME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -325,12 +331,39 @@ impl App {
                 return;
             }
         };
-        // Icons the user placed by hand can be handed back to Round-up (round-up-spec 3).
+        // Corral-owned actions appended after the shell verbs: Quick Look, Pin to top, and Round-up.
+        let home_group = self.groups.iter().find(|g| g.hwnd == owner).map(|g| g.id);
+        let single = names.len() == 1;
+        let can_pin = single
+            && !self.layout.desktop_locked
+            && home_group.is_some_and(|gid| {
+                self.layout
+                    .groups
+                    .iter()
+                    .any(|g| g.id == gid && !matches!(g.content, GroupContent::Notes { .. }))
+            });
+        let is_pinned = can_pin
+            && home_group.is_some_and(|gid| {
+                self.layout
+                    .groups
+                    .iter()
+                    .find(|g| g.id == gid)
+                    .is_some_and(|g| g.is_pinned(&names[0]))
+            });
         let any_manual = names.iter().any(|n| self.layout.is_manual(n));
-        if any_manual {
+        if single || can_pin || any_manual {
             unsafe {
                 let _ = AppendMenuW(menu.hmenu(), MF_SEPARATOR, 0, PCWSTR::null());
-                let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_ROUND_UP_DECIDE as usize, w!("Let Round-up decide"));
+                if single {
+                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_QUICK_LOOK as usize, w!("Quick Look\tSpace"));
+                }
+                if can_pin {
+                    let label = if is_pinned { w!("Unpin from top\tCtrl+P") } else { w!("Pin to top\tCtrl+P") };
+                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_PIN_TO_TOP as usize, label);
+                }
+                if any_manual {
+                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_ROUND_UP_DECIDE as usize, w!("Let Round-up decide"));
+                }
             }
         }
         let screen = self.to_screen(client_point);
@@ -338,6 +371,17 @@ impl App {
             // The modal menu pumps messages: geometry can change while it is open.
             let covered = self.covered_loose_set();
             if names.iter().any(|n| !self.name_actionable_in(n, &covered)) { return; }
+            if single && id == MENU_QUICK_LOOK {
+                let gate = self.gate_of_group(home_group);
+                self.open_quick_look(home_group, gate, &names[0]);
+                return;
+            }
+            if can_pin && id == MENU_PIN_TO_TOP {
+                if let Some(gid) = home_group {
+                    self.toggle_pin_item(gid, &names[0]);
+                }
+                return;
+            }
             if any_manual && id == MENU_ROUND_UP_DECIDE {
                 self.let_round_up_decide(&names);
                 return;
@@ -563,6 +607,25 @@ impl App {
             let _ = InsertMenuW(hmenu, 2, MF_BYPOSITION | paste_flags, MENU_PASTE as usize, w!("Paste"));
             let _ = InsertMenuW(hmenu, 3, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_FIND as usize, w!("Find anything...\tCtrl+Alt+F"));
+            if target.is_none() && !self.settings.disabled && !self.layout.desktop_locked {
+                let _ = AppendMenuW(hmenu, MF_STRING, MENU_NEW_NOTE as usize, w!("New Note Corral"));
+            }
+            if let Ok(preset_menu) = CreatePopupMenu() {
+                for (i, preset) in crate::look_presets::LookPreset::ALL.iter().enumerate() {
+                    let _ = AppendMenuW(
+                        preset_menu,
+                        MF_STRING,
+                        (MENU_PRESET_FIRST + i as u32) as usize,
+                        &HSTRING::from(preset.label()),
+                    );
+                }
+                if self.previous_look_settings.is_some() {
+                    let _ = AppendMenuW(preset_menu, MF_SEPARATOR, 0, PCWSTR::null());
+                    let _ = AppendMenuW(preset_menu, MF_STRING, MENU_PRESET_REVERT as usize, w!("Revert last preset"));
+                }
+                let _ = AppendMenuW(hmenu, MF_POPUP, preset_menu.0 as usize, w!("Look presets"));
+            }
             let _ = AppendMenuW(hmenu, MF_STRING, MENU_CONFIGURE as usize, w!("Configure Corral"));
             crate::app_icon::set_menu_item_icon(hmenu, MENU_CONFIGURE as u32, windows::Win32::UI::HiDpi::GetDpiForWindow(owner));
             let _ = AppendMenuW(hmenu, MF_STRING, MENU_EXIT as usize, w!("Exit Corral"));
@@ -571,6 +634,13 @@ impl App {
         match Self::track(&menu, owner, screen) {
             Some(MENU_REFRESH) => self.schedule_item_reload(),
             Some(MENU_PASTE) => self.paste_files(target, Some(screen)),
+            Some(MENU_FIND) => self.open_find_overlay(None),
+            Some(MENU_NEW_NOTE) => self.create_note_corral_quick(),
+            Some(c) if (MENU_PRESET_FIRST..MENU_PRESET_FIRST + crate::look_presets::LookPreset::ALL.len() as u32).contains(&c) => {
+                let preset = crate::look_presets::LookPreset::ALL[(c - MENU_PRESET_FIRST) as usize];
+                self.apply_look_preset(preset);
+            }
+            Some(MENU_PRESET_REVERT) => self.revert_look_preset(),
             Some(MENU_CONFIGURE) => self.open_settings_window(),
             Some(MENU_EXIT) => unsafe { PostQuitMessage(0) },
             Some(id) => {

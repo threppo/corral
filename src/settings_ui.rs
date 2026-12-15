@@ -1209,6 +1209,10 @@ pub enum Hit {
     ShortcutArrows {
         anchor: (i32, i32),
     },
+    /// Personalization -> Look presets picker; menu anchored below that row.
+    LookPresets {
+        anchor: (i32, i32),
+    },
 }
 
 /// A settings value changed by a click or a menu selection.
@@ -1390,6 +1394,11 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
                     }
                     if inside(full) && row.row.text == "Reset all to default" {
                         return Ok(Hit::ResetAppearance);
+                    }
+                    if inside(full) && row.row.text == "Look presets" {
+                        return Ok(Hit::LookPresets {
+                            anchor: (row.x as i32, (row.y + row.h) as i32),
+                        });
                     }
                     if inside(full)
                         && (row.row.text == crate::icon_overlay::LINK_LABEL

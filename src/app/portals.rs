@@ -672,6 +672,8 @@ impl App {
             let tab_members = self.append_tabs_menu(menu, None, id);
             group_menu::append_entries(menu, &group_menu::view_menu_entries(&shared));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            self.append_look_and_title_menu(menu, id);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::FIND as usize, w!("Find...\tCtrl+F"));
             let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::RENAME as usize, w!("Rename Corral"));
             let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize, w!("Configure Corral..."));
@@ -684,6 +686,7 @@ impl App {
         log(&format!("portal {id}: menu choice {choice:#x}"));
         if choice == 0 { return; }
         if self.tab_menu_command(id, choice, tab_members) { return; }
+        if self.handle_look_and_title_command(id, choice) { return; }
         if portal_menu::id::is_gate(choice as u32) {
             self.run_gate_command(id, choice as u32);
         } else if portal_menu::id::is_filter(choice as u32) {
