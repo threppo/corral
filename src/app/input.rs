@@ -2270,7 +2270,7 @@ impl App {
                 } else if self.layout.groups.iter().any(|g| g.id == id && matches!(g.content, crate::model::GroupContent::Notes { .. }))
                     && self.groups[index].body.contains(point.0, point.1)
                 {
-                    if !self.note_hit_checkbox(id, point) {
+                    if !self.note_hit_interactive(id, point) {
                         self.start_note_edit(id);
                     }
                 } else if let Some(name) = self.item_in_group(index, point) {

@@ -8,12 +8,13 @@ use crate::geometry::{Rect, to_px};
 use crate::model::{GroupContent, RollState};
 use crate::render::{Align, Ctx, RectF, Rgba, TextStyle, measure_text};
 use crate::style;
+use std::cell::Cell;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreateSolidBrush, DeleteObject, HBRUSH, HFONT, HGDIOBJ, SetBkColor, SetTextColor,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN,
+    GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -23,9 +24,19 @@ const PAD_X_DIP: i32 = 12;
 const PAD_Y_DIP: i32 = 10;
 const LINE_H_DIP: i32 = 22;
 const CHECK_SZ_DIP: i32 = 14;
+const ADD_BTN_W_DIP: i32 = 96;
+const ADD_BTN_H_DIP: i32 = 24;
+const ADD_BTN_GAP_DIP: i32 = 6;
 const MAX_NOTE_CHARS: usize = 16_384;
+const EM_GETSEL: u32 = 0x00B0;
+const EM_REPLACESEL: u32 = 0x00C2;
 const EM_SETLIMITTEXT: u32 = 0x00C5;
 const SUBCLASS_ID: usize = 0x4E4F_5445;
+
+thread_local! {
+    /// Suppresses the queued `WM_CHAR('\r')` immediately after `SmartEnter` handles `VK_RETURN`.
+    static EAT_NEXT_CR: Cell<bool> = const { Cell::new(false) };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineKind {
@@ -49,6 +60,9 @@ pub(super) struct NoteEditor {
     bg_brush: HBRUSH,
     bg_color: COLORREF,
     fg_color: COLORREF,
+    /// If opened via "+ Add task", holds the unedited pre-filled template so clicking away
+    /// without typing a task discards the blank `- [ ] ` cleanly.
+    prefilled_template: Option<String>,
 }
 
 impl Drop for NoteEditor {
@@ -156,9 +170,92 @@ pub(crate) fn append_todo_template(text: &str) -> String {
 }
 
 /// Total rendered content height of `text` inside a Note Corral body, in physical pixels.
+/// Includes the clickable "+ Add task" action pill below the last line.
 pub(crate) fn content_height_px(text: &str, dpi: u32) -> i32 {
-    let lines = parse_lines(text).len().max(1) as i32;
-    to_px(PAD_Y_DIP * 2 + lines * LINE_H_DIP, dpi)
+    let lines = if text.trim().is_empty() { 1 } else { parse_lines(text).len().max(1) } as i32;
+    to_px(PAD_Y_DIP * 2 + lines * LINE_H_DIP + ADD_BTN_GAP_DIP + ADD_BTN_H_DIP, dpi)
+}
+
+/// Body-local rectangle of the clickable "+ Add task" button.
+pub(crate) fn add_task_rect(body: Rect, dpi: u32, scroll_px: i32, text: &str) -> Rect {
+    let pad_x = to_px(PAD_X_DIP, dpi);
+    let pad_y = to_px(PAD_Y_DIP, dpi);
+    let line_h = to_px(LINE_H_DIP, dpi).max(1);
+    let gap = to_px(ADD_BTN_GAP_DIP, dpi);
+    let row_count = if text.trim().is_empty() { 1 } else { parse_lines(text).len().max(1) } as i32;
+    let y0 = body.top + pad_y + row_count * line_h + gap - scroll_px;
+    let x0 = body.left + pad_x;
+    let max_w = (body.width() - pad_x * 2).max(40);
+    let w = to_px(ADD_BTN_W_DIP, dpi).min(max_w);
+    let h = to_px(ADD_BTN_H_DIP, dpi);
+    Rect::new(x0, y0, x0 + w, y0 + h)
+}
+
+/// True when a body-local `point` hits the "+ Add task" button.
+pub(crate) fn hit_add_task(
+    body: Rect,
+    dpi: u32,
+    scroll_px: i32,
+    text: &str,
+    point: (i32, i32),
+) -> bool {
+    body.contains(point.0, point.1) && add_task_rect(body, dpi, scroll_px, text).contains(point.0, point.1)
+}
+
+/// Planned smart-Enter action inside the multiline note editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SmartEnter {
+    /// Normal newline (do not intercept).
+    PassThrough,
+    /// Insert `\r\n` followed by `prefix` (always an unchecked checkbox) at the caret.
+    ContinueTodo { prefix: String },
+    /// Current line is an empty checklist prefix; clear `[line_start..line_end]` to exit checklist mode.
+    ClearEmptyTodo { line_start: usize, line_end: usize },
+}
+
+/// Decide what a plain `Enter` press at UTF-16 offset `caret` inside `utf16` should do.
+pub(crate) fn plan_smart_enter(utf16: &[u16], caret: usize) -> SmartEnter {
+    let caret = caret.min(utf16.len());
+    let mut line_start = caret;
+    while line_start > 0 && utf16[line_start - 1] != b'\n' as u16 {
+        line_start -= 1;
+    }
+    let mut line_end = caret;
+    while line_end < utf16.len() && utf16[line_end] != b'\r' as u16 && utf16[line_end] != b'\n' as u16 {
+        line_end += 1;
+    }
+    let line = String::from_utf16_lossy(&utf16[line_start..line_end]);
+    let indent_bytes = line.len() - line.trim_start().len();
+    let indent = &line[..indent_bytes];
+    let trimmed = &line[indent_bytes..];
+    let (bullet, after_bullet) = if let Some(r) = trimmed.strip_prefix("- ") {
+        ("- ", r)
+    } else if let Some(r) = trimmed.strip_prefix("* ") {
+        ("* ", r)
+    } else {
+        ("", trimmed)
+    };
+    let Some(after_box) = after_bullet
+        .strip_prefix("[ ]")
+        .or_else(|| after_bullet.strip_prefix("[x]"))
+        .or_else(|| after_bullet.strip_prefix("[X]"))
+    else {
+        return SmartEnter::PassThrough;
+    };
+    let rest = after_box.strip_prefix(' ').unwrap_or(after_box);
+    if rest.trim().is_empty() {
+        return SmartEnter::ClearEmptyTodo { line_start, line_end };
+    }
+    let prefix_utf16 = indent.encode_utf16().count()
+        + bullet.encode_utf16().count()
+        + 3 // "[ ]"
+        + usize::from(after_box.starts_with(' '));
+    if caret < line_start + prefix_utf16 {
+        return SmartEnter::PassThrough;
+    }
+    SmartEnter::ContinueTodo {
+        prefix: format!("{indent}{bullet}[ ] "),
+    }
 }
 
 /// Hit-test a body-local point against rendered checkboxes; returns `Some(raw_index)` if hit.
@@ -214,20 +311,21 @@ pub(super) fn draw_notes_body(
                 family: style::FONT,
                 size_px: 12.5 * scale,
                 weight: 400,
-                color: Rgba { a: 145, ..text_color },
+                color: Rgba { a: 150, ..text_color },
                 align: Align::Left,
                 shadow: None,
             };
             ctx.draw_text(
-                "Double-click to write notes or - [ ] checklist items…",
+                "Double-click to write a note",
                 RectF::new(
                     body.left as f32 + pad_x,
                     body.top as f32 + pad_y,
                     (body.right as f32 - pad_x).max(body.left as f32 + pad_x + 1.0),
-                    body.top as f32 + pad_y + line_h * 2.0,
+                    body.top as f32 + pad_y + line_h,
                 ),
                 &hint_style,
             )?;
+            draw_add_task_button(ctx, add_task_rect(body, dpi, scroll_px, text), scale, text_color)?;
             return Ok(());
         }
 
@@ -322,8 +420,33 @@ pub(super) fn draw_notes_body(
                 }
             }
         }
+        let add_btn = add_task_rect(body, dpi, scroll_px, text);
+        if add_btn.bottom >= body.top && add_btn.top <= body.bottom {
+            draw_add_task_button(ctx, add_btn, scale, text_color)?;
+        }
         Ok(())
     })
+}
+
+fn draw_add_task_button(ctx: &Ctx, r: Rect, scale: f32, text_color: Rgba) -> windows::core::Result<()> {
+    let rf = RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
+    let rad = 5.0 * scale;
+    let fill = if text_color.r > 180 {
+        Rgba::new(255, 255, 255, 18)
+    } else {
+        Rgba::new(0, 0, 0, 14)
+    };
+    ctx.fill_rounded_rect(rf, rad, fill)?;
+    ctx.stroke_rounded_rect(rf, rad, (1.0 * scale).max(1.0), Rgba { a: 55, ..text_color })?;
+    let label_style = TextStyle {
+        family: style::FONT,
+        size_px: 12.0 * scale,
+        weight: 500,
+        color: Rgba { a: 205, ..text_color },
+        align: Align::Center,
+        shadow: None,
+    };
+    ctx.draw_text("+  Add task", rf, &label_style)
 }
 
 unsafe extern "system" fn note_edit_subclass(
@@ -334,23 +457,67 @@ unsafe extern "system" fn note_edit_subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
+    let ctrl_down = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+    let shift_down = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+    if matches!(msg, WM_KILLFOCUS | WM_DESTROY) {
+        EAT_NEXT_CR.with(|c| c.set(false));
+    }
+    if msg == WM_KEYDOWN && wparam.0 == VK_RETURN.0 as usize && !ctrl_down && !shift_down {
+        let mut sel_start: u32 = 0;
+        let mut sel_end: u32 = 0;
+        unsafe {
+            SendMessageW(
+                hwnd,
+                EM_GETSEL,
+                WPARAM(&mut sel_start as *mut u32 as usize),
+                LPARAM(&mut sel_end as *mut u32 as isize),
+            );
+        }
+        if sel_start == sel_end {
+            let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
+            let mut buf = vec![0u16; len + 1];
+            let got = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
+            match plan_smart_enter(&buf[..got], sel_start as usize) {
+                SmartEnter::ContinueTodo { prefix } => {
+                    let ins: Vec<u16> = format!("\r\n{prefix}")
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    unsafe {
+                        SendMessageW(hwnd, EM_REPLACESEL, WPARAM(1), LPARAM(ins.as_ptr() as isize));
+                    }
+                    EAT_NEXT_CR.with(|c| c.set(true));
+                    return LRESULT(0);
+                }
+                SmartEnter::ClearEmptyTodo { line_start, line_end } => {
+                    let empty: [u16; 1] = [0];
+                    unsafe {
+                        SendMessageW(hwnd, EM_SETSEL, WPARAM(line_start), LPARAM(line_end as isize));
+                        SendMessageW(hwnd, EM_REPLACESEL, WPARAM(1), LPARAM(empty.as_ptr() as isize));
+                    }
+                    EAT_NEXT_CR.with(|c| c.set(true));
+                    return LRESULT(0);
+                }
+                SmartEnter::PassThrough => {
+                    EAT_NEXT_CR.with(|c| c.set(false));
+                }
+            }
+        }
+    }
     let finish = match msg {
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => Some(false),
-        WM_KEYDOWN
-            if wparam.0 == VK_RETURN.0 as usize
-                && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 =>
-        {
-            Some(true)
-        }
+        WM_KEYDOWN if wparam.0 == VK_RETURN.0 as usize && ctrl_down => Some(true),
         WM_KILLFOCUS => Some(true),
         _ => None,
     };
-    // Eat the queued Ctrl+Enter (LF 0x0A / CR 0x0D with Ctrl) and Esc (0x1B) chars so they
-    // never insert a stray newline or beep inside the multiline EDIT before commit arrives.
+    // Eat queued Ctrl+Enter (LF 0x0A / CR 0x0D with Ctrl), Esc (0x1B), and the CR belonging
+    // to a SmartEnter press so they never insert a stray newline or beep inside the EDIT.
     if msg == WM_CHAR {
         let ch = wparam.0 as u32;
-        let ctrl_down = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         if ch == 0x1B || ch == 0x0A || (ch == 0x0D && ctrl_down) {
+            return LRESULT(0);
+        }
+        if ch == 0x0D && EAT_NEXT_CR.with(|c| c.replace(false)) {
             return LRESULT(0);
         }
     }
@@ -429,6 +596,10 @@ impl App {
     }
 
     pub(super) fn start_note_edit(&mut self, group_id: u64) {
+        self.start_note_edit_with_prefill(group_id, None);
+    }
+
+    fn start_note_edit_with_prefill(&mut self, group_id: u64, prefill: Option<String>) {
         if self.layout.desktop_locked {
             return;
         }
@@ -458,7 +629,8 @@ impl App {
         let h = (body.height() - pad_y * 2).max(32);
         let edit_rect = Rect::new(x0, y0, x0 + w, y0 + h);
 
-        let crlf = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        let initial_text = prefill.as_deref().unwrap_or(text.as_str());
+        let crlf = initial_text.replace("\r\n", "\n").replace('\n', "\r\n");
         let extra_style = WINDOW_STYLE(
             WS_VSCROLL.0
                 | (ES_MULTILINE as u32)
@@ -518,6 +690,7 @@ impl App {
             bg_brush,
             bg_color,
             fg_color,
+            prefilled_template: prefill,
         });
     }
 
@@ -526,6 +699,7 @@ impl App {
             return;
         };
         let group_id = editor.group_id;
+        let prefilled_template = editor.prefilled_template.clone();
         // Verify the EDIT HWND is still alive before reading: a destroyed window returns 0
         // length and would otherwise overwrite the note with an empty string.
         let new_text = if commit
@@ -548,6 +722,12 @@ impl App {
         drop(editor);
 
         if let Some(text) = new_text {
+            // If the user clicked "+ Add task" and immediately clicked away without typing,
+            // discard the blank `- [ ] ` template instead of saving an empty checkbox.
+            if prefilled_template.as_deref() == Some(text.as_str()) {
+                self.rerender_group(group_id);
+                return;
+            }
             let changed = self
                 .layout
                 .groups
@@ -580,42 +760,67 @@ impl App {
         hit_checkbox(local_body, geo.dpi, scroll_px, text, point)
     }
 
-    pub(super) fn note_hit_checkbox(&self, group_id: u64, point: (i32, i32)) -> bool {
-        self.note_checkbox_line(group_id, point).is_some()
+    /// True when a Corral-window-relative `point` hits the "+ Add task" pill inside a Note Corral.
+    fn note_hit_add_task(&self, group_id: u64, point: (i32, i32)) -> bool {
+        let Some(group) = self.layout.groups.iter().find(|g| g.id == group_id) else {
+            return false;
+        };
+        let GroupContent::Notes { text } = &group.content else {
+            return false;
+        };
+        let geo = self.group_geometry(group);
+        if geo.rolled {
+            return false;
+        }
+        let local_body = geo.body.offset(-geo.union.left, -geo.union.top);
+        let scroll_px = to_px(group.scroll, geo.dpi);
+        hit_add_task(local_body, geo.dpi, scroll_px, text, point)
     }
 
-    /// Handle a single left-click in a Note Corral's body: toggle a checkbox if clicked.
+    /// True when `point` hits a single-click interactive control (checkbox or "+ Add task" button)
+    /// so double-click leaves it alone instead of opening the editor.
+    pub(super) fn note_hit_interactive(&self, group_id: u64, point: (i32, i32)) -> bool {
+        self.note_checkbox_line(group_id, point).is_some() || self.note_hit_add_task(group_id, point)
+    }
+
+    /// Handle a single left-click in a Note Corral's body: toggle a checkbox or trigger "+ Add task".
     pub(super) fn click_note_body(&mut self, group_id: u64, point: (i32, i32)) -> bool {
         if self.layout.desktop_locked {
             return false;
         }
-        let Some(line_idx) = self.note_checkbox_line(group_id, point) else {
-            return false;
-        };
-        let Some(text) = self.layout.groups.iter().find(|g| g.id == group_id).and_then(|g| {
-            match &g.content {
-                GroupContent::Notes { text } => Some(text.clone()),
-                _ => None,
+        if let Some(line_idx) = self.note_checkbox_line(group_id, point) {
+            let Some(text) = self.layout.groups.iter().find(|g| g.id == group_id).and_then(|g| {
+                match &g.content {
+                    GroupContent::Notes { text } => Some(text.clone()),
+                    _ => None,
+                }
+            }) else {
+                return false;
+            };
+            let Some(updated) = toggle_checkbox(&text, line_idx) else {
+                return false;
+            };
+            self.push_undo_before("toggle checklist item");
+            if let Some(g) = self.layout.groups.iter_mut().find(|g| g.id == group_id) {
+                g.content = GroupContent::Notes { text: updated };
             }
-        }) else {
-            return false;
-        };
-        let Some(updated) = toggle_checkbox(&text, line_idx) else {
-            return false;
-        };
-        self.push_undo_before("toggle checklist item");
-        if let Some(g) = self.layout.groups.iter_mut().find(|g| g.id == group_id) {
-            g.content = GroupContent::Notes { text: updated };
+            self.save();
+            self.rerender_group(group_id);
+            return true;
         }
-        self.save();
-        self.rerender_group(group_id);
-        true
+        if self.note_hit_add_task(group_id, point) {
+            self.add_note_checklist_item(group_id);
+            return true;
+        }
+        false
     }
 
     pub(super) fn add_note_checklist_item(&mut self, group_id: u64) {
         if self.layout.desktop_locked {
             return;
         }
+        // Save an open editor first: the template below starts from the stored text.
+        self.finish_note_edit(true);
         let Some(old) = self.layout.groups.iter().find(|g| g.id == group_id).and_then(|g| {
             match &g.content {
                 GroupContent::Notes { text } => Some(text.clone()),
@@ -624,15 +829,8 @@ impl App {
         }) else {
             return;
         };
-        self.push_undo_before("add checklist item");
-        if let Some(g) = self.layout.groups.iter_mut().find(|g| g.id == group_id) {
-            g.content = GroupContent::Notes {
-                text: append_todo_template(&old),
-            };
-        }
-        self.save();
-        self.rerender_group(group_id);
-        self.start_note_edit(group_id);
+        let prefill = append_todo_template(&old);
+        self.start_note_edit_with_prefill(group_id, Some(prefill));
     }
 
     pub(super) fn create_note_corral_quick(&mut self) {
@@ -714,5 +912,50 @@ mod tests {
             hit_checkbox(body, 96, to_px(LINE_H_DIP, 96), text, (to_px(PAD_X_DIP + 6, 96), y_row1)),
             Some(2)
         );
+    }
+
+    #[test]
+    fn add_task_button_hit_tests_in_empty_and_populated_notes() {
+        let body = Rect::new(0, 30, 300, 220);
+        let r_empty = add_task_rect(body, 96, 0, "");
+        assert!(hit_add_task(body, 96, 0, "", (r_empty.left + 10, r_empty.top + 10)));
+        assert!(!hit_add_task(body, 96, 0, "", (r_empty.right + 20, r_empty.top + 10)));
+
+        let two_lines = "- [ ] First\n- [ ] Second";
+        let r_two = add_task_rect(body, 96, 0, two_lines);
+        assert!(r_two.top > r_empty.top);
+        assert!(hit_add_task(body, 96, 0, two_lines, (r_two.left + 10, r_two.top + 10)));
+    }
+
+    #[test]
+    fn smart_enter_continues_and_exits_checklists_cleanly() {
+        let to_u16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+
+        // End of a todo line continues with a fresh unchecked checkbox.
+        let s = to_u16("- [ ] Buy milk");
+        assert_eq!(
+            plan_smart_enter(&s, s.len()),
+            SmartEnter::ContinueTodo { prefix: "- [ ] ".into() }
+        );
+
+        // Checked indented bullet still continues with an unchecked checkbox keeping indent + bullet.
+        let s2 = to_u16("  * [x] Done task");
+        assert_eq!(
+            plan_smart_enter(&s2, s2.len()),
+            SmartEnter::ContinueTodo { prefix: "  * [ ] ".into() }
+        );
+
+        // Pressing Enter on an empty checklist line clears the prefix to exit checklist mode.
+        let s3 = to_u16("- [ ] Buy milk\r\n- [ ] ");
+        let line2_start = "- [ ] Buy milk\r\n".encode_utf16().count();
+        assert_eq!(
+            plan_smart_enter(&s3, s3.len()),
+            SmartEnter::ClearEmptyTodo { line_start: line2_start, line_end: s3.len() }
+        );
+
+        // Plain lines, headings, and caret before the prefix pass through unchanged.
+        let plain = to_u16("# Heading\r\nJust a note");
+        assert_eq!(plan_smart_enter(&plain, plain.len()), SmartEnter::PassThrough);
+        assert_eq!(plan_smart_enter(&s, 2), SmartEnter::PassThrough);
     }
 }
