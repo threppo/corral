@@ -94,7 +94,7 @@ sample files.
 
 I built Corral between 10 and 29 October 2026 with Claude Code and Codex, in a private repository
 (about 690 commits). This public repository starts from a single snapshot of that work, so its
-history is short on purpose.
+history is short on purpose. In December I added Gemini, which wrote most of what is new in v0.3.
 
 **What I did**
 
@@ -121,6 +121,10 @@ history is short on purpose.
 - **Codex** took briefs as a worker, each on its own branch in a separate git worktree so parallel
   tasks never edited the same files, and did independent read-only reviews. Any change that can
   move or delete files needed such a review before merging.
+- **Gemini** (in Google's Antigravity) wrote most of the v0.3 features in its own worktree: search and
+  Find Anything, Gate filters, Undo, Quick Look, Notes, Look presets, pinned items and the new
+  Camouflage styles. Claude reviewed that work, and Claude Code ran the tests, fixed some of the
+  problems found and merged it after my OK. Gemini fixed the rest.
 - Every live test session was written up: what passed, what failed, which branch fixed it and
   what was still open. The [verification record](docs/showcase/verification.md) separates what was
   checked fresh on this code from older results, and what I tested from what the agents tested.
