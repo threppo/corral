@@ -129,6 +129,7 @@ fn raster_demand_fingerprint<'a>(
         match content {
             GroupContent::Items { items } => { 0u8.hash(&mut hash); items.hash(&mut hash); }
             GroupContent::Portal { .. } => { 1u8.hash(&mut hash); }
+            GroupContent::Notes { .. } => { 2u8.hash(&mut hash); }
         }
         count += 1;
     }
@@ -227,7 +228,7 @@ impl App {
             let pos = own.or(position.map(|(x, y)| (x + listview_origin.0, y + listview_origin.1))).unwrap_or((0, 0));
             let position = own.or(position);
             let icon = shell::icon_for_policy(&shell_item, icon_px, crate::icon_overlay::Policy(self.settings.hide_shortcut_overlays)).ok();
-            let selected = selected.contains(&shell_item.parsing_name.to_lowercase());
+            let selected = selected.contains(&(None, shell_item.parsing_name.to_lowercase()));
             items.push(Item { details: Default::default(), shell: shell_item, icon, pos, placed: position.is_some(), selected, gate: None });
         }
         // Keep Gate listings while local folders re-read in the background. Network Gates refresh
@@ -246,7 +247,9 @@ impl App {
         self.index_gate_items();
         GROUP_RASTERS.with(|cache| cache.borrow_mut().reset(self.surface_hwnd.0 as isize));
         self.refresh_icon_metrics();
-        let present = |name: &Option<String>| name.as_ref().is_some_and(|n| self.items.iter().any(|i| i.shell.parsing_name.eq_ignore_ascii_case(n)));
+        let present = |key: &Option<super::selection::ItemKey>| {
+            key.as_ref().is_some_and(|k| self.items.iter().any(|i| k.matches(i.gate, &i.shell.parsing_name)))
+        };
         let (anchor_gone, focus_gone) = (!present(&self.selection.anchor), !present(&self.selection.focus));
         if anchor_gone {
             self.selection.anchor = None;
@@ -486,6 +489,13 @@ impl App {
             return;
         }
         if let Some(id) = gate {
+            let new_path = std::path::Path::new(&old_name).with_file_name(&target);
+            if let Some(new_str) = new_path.to_str() {
+                if self.layout.group_mut(id).is_some_and(|g| g.rename_pin(&old_name, new_str)) {
+                    self.record_desk_edit();
+                    self.save();
+                }
+            }
             self.reload_gate(id);
             return; // Gate items have no Desktop layout references to move.
         }
@@ -497,13 +507,24 @@ impl App {
             let loose = self.layout.loose_position(&old_name).cloned();
             let index = group.and_then(|id| self.layout.groups.iter().find(|g| g.id == id)).and_then(|g| match &g.content {
                 GroupContent::Items { items } => items.iter().position(|i| i.eq_ignore_ascii_case(&old_name)),
-                GroupContent::Portal { .. } => None,
+                GroupContent::Portal { .. } | GroupContent::Notes { .. } => None,
             });
+            let pin_pos = group
+                .and_then(|id| self.layout.groups.iter().find(|g| g.id == id))
+                .and_then(|g| g.pinned_items.iter().position(|p| p.eq_ignore_ascii_case(&old_name)));
             // drop the old spelling first: a case-only rename shares its key with the new one
             self.layout.assign_item(&old_name, None);
             self.layout.loose.remove(&old_name.to_lowercase());
             if let Some(id) = group {
                 self.layout.insert_item(&renamed, id, index.unwrap_or(usize::MAX));
+                if let Some(pos) = pin_pos {
+                    if let Some(g) = self.layout.group_mut(id) {
+                        if !g.is_pinned(&renamed) {
+                            let at = pos.min(g.pinned_items.len());
+                            g.pinned_items.insert(at, renamed.clone());
+                        }
+                    }
+                }
             } else if let Some(position) = loose {
                 self.layout.place_loose(&renamed, position);
             }
@@ -700,8 +721,8 @@ impl App {
                 if !started.zip(created).is_some_and(|(s, c)| created_since(c, s)) { return; }
                 let before = self.selected_keys();
                 for item in &mut self.items { item.selected = item.gate == Some(id) && item.shell.parsing_name == name; }
-                self.selection.anchor = Some(name.clone());
-                self.selection.focus = Some(name.clone());
+                self.selection.anchor = Some(super::selection::ItemKey::new(Some(id), name.clone()));
+                self.selection.focus = Some(super::selection::ItemKey::new(Some(id), name.clone()));
                 self.selection.release = None;
                 self.begin_rename(name, Some(id));
                 self.repaint_selection(&before, false, Some(id));

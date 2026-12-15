@@ -26,7 +26,7 @@ fn merge_values(base: &Value, edited: &Value, latest: &Value) -> Value {
 
 /// Pure three-way merge. Serialization uses the stored (renamed) keys, never Field
 /// bindings. Unknown keys still follow Settings' existing load/save policy: ignored.
-pub(super) fn merge(
+pub(crate) fn merge(
     base: &Settings,
     edited: &Settings,
     latest: &Settings,

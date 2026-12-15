@@ -369,6 +369,8 @@ impl App {
         let view = self.group_view(id);
         let mut m = self.group_cells(id, dpi);
         if view != View::Icons { m.icon_px = self.small_icon_px(dpi); }
+        let top_bar = self.group_top_bar_height(id, dpi);
+        let body = Rect { top: (body.top + top_bar).min(body.bottom), ..body };
         Grid::for_view(view, m, dpi, body, crate::geometry::to_px(scroll_dip, dpi)).with_columns(&self.group_columns(id))
     }
 

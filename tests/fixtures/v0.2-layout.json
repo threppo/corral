@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "next_id": 10,
+  "next_tab_set_id": 2,
+  "groups": [
+    {
+      "id": 1,
+      "tab": { "set_id": 1, "index": 0, "selected": true },
+      "title": "Projects",
+      "monitor": "\\\\.\\DISPLAY1",
+      "rect": { "left": 20, "top": 44, "right": 420, "bottom": 364 },
+      "preferred_size_dip": [400, 320],
+      "content": {
+        "kind": "items",
+        "items": ["C:\\Users\\Sample\\Desktop\\Alpha.lnk"]
+      },
+      "dock_top": true,
+      "roll": "Docked",
+      "icon_zoom": 150,
+      "view": "details",
+      "columns": [["Size", 72], ["Type", 120]],
+      "future_field": { "preserved": true }
+    },
+    {
+      "id": 2,
+      "tab": { "set_id": 1, "index": 1, "selected": false },
+      "title": "Downloads",
+      "monitor": "\\\\.\\DISPLAY1",
+      "rect": { "left": 20, "top": 44, "right": 420, "bottom": 364 },
+      "preferred_size_dip": [400, 320],
+      "rescued_home": { "monitor": "\\\\.\\DISPLAY2", "x": 100, "y": 80, "moved_to": [20, 44] },
+      "content": { "kind": "portal", "path": "C:\\Users\\Sample\\Downloads" },
+      "dock_top": true,
+      "roll": "Docked"
+    }
+  ],
+  "round_up_initialized": true
+}

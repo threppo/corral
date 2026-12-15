@@ -67,17 +67,36 @@ pub(super) fn plan_press(mods: Modifiers, pressed_selected: bool) -> (PressActio
     }
 }
 
+/// Identity of one selectable item: desktop/Corral items have `gate: None`, while each Folder Gate
+/// owns its own listing (`gate: Some(group_id)`) so two Gates showing one folder keep independent
+/// selection and focus highlights.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ItemKey {
+    pub gate: Option<u64>,
+    pub name: String,
+}
+
+impl ItemKey {
+    pub fn new(gate: Option<u64>, name: impl Into<String>) -> Self {
+        Self { gate, name: name.into() }
+    }
+
+    pub fn matches(&self, gate: Option<u64>, name: &str) -> bool {
+        self.gate == gate && self.name.eq_ignore_ascii_case(name)
+    }
+}
+
 /// Selection bookkeeping that is not a per-item flag (`Item::selected` holds the flags).
 #[derive(Default)]
 pub(super) struct State {
     /// Start of Shift ranges (last plain/Ctrl click).
-    pub anchor: Option<String>,
+    pub anchor: Option<ItemKey>,
     /// The item with the keyboard focus (last clicked); F2 renames only this one.
-    pub focus: Option<String>,
+    pub focus: Option<ItemKey>,
     /// Deferred effect of the current press, applied on release when no drag started.
-    pub release: Option<(Release, String)>,
-    /// Lower-case names that stay selected under a band (Ctrl/Shift held at its start).
-    pub band_base: Vec<String>,
+    pub release: Option<(Release, ItemKey)>,
+    /// `(gate, lower-case name)` entries that stay selected under a band (Ctrl/Shift held at its start).
+    pub band_base: Vec<(Option<u64>, String)>,
     /// Group whose body the current band was started in (`None` = the desktop surface).
     pub band_group: Option<u64>,
 }
@@ -241,13 +260,92 @@ pub(super) fn remaining_insertion_slot(order: &[String], names: &[String], slot:
     slot.saturating_sub(removed)
 }
 
+/// Map a visual `display_slot` in a Corral whose `display_order` hoists `pinned` items ahead of
+/// unpinned items into the stored insertion index in `stored` (after `moving` is removed).
+pub(super) fn display_slot_to_stored(
+    stored: &[String],
+    pinned: &[String],
+    display_order: &[String],
+    moving: &[String],
+    display_slot: usize,
+    is_list: bool,
+) -> usize {
+    if pinned.is_empty() {
+        return if is_list {
+            remaining_insertion_slot(display_order, moving, display_slot)
+        } else {
+            display_slot
+        };
+    }
+    let is_pinned = |name: &str| pinned.iter().any(|p| p.eq_ignore_ascii_case(name));
+    let is_moving = |name: &str| moving.iter().any(|m| m.eq_ignore_ascii_case(name));
+    let pinned_displayed = display_order.iter().filter(|n| is_pinned(n)).count();
+    let unpinned_before = if display_slot <= pinned_displayed {
+        0
+    } else {
+        let unpinned_display = &display_order[pinned_displayed..];
+        let rel = display_slot - pinned_displayed;
+        if is_list {
+            remaining_insertion_slot(unpinned_display, moving, rel)
+        } else {
+            rel
+        }
+    };
+    let mut remaining_stored_len = 0usize;
+    let mut unpinned_seen = 0usize;
+    for name in stored {
+        if is_moving(name) {
+            continue;
+        }
+        if !is_pinned(name) {
+            if unpinned_seen == unpinned_before {
+                return remaining_stored_len;
+            }
+            unpinned_seen += 1;
+        }
+        remaining_stored_len += 1;
+    }
+    remaining_stored_len
+}
+
+/// Reorder already-pinned items inside `pinned` when dragged within the pinned prefix.
+pub(super) fn reorder_pinned_items(
+    pinned: &mut Vec<String>,
+    names: &[String],
+    display_slot: usize,
+    is_list: bool,
+) {
+    let target = if is_list {
+        remaining_insertion_slot(pinned, names, display_slot)
+    } else {
+        display_slot
+    };
+    let moved: Vec<String> = names
+        .iter()
+        .filter_map(|n| pinned.iter().find(|p| p.eq_ignore_ascii_case(n)).cloned())
+        .collect();
+    pinned.retain(|p| !names.iter().any(|n| n.eq_ignore_ascii_case(p)));
+    let at = target.min(pinned.len());
+    for (k, item) in moved.into_iter().enumerate() {
+        pinned.insert(at + k, item);
+    }
+}
+
 pub(super) fn insert_set(layout: &mut Layout, names: &[String], id: u64, slot: usize) {
     if !layout.groups.iter().any(|g| g.id == id && matches!(g.content, GroupContent::Items { .. })) {
         return;
     }
     for name in names {
-        layout.assign_item(name, None);
         layout.loose.remove(&name.to_lowercase());
+        layout.icon_pages.remove(&name.to_lowercase());
+        for group in &mut layout.groups {
+            if let GroupContent::Items { items } = &mut group.content {
+                items.retain(|i| !i.eq_ignore_ascii_case(name));
+            }
+            if group.id != id {
+                group.pinned_items.retain(|p| !p.eq_ignore_ascii_case(name));
+            }
+        }
     }
     for (k, name) in names.iter().enumerate() {
         layout.insert_item(name, id, slot + k);
@@ -279,6 +377,39 @@ mod tests {
         insert_set(&mut layout, &moving, id, remaining_insertion_slot(&order, &moving, 3));
         let GroupContent::Items { items } = &layout.groups[0].content else { panic!() };
         assert_eq!(items, &names(&["b", "a", "C", "d"]));
+    }
+
+    #[test]
+    fn pinned_corral_display_slot_maps_to_exact_stored_position() {
+        // Stored order interleaves pinned (P1, P2) and unpinned (A, B, C).
+        // Displayed order hoists pinned first: [P1, P2, A, B, C].
+        let stored = names(&["A", "P1", "B", "P2", "C"]);
+        let pinned = names(&["P1", "P2"]);
+        let display = names(&["P1", "P2", "A", "B", "C"]);
+
+        // Drag C to displayed slot 3 (B's cell) in icon grid -> lands between A and B.
+        let slot = display_slot_to_stored(&stored, &pinned, &display, &names(&["C"]), 3, false);
+        let mut layout = Layout::new();
+        let id = layout.add_group("Pinned".into(), "m".into(), Rect::new(0, 0, 200, 200), GroupContent::Items { items: stored.clone() });
+        layout.groups[0].pinned_items = pinned.clone();
+        insert_set(&mut layout, &names(&["C"]), id, slot);
+        let GroupContent::Items { items } = &layout.groups[0].content else { panic!() };
+        let unpinned_after: Vec<&str> = items.iter().filter(|n| !pinned.contains(n)).map(String::as_str).collect();
+        assert_eq!(unpinned_after, vec!["A", "C", "B"]);
+        assert_eq!(layout.groups[0].pinned_items, pinned);
+
+        // Drag C to displayed slot 2 (before A) -> lands ahead of A.
+        let slot0 = display_slot_to_stored(&stored, &pinned, &display, &names(&["C"]), 2, false);
+        assert_eq!(slot0, 0);
+
+        // Drag A to displayed slot 4 (end, C's cell) -> lands after C.
+        let slot_end = display_slot_to_stored(&stored, &pinned, &display, &names(&["A"]), 4, false);
+        assert_eq!(slot_end, 4);
+
+        // Reordering pinned items within the pinned section updates pinned_items order.
+        let mut p = names(&["P1", "P2", "P3"]);
+        reorder_pinned_items(&mut p, &names(&["P3"]), 0, false);
+        assert_eq!(p, names(&["P3", "P1", "P2"]));
     }
 
     #[test]
@@ -459,7 +590,7 @@ mod tests {
     fn items_of(layout: &Layout, id: u64) -> Vec<String> {
         match &layout.groups.iter().find(|g| g.id == id).unwrap().content {
             GroupContent::Items { items } => items.clone(),
-            GroupContent::Portal { .. } => Vec::new(),
+            GroupContent::Portal { .. } | GroupContent::Notes { .. } => Vec::new(),
         }
     }
 
@@ -495,5 +626,17 @@ mod tests {
         layout.place_loose("L", crate::model::LoosePosition { monitor: "m".into(), x: 1, y: 2 });
         insert_set(&mut layout, &names(&["L"]), portal, 0);
         assert!(layout.loose_position("L").is_some());
+    }
+
+    #[test]
+    fn item_key_separates_two_gates_showing_the_same_path() {
+        let g1 = ItemKey::new(Some(10), r"C:\Downloads\Report.pdf");
+        let g2 = ItemKey::new(Some(20), r"C:\Downloads\Report.pdf");
+        let desktop = ItemKey::new(None, r"C:\Downloads\Report.pdf");
+        assert!(g1.matches(Some(10), r"c:\downloads\report.pdf"));
+        assert!(!g1.matches(Some(20), r"C:\Downloads\Report.pdf"));
+        assert!(!g1.matches(None, r"C:\Downloads\Report.pdf"));
+        assert_ne!(g1, g2);
+        assert_ne!(g1, desktop);
     }
 }

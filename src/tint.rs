@@ -53,6 +53,12 @@ impl Wallpaper {
     fn from_level(origin: (i32, i32), level: &level::Level) -> Wallpaper {
         Wallpaper { origin, width: level.w as i32, height: level.h as i32, bgra: level.bgrx.clone(), solid: level.solid }
     }
+
+    /// Bilinearly sample a `w x h` RGB patch over `rect` in this wallpaper's coordinate space.
+    pub fn sample_grid(&self, rect: [i32; 4], w: usize, h: usize) -> Vec<crate::camouflage::Rgb> {
+        let layers = [self.layer()];
+        composite::sample_grid(&layers, rect, w, h)
+    }
 }
 
 // ---- settings --------------------------------------------------------------------------------------
@@ -125,6 +131,22 @@ impl Backdrop {
             Some(snapshot) => composite::sample_rect(&snapshot.sample_layers(), rect, grid),
             None => vec![[128; 3]],
         }
+    }
+
+    /// Bilinearly sample the backdrop into a `w x h` grid over screen `rect` for per-pixel icon blending.
+    pub fn sample_grid(&self, rect: [i32; 4], w: usize, h: usize) -> Vec<crate::camouflage::Rgb> {
+        match &self.snapshot {
+            Some(snapshot) => composite::sample_grid(&snapshot.sample_layers(), rect, w, h),
+            None => vec![[128; 3]],
+        }
+    }
+
+    /// Bilinearly sample a single ambient RGB point at screen pixel `(x, y)`.
+    pub fn sample_point(&self, x: i32, y: i32) -> crate::camouflage::Rgb {
+        self.sample_grid([x, y, x + 1, y + 1], 1, 1)
+            .into_iter()
+            .next()
+            .unwrap_or([128; 3])
     }
 }
 

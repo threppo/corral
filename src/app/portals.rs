@@ -120,7 +120,7 @@ impl App {
             .iter()
             .filter_map(|g| match &g.content {
                 GroupContent::Portal { path } => Some((g.id, path.clone(), g.nav_history.clone(), g.view_flags & model::VIEW_FLAG_NO_NAVIGATION == 0)),
-                GroupContent::Items { .. } => None,
+                GroupContent::Items { .. } | GroupContent::Notes { .. } => None,
             })
             .collect();
         let removed: Vec<_> = self.portals.keys().copied().filter(|id| !wanted.iter().any(|(w, _, _, _)| w == id)).collect();
@@ -263,6 +263,7 @@ impl App {
 
     /// Probe `target` before a Corral navigation (folder-gate-host-spec 3.3, 4.2).
     fn probe_target(&mut self, id: u64, target: &str) {
+        self.group_search.close(id);
         let window = self.message_window;
         let Some(view) = self.portals.get_mut(&id) else { return };
         view.probe_seq = portal::next_probe_seq();
@@ -542,7 +543,7 @@ impl App {
     pub(super) fn route_gate_input(&self, id: u64, input: crate::gate_host::Input) -> Option<PortalStep> {
         let view = self.portals.get(&id)?;
         let allow = view.core_state().0;
-        let renaming = self.renaming.is_some();
+        let renaming = self.renaming.is_some() || self.group_search.is_focused(id);
         gate_host::route_key(input, allow, renaming).map(|claim| match claim {
             gate_host::Claim::Back => PortalStep::Back,
             gate_host::Claim::Forward => PortalStep::Forward,
@@ -666,10 +667,12 @@ impl App {
         let shared = self.view_menu_state(id, group);
         unsafe {
             append_gate_items(menu, &portal_menu::gate_menu_columns(&state, &self.group_columns(id)));
+            append_gate_items(menu, &[portal_menu::filter_menu(group.gate_filter.as_ref())]);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let tab_members = self.append_tabs_menu(menu, None, id);
             group_menu::append_entries(menu, &group_menu::view_menu_entries(&shared));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::FIND as usize, w!("Find...\tCtrl+F"));
             let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::RENAME as usize, w!("Rename Corral"));
             let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize, w!("Configure Corral..."));
             crate::app_icon::set_menu_item_icon(menu, (group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize) as u32, self.group_dpi(id));
@@ -683,6 +686,13 @@ impl App {
         if self.tab_menu_command(id, choice, tab_members) { return; }
         if portal_menu::id::is_gate(choice as u32) {
             self.run_gate_command(id, choice as u32);
+        } else if portal_menu::id::is_filter(choice as u32) {
+            let current = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| g.gate_filter.as_ref());
+            if let Some(next) = portal_menu::apply_filter_command(current, choice as u32) {
+                self.set_gate_filter(id, next);
+            }
+        } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::FIND as usize {
+            self.open_group_search(id);
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::RENAME as usize {
             self.portal_rename(id);
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize {
@@ -690,6 +700,24 @@ impl App {
         } else if choice > group_menu::MENU_BASE {
             self.view_command(id, (choice - group_menu::MENU_BASE) as u32);
         }
+    }
+
+    /// Update a Folder Gate's Smart Gate filter (read-only), reset scroll, save and repaint.
+    pub(super) fn set_gate_filter(&mut self, id: u64, filter: Option<crate::gate_filter::GateFilter>) {
+        let filter = filter.and_then(crate::gate_filter::GateFilter::normalized);
+        let would_change = self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| {
+            matches!(g.content, GroupContent::Portal { .. }) && g.gate_filter != filter
+        });
+        if !would_change { return; }
+        self.push_undo_before("Change Gate filter");
+        if let Some(g) = self.layout.group_mut(id) {
+            g.gate_filter = filter;
+            g.scroll = 0;
+        }
+        if let Some(bar) = self.scrollbars.get(&id) { bar.seed(0, self.group_dpi(id)); }
+        self.drop_item_hover(id);
+        self.save();
+        self.refresh_all();
     }
 
     /// "Choose a different folder...": the folder picker titled "Choose folder" starting at the

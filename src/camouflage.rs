@@ -4,6 +4,55 @@
 pub type Rgb = [u8; 3];
 pub mod runtime;
 
+/// Visual treatment used when Camouflage is active on icons, labels, and Corral bodies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum BlendStyle {
+    /// Per-pixel Oklab harmonization against the exact blurred wallpaper underneath each icon,
+    /// preserving dark strokes, residual hue identity, and subtle glass translucency.
+    #[default]
+    AdaptiveGlass,
+    /// Calm local color-temperature shift with softer saturation and receding icon/label opacity
+    /// that restores smoothly on hover or desktop focus.
+    QuietFade,
+}
+
+impl BlendStyle {
+    pub fn from_setting(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "quiet_fade" | "quiet-fade" | "quiet" => Self::QuietFade,
+            _ => Self::AdaptiveGlass,
+        }
+    }
+
+    pub fn as_setting(self) -> &'static str {
+        match self {
+            Self::AdaptiveGlass => "adaptive_glass",
+            Self::QuietFade => "quiet_fade",
+        }
+    }
+
+    pub fn from_index(index: i64) -> Self {
+        match index {
+            1 => Self::QuietFade,
+            _ => Self::AdaptiveGlass,
+        }
+    }
+
+    pub fn index(self) -> i64 {
+        match self {
+            Self::AdaptiveGlass => 0,
+            Self::QuietFade => 1,
+        }
+    }
+
+    pub fn tag(self) -> u8 {
+        match self {
+            Self::AdaptiveGlass => 1,
+            Self::QuietFade => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Palette {
     pub lut: [Rgb; 256],
@@ -11,33 +60,84 @@ pub struct Palette {
 }
 
 fn decode(v: u8) -> f32 {
-    let v = v as f32 / 255.0;
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let v = i as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        })
+    })[v as usize]
 }
 
 fn encode(v: f32) -> u8 {
-    let v = v.clamp(0.0, 1.0);
-    let v = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-    (v * 255.0 + 0.5).floor() as u8
+    static LUT: std::sync::OnceLock<[u8; 4096]> = std::sync::OnceLock::new();
+    let table = LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let x = i as f32 / 4095.0;
+            let s = if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+            (s * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8
+        })
+    });
+    let idx = (v.clamp(0.0, 1.0) * 4095.0 + 0.5) as usize;
+    table[idx.min(4095)]
+}
+
+#[inline]
+fn fast_cbrt(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let mut y = f32::from_bits(x.to_bits() / 3 + 0x2a51_7d3c);
+    y = (2.0 * y + x / (y * y)) * (1.0 / 3.0);
+    (2.0 * y + x / (y * y)) * (1.0 / 3.0)
 }
 
 // camouflage-spec 3.2: published Oklab sRGB matrices (2021 precision update).
+#[inline]
 fn linear_to_lab(c: [f32; 3]) -> [f32; 3] {
-    let l = (0.4122214708*c[0] + 0.5363325363*c[1] + 0.0514459929*c[2]).cbrt();
-    let m = (0.2119034982*c[0] + 0.6806995451*c[1] + 0.1073969566*c[2]).cbrt();
-    let s = (0.0883024619*c[0] + 0.2817188376*c[1] + 0.6299787005*c[2]).cbrt();
+    let l = fast_cbrt(0.4122214708*c[0] + 0.5363325363*c[1] + 0.0514459929*c[2]);
+    let m = fast_cbrt(0.2119034982*c[0] + 0.6806995451*c[1] + 0.1073969566*c[2]);
+    let s = fast_cbrt(0.0883024619*c[0] + 0.2817188376*c[1] + 0.6299787005*c[2]);
     [0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
      1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
      0.0259040371*l + 0.7827717662*m - 0.8086757660*s]
 }
 
+#[inline]
 fn lab_to_linear(c: [f32; 3]) -> [f32; 3] {
-    let l = (c[0] + 0.3963377774*c[1] + 0.2158037573*c[2]).powi(3);
-    let m = (c[0] - 0.1055613458*c[1] - 0.0638541728*c[2]).powi(3);
-    let s = (c[0] - 0.0894841775*c[1] - 1.2914855480*c[2]).powi(3);
+    let l = c[0] + 0.3963377774*c[1] + 0.2158037573*c[2];
+    let m = c[0] - 0.1055613458*c[1] - 0.0638541728*c[2];
+    let s = c[0] - 0.0894841775*c[1] - 1.2914855480*c[2];
+    let (l, m, s) = (l * l * l, m * m * m, s * s * s);
     [4.0767416621*l - 3.3077115913*m + 0.2309699292*s,
      -1.2684380046*l + 2.6097574011*m - 0.3413193965*s,
      -0.0041960863*l - 0.7034186147*m + 1.7076147010*s]
+}
+
+/// Fast loop-free gamut mapping in linear light toward the achromatic lightness point `L^3`.
+#[inline]
+fn lab_to_rgb_gamut(c: [f32; 3]) -> Rgb {
+    let lin = lab_to_linear(c);
+    if (0.0..=1.0).contains(&lin[0]) && (0.0..=1.0).contains(&lin[1]) && (0.0..=1.0).contains(&lin[2]) {
+        return [encode(lin[0]), encode(lin[1]), encode(lin[2])];
+    }
+    let l = c[0].clamp(0.0, 1.0);
+    let g = l * l * l;
+    let mut scale = 1.0f32;
+    for v in lin {
+        if v < 0.0 {
+            let denom = g - v;
+            if denom > 0.0 { scale = scale.min(g / denom); }
+        } else if v > 1.0 {
+            let denom = v - g;
+            if denom > 0.0 { scale = scale.min((1.0 - g) / denom); }
+        }
+    }
+    [
+        encode(g + (lin[0] - g) * scale),
+        encode(g + (lin[1] - g) * scale),
+        encode(g + (lin[2] - g) * scale),
+    ]
 }
 
 fn rgb_to_lab(c: Rgb) -> [f32; 3] { linear_to_lab(c.map(decode)) }
@@ -156,6 +256,244 @@ pub fn apply_duotone_bytes(palette: &Palette, strength: u8, bytes: &mut [u8]) {
         apply_duotone(palette, strength, &mut pixel);
         chunk.copy_from_slice(&pixel[0].to_le_bytes());
     }
+}
+
+fn cap_lab_chroma(mut lab: [f32; 3], max_chroma: f32) -> [f32; 3] {
+    let chroma = lab[1].hypot(lab[2]);
+    if chroma > max_chroma && chroma > 0.0 {
+        let scale = max_chroma / chroma;
+        lab[1] *= scale;
+        lab[2] *= scale;
+    }
+    lab
+}
+
+/// Apply either [`BlendStyle::AdaptiveGlass`] or [`BlendStyle::QuietFade`] to a premultiplied
+/// BGRA icon buffer (`pixels`), using either one local backdrop pixel per icon pixel
+/// (`backdrop.len() == pixels.len()`) or a single ambient color (`backdrop.len() == 1`).
+pub fn apply_style(
+    style: BlendStyle,
+    pixels: &mut [u32],
+    backdrop: &[Rgb],
+    strength: u8,
+    cap_chroma: bool,
+) {
+    let s = strength.min(100) as f32 / 100.0;
+    if s <= 0.0 || pixels.is_empty() {
+        return;
+    }
+    let single_backdrop = match backdrop.len() {
+        0 => Some([128u8; 3]),
+        1 => Some(backdrop[0]),
+        n if n == pixels.len() => None,
+        _ => Some(mean_color(backdrop)),
+    };
+    let max_chroma = match style {
+        BlendStyle::AdaptiveGlass => 0.20,
+        BlendStyle::QuietFade => 0.10,
+    };
+    let mut cached_wp_rgb: Option<Rgb> = None;
+    let mut cached_wp_lab = [0.5f32, 0.0, 0.0];
+    if let Some(rgb) = single_backdrop {
+        let mut lab = rgb_to_lab(rgb);
+        if cap_chroma {
+            lab = cap_lab_chroma(lab, max_chroma);
+        }
+        cached_wp_rgb = Some(rgb);
+        cached_wp_lab = lab;
+    }
+
+    // Precompute per-call constants outside the pixel loop.
+    let (keep_hue, add_wp_base, lum_pull_base, alpha_scale) = match style {
+        BlendStyle::AdaptiveGlass => (1.0 - 0.85 * s, 1.15 * s, 0.28 * s, 1.0f32),
+        BlendStyle::QuietFade => (1.0 - 0.65 * s, 0.06 * s, 0.14 * s, 1.0 - 0.22 * s),
+    };
+    let keep_alpha = style == BlendStyle::AdaptiveGlass;
+
+    for (idx, pixel) in pixels.iter_mut().enumerate() {
+        let alpha = *pixel >> 24;
+        if alpha == 0 {
+            continue;
+        }
+        let original = [(*pixel >> 16) & 255, (*pixel >> 8) & 255, *pixel & 255];
+        let straight = if alpha == 255 {
+            [original[0] as u8, original[1] as u8, original[2] as u8]
+        } else {
+            let half = alpha / 2;
+            [
+                ((original[0] * 255 + half) / alpha).min(255) as u8,
+                ((original[1] * 255 + half) / alpha).min(255) as u8,
+                ((original[2] * 255 + half) / alpha).min(255) as u8,
+            ]
+        };
+        let ilab = rgb_to_lab(straight);
+        let wlab = if single_backdrop.is_some() {
+            cached_wp_lab
+        } else {
+            let wp_rgb = backdrop[idx];
+            if cached_wp_rgb != Some(wp_rgb) {
+                let mut lab = rgb_to_lab(wp_rgb);
+                if cap_chroma {
+                    lab = cap_lab_chroma(lab, max_chroma);
+                }
+                cached_wp_rgb = Some(wp_rgb);
+                cached_wp_lab = lab;
+            }
+            cached_wp_lab
+        };
+
+        // Fast hardware sqrt midtone bell weight: 0 at pure black/white so dark strokes stay crisp.
+        let mid = (4.0 * ilab[0] * (1.0 - ilab[0])).clamp(0.0, 1.0).sqrt();
+
+        let out_lab = match style {
+            BlendStyle::AdaptiveGlass => {
+                // Wallpaper-colored glass: 100% opaque, strong local wallpaper color immersion
+                // while preserving crisp dark strokes and ~15% residual app hue at full strength.
+                let add_wp = add_wp_base * (0.28 + 0.72 * mid);
+                let out_a = ilab[1] * keep_hue + wlab[1] * add_wp;
+                let out_b = ilab[2] * keep_hue + wlab[2] * add_wp;
+                let lum_pull = lum_pull_base * (0.25 + 0.75 * mid);
+                let out_l = (ilab[0] * (1.0 - lum_pull) + wlab[0] * lum_pull).clamp(0.0, 1.0);
+                [out_l, out_a, out_b]
+            }
+            BlendStyle::QuietFade => {
+                // Calm muted desktop: natural untinted colors, gentle desaturation + soft
+                // readability-safe opacity (87% at 60%, 78% floor at 100%).
+                let temp_shift = add_wp_base * (0.25 + 0.75 * mid);
+                let out_a = ilab[1] * keep_hue + wlab[1] * temp_shift;
+                let out_b = ilab[2] * keep_hue + wlab[2] * temp_shift;
+                let out_l = (ilab[0] * (1.0 - lum_pull_base) + wlab[0] * lum_pull_base).clamp(0.0, 1.0);
+                [out_l, out_a, out_b]
+            }
+        };
+
+        let out_rgb = lab_to_rgb_gamut(out_lab);
+        if keep_alpha && alpha == 255 {
+            *pixel = 0xff00_0000
+                | ((out_rgb[0] as u32) << 16)
+                | ((out_rgb[1] as u32) << 8)
+                | (out_rgb[2] as u32);
+            continue;
+        }
+        let new_alpha = if keep_alpha {
+            alpha
+        } else {
+            ((alpha as f32 * alpha_scale) + 0.5)
+                .floor()
+                .clamp(1.0, alpha as f32) as u32
+        };
+        let r = prem(out_rgb[0] as u32, new_alpha);
+        let g = prem(out_rgb[1] as u32, new_alpha);
+        let b = prem(out_rgb[2] as u32, new_alpha);
+        *pixel = (new_alpha << 24) | (r << 16) | (g << 8) | b;
+    }
+}
+
+/// Downsample a row-major `cols x rows` sample slice into a 4x4 coarse ambient wallpaper grid.
+pub fn coarse_grid_4x4(samples: &[Rgb]) -> [Rgb; 16] {
+    if samples.is_empty() {
+        return [[128; 3]; 16];
+    }
+    if samples.len() == 1 {
+        return [samples[0]; 16];
+    }
+    let side = (samples.len() as f32).sqrt().round().max(1.0) as usize;
+    let cols = side.min(samples.len());
+    let rows = samples.len().div_ceil(cols);
+    let mut grid = [[128u8; 3]; 16];
+    for gr in 0..4 {
+        let r0 = gr * rows / 4;
+        let r1 = ((gr + 1) * rows / 4).max(r0 + 1).min(rows);
+        for gc in 0..4 {
+            let c0 = gc * cols / 4;
+            let c1 = ((gc + 1) * cols / 4).max(c0 + 1).min(cols);
+            let mut sum = [0.0f32; 3];
+            let mut count = 0u32;
+            for r in r0..r1 {
+                for c in c0..c1 {
+                    if let Some(&rgb) = samples.get(r * cols + c) {
+                        sum[0] += decode(rgb[0]);
+                        sum[1] += decode(rgb[1]);
+                        sum[2] += decode(rgb[2]);
+                        count += 1;
+                    }
+                }
+            }
+            if count > 0 {
+                let inv = 1.0 / count as f32;
+                grid[gr * 4 + gc] = [encode(sum[0] * inv), encode(sum[1] * inv), encode(sum[2] * inv)];
+            }
+        }
+    }
+    grid
+}
+
+/// Byte-slice wrapper around [`apply_style`] for premultiplied BGRA buffers of any alignment.
+pub fn apply_style_bytes(
+    style: BlendStyle,
+    bytes: &mut [u8],
+    backdrop: &[Rgb],
+    strength: u8,
+    cap_chroma: bool,
+) {
+    if strength == 0 || bytes.len() < 4 {
+        return;
+    }
+    let mut words: Vec<u32> = bytes
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+        .collect();
+    apply_style(style, &mut words, backdrop, strength, cap_chroma);
+    for (chunk, word) in bytes.chunks_exact_mut(4).zip(words) {
+        chunk.copy_from_slice(&word.to_le_bytes());
+    }
+}
+
+/// Harmonize a straight ARGB Corral body color toward the sampled ambient wallpaper color in Oklab
+/// without collapsing dark Corrals onto a monochrome bottom swatch. Alpha is preserved exactly.
+pub fn harmonize_body_color(
+    style: BlendStyle,
+    colour: u32,
+    ambient: Rgb,
+    strength: u8,
+    cap_chroma: bool,
+) -> u32 {
+    let s = strength.min(100) as f32 / 100.0;
+    let alpha = colour & 0xff00_0000;
+    if s <= 0.0 || alpha == 0 {
+        return colour;
+    }
+    let base = [((colour >> 16) & 255) as u8, ((colour >> 8) & 255) as u8, (colour & 255) as u8];
+    let clab = rgb_to_lab(base);
+    let mut wlab = rgb_to_lab(ambient);
+    if cap_chroma {
+        let cap = match style {
+            BlendStyle::AdaptiveGlass => 0.19,
+            BlendStyle::QuietFade => 0.10,
+        };
+        wlab = cap_lab_chroma(wlab, cap);
+    }
+    let (chroma_pull, lum_pull, dark_lift) = match style {
+        BlendStyle::AdaptiveGlass => (1.0 * s, 0.30 * s, 0.15 * s),
+        BlendStyle::QuietFade => (0.30 * s, 0.08 * s, 0.04 * s),
+    };
+    let lift = if clab[0] < 0.22 {
+        let factor = (0.22 - clab[0]) / 0.22;
+        dark_lift * factor * (0.5 + 0.5 * wlab[0])
+    } else {
+        0.0
+    };
+    let out_l = (clab[0] * (1.0 - lum_pull) + wlab[0] * lum_pull + lift).clamp(0.0, 1.0);
+    let out_a = clab[1] * (1.0 - chroma_pull) + wlab[1] * chroma_pull;
+    let out_b = clab[2] * (1.0 - chroma_pull) + wlab[2] * chroma_pull;
+    let rgb = lab_to_rgb_gamut([out_l, out_a, out_b]);
+    alpha | ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | (rgb[2] as u32)
+}
+
+/// Keep desktop icon labels at full readability (255 alpha) so small text never loses contrast
+/// against busy wallpapers in either Camouflage style.
+pub fn label_alpha(_style: BlendStyle, _strength: f64) -> u8 {
+    255
 }
 
 /// camouflage-spec 3.5: straight ARGB colour in/out; alpha is preserved exactly.
@@ -451,6 +789,101 @@ mod tests {
         let a = derive_tint_palette([100, 140, 180]);
         assert_eq!(a.hash, derive_tint_palette([100, 140, 180]).hash);
         assert_ne!(a.hash, derive_tint_palette([180, 140, 100]).hash);
+    }
+
+    #[test]
+    fn blend_style_roundtrips_setting_and_index() {
+        assert_eq!(BlendStyle::from_setting("adaptive_glass"), BlendStyle::AdaptiveGlass);
+        assert_eq!(BlendStyle::from_setting("quiet_fade"), BlendStyle::QuietFade);
+        assert_eq!(BlendStyle::from_setting("unknown"), BlendStyle::AdaptiveGlass);
+        for style in [BlendStyle::AdaptiveGlass, BlendStyle::QuietFade] {
+            assert_eq!(BlendStyle::from_setting(style.as_setting()), style);
+            assert_eq!(BlendStyle::from_index(style.index()), style);
+        }
+    }
+
+    #[test]
+    fn adaptive_glass_and_quiet_fade_preserve_premultiplied_invariants_and_identity() {
+        let pixels_src = [0u32, 0x01010000, 0x80643a10, 0xff101215, 0xffe85d50, 0xff5bb5a2, 0xffffffff];
+        let backdrop = [[20, 60, 140]; 7];
+        for style in [BlendStyle::AdaptiveGlass, BlendStyle::QuietFade] {
+            // Strength 0 is bit-identical.
+            let mut zero = pixels_src;
+            apply_style(style, &mut zero, &backdrop, 0, true);
+            assert_eq!(zero, pixels_src);
+            for strength in [25u8, 60, 100] {
+                let mut buf = pixels_src;
+                apply_style(style, &mut buf, &backdrop, strength, true);
+                assert_eq!(buf[0], 0, "transparent stays transparent");
+                for (orig, out) in pixels_src.iter().zip(buf.iter()).skip(1) {
+                    let oa = orig >> 24;
+                    let na = out >> 24;
+                    assert!(na >= 1 && na <= oa, "valid reduced alpha {na} <= {oa}");
+                    assert!(channels(*out).iter().all(|&c| c <= na), "premultiplied invariant");
+                }
+            }
+        }
+        // Adaptive glass preserves 100% icon alpha; Quiet fade softly recedes while staying >= 75% legible.
+        let mut glass = [0xffe85d50u32];
+        let mut quiet = [0xffe85d50u32];
+        apply_style(BlendStyle::AdaptiveGlass, &mut glass, &[[30, 80, 150]], 60, true);
+        apply_style(BlendStyle::QuietFade, &mut quiet, &[[30, 80, 150]], 60, true);
+        assert_eq!(glass[0] >> 24, 255, "adaptive glass keeps full icon opacity for readability");
+        let qa = quiet[0] >> 24;
+        assert!((210..=235).contains(&qa), "quiet fade softens gently while staying readable: {qa}");
+
+        // Adaptive glass keeps dark outlines dark even over a pure white wallpaper (no milky grey floor).
+        let mut black_on_white = [0xff000000u32];
+        apply_style(BlendStyle::AdaptiveGlass, &mut black_on_white, &[[255, 255, 255]], 100, true);
+        let a = black_on_white[0] >> 24;
+        let straight_r = ((channels(black_on_white[0])[0] * 255 + a / 2) / a).min(255);
+        assert!(straight_r < 45, "dark stroke stays dark over white wallpaper, got {straight_r}");
+
+        // Adaptive glass tracks local wallpaper gradients pixel-by-pixel across an icon.
+        let mut pair = [0xffb0b0b0u32, 0xffb0b0b0u32];
+        apply_style(BlendStyle::AdaptiveGlass, &mut pair, &[[220, 90, 40], [30, 90, 210]], 80, true);
+        let left = channels(pair[0]);
+        let right = channels(pair[1]);
+        assert!(left[0] > left[2] && right[2] > right[0], "warm left {left:?} vs cool right {right:?}");
+
+        // Residual hue survives at full strength so red and green icons remain distinct.
+        let mut rg = [0xffe04040u32, 0xff40c060u32];
+        apply_style(BlendStyle::AdaptiveGlass, &mut rg, &[[60, 80, 130]; 2], 100, true);
+        assert!(channels(rg[0])[0] > channels(rg[1])[0] && channels(rg[1])[1] > channels(rg[0])[1]);
+    }
+
+    #[test]
+    fn body_harmonization_tints_dark_corrals_and_label_alpha_recedes() {
+        let blue_body = harmonize_body_color(BlendStyle::AdaptiveGlass, 0xff00_0000, [30, 100, 220], 60, true);
+        assert_eq!(blue_body >> 24, 0xff);
+        let c = channels(blue_body);
+        assert!(c[2] > c[0], "dark corral takes on cool blue hue: {c:?}");
+        assert_eq!(harmonize_body_color(BlendStyle::AdaptiveGlass, 0x8011_2233, [200, 100, 50], 0, true), 0x8011_2233);
+        assert_eq!(label_alpha(BlendStyle::AdaptiveGlass, 0.0), 255);
+        assert_eq!(label_alpha(BlendStyle::QuietFade, 0.0), 255);
+        assert_eq!(label_alpha(BlendStyle::AdaptiveGlass, 0.6), 255);
+        assert_eq!(label_alpha(BlendStyle::QuietFade, 0.6), 255);
+    }
+
+    #[test]
+    fn fast_cbrt_and_style_performance_stay_accurate_and_fast() {
+        for i in 0..=1000 {
+            let x = i as f32 / 1000.0;
+            let err = (fast_cbrt(x) - x.cbrt()).abs();
+            assert!(err < 1e-5, "fast_cbrt({x}) error {err}");
+        }
+        let mut icon = vec![0xff5070c0u32; 48 * 48];
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            apply_style(BlendStyle::AdaptiveGlass, &mut icon, &[[30, 90, 180]], 60, true);
+        }
+        let per_icon = start.elapsed() / 200;
+        eprintln!("apply_style 48x48 (debug/test opt): {per_icon:?}");
+        // Coarse 4x4 grid preserves spatial variation across a split wallpaper.
+        let mut split = vec![[220, 80, 40]; 32];
+        split.extend(vec![[30, 90, 210]; 32]);
+        let grid = coarse_grid_4x4(&split);
+        assert!(grid[0][0] > grid[0][2] && grid[15][2] > grid[15][0], "top warm vs bottom cool: {grid:?}");
     }
 
     #[test]

@@ -6,10 +6,14 @@ mod creation_glue;
 mod corral_off;
 mod covered_icons;
 mod group_menu;
+mod group_search;
 mod hosting;
 mod input;
 mod item_drag;
 mod layout_startup;
+mod find_overlay;
+mod quick_look;
+mod notes;
 mod first_run;
 mod metrics;
 mod views;
@@ -117,6 +121,7 @@ const WM_LAYOUT_NOTICE: u32 = WM_APP + 0x23;
 const WM_FIRST_RUN: u32 = WM_APP + 0x24;
 
 const HOTKEY_QUIT: i32 = 1;
+const HOTKEY_FIND: i32 = 2;
 const EM_SETSEL: u32 = 0x00B1;
 
 struct Item {
@@ -154,10 +159,9 @@ struct GroupWindow {
     /// The pointer is over the title strip (hover mix) and which title button it is over.
     strip_hot: bool,
     hot_button: Option<TitleButton>,
-    /// Published per-member title bars, plus their independent hover/capture state.
+    /// Published per-member title bars, plus their independent hover state.
     segments: Vec<SegmentHit>,
     segment_hot: Option<(u64, group_paint::SegmentPart)>,
-    segment_press: Option<(u64, group_paint::SegmentPart)>,
     segment_hover: std::collections::HashMap<u64, f64>,
 }
 
@@ -174,6 +178,24 @@ enum TitleButton {
     Menu,
     Up,
     Close,
+}
+
+/// One captured press on a title-strip button, Gate glyph or per-tab segment button.
+/// Keeping all three in a single `Option<TitlePress>` on `App` guarantees mutual exclusion and
+/// single-place cancellation on capture loss, tab switches, Range switches, DPI changes and restores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TitlePress {
+    /// Group window that owns mouse capture (`GroupWindow::id`).
+    pub owner: u64,
+    pub kind: TitlePressKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TitlePressKind {
+    Menu,
+    Close,
+    GateGlyph,
+    Segment { member: u64, part: group_paint::SegmentPart },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -791,7 +813,6 @@ struct App {
     /// The dragged Corral shown at 70 % while a drop zone is armed.
     tab_fade: Option<u64>,
     tab_hover_state: crate::tabs::HoverState,
-    tab_save_pending: bool,
     /// Unmodified settings exclusions; tab-inherited exemptions are a layout-owned overlay.
     tab_base_exclusions: Option<String>,
     /// The item drag while OLE owns it (between the hand-over and `finish_ole_drag`).
@@ -834,8 +855,8 @@ struct App {
     /// (a rolled group opens on pointer *entry*).
     roll_hover_suppressed: Option<u64>,
     pending_hover: Option<u64>,
-    /// Portal whose title glyph received the left-button press (acts on release).
-    glyph_press: Option<u64>,
+    /// Active captured press on a title button, Gate glyph or per-tab segment button.
+    title_press: Option<TitlePress>,
     /// Hover level per group (0..250 over 250 ms): drives the
     /// title darkening and the title-bar control alpha. `title_hot` = group under the pointer.
     title_hover: HashMap<u64, f64>,
@@ -843,13 +864,13 @@ struct App {
     title_cache: std::cell::RefCell<HashMap<u64, std::rc::Rc<paint::TitleMetrics>>>,
     title_hot: Option<u64>,
     title_clock: Option<Instant>,
-    /// Title-bar control pressed (group id, true = close) - acts on release.
-    control_press: Option<(u64, bool)>,
     /// Group whose full render is owed by the coalescing drag timer (`TIMER_DRAG_RENDER`).
     drag_render_pending: Option<u64>,
     /// Wallpaper-independent move surface already presented; reset on release/capture loss.
     drag_overlay: Option<u64>,
     preview_camouflage_moving: bool,
+    preview_bar_hover: bool,
+    loose_hover: Option<String>,
     /// OLE drop-target registrations per window (dropped before the window is destroyed).
     drop_registrations: HashMap<isize, dragdrop::Registration>,
     /// Where items dropped from Explorer should go once they appear (lower-case parsing name).
@@ -887,6 +908,20 @@ struct App {
     covered_loose: std::collections::HashSet<String>,
     /// Incremental display-name search in the focused Corral or Gate.
     type_ahead: type_ahead::TypeAhead,
+    /// Pinned inline search bar inside Corrals and Folder Gates (`app/group_search.rs`).
+    group_search: group_search::State,
+    /// Global "Find anything" floating overlay (`app/find_overlay.rs`).
+    find_overlay: Option<find_overlay::FindOverlay>,
+    /// Instant floating Quick Look file preview (`Space`, `app/quick_look.rs`).
+    quick_look: Option<quick_look::QuickLook>,
+    /// Active multiline editor for a Sticky Note / Checklist Corral (`app/notes.rs`).
+    note_editor: Option<notes::NoteEditor>,
+    /// In-memory layout undo/redo ring buffer (`Ctrl+Z` / `Ctrl+Y`, layout references only).
+    undo: crate::undo::UndoStack,
+    /// Layout snapshot captured when a Corral move or resize drag begins.
+    drag_undo_layout: Option<Layout>,
+    /// Settings snapshot captured before applying a Look preset so "Revert last preset" can undo it.
+    previous_look_settings: Option<Settings>,
     /// Backups engine (`app/snapshot_glue.rs`): store, cursor gate, last daily-capture error.
     snap: snapshot_glue::State,
     style_last_nonce: Option<u64>,
@@ -1087,9 +1122,28 @@ fn pre_translate(msg: &MSG) -> bool {
             }
         });
     }
-    // Never feed input to a hidden tab.
+    // While the global Find Anything or Quick Look overlay owns focus, let its own window receive every key/wheel.
+    if APP.with(|cell| cell.try_borrow().ok().is_some_and(|g| g.as_ref().is_some_and(|app| app.find_overlay_owns(msg.hwnd) || app.quick_look_owns(msg.hwnd)))) {
+        return false;
+    }
+    // Never feed input to a hidden tab; release any title press that belonged to it before swallowing.
     if APP.with(|cell| cell.try_borrow().ok().is_some_and(|g| g.as_ref().is_some_and(|app| app.inactive_tab_window(msg.hwnd))))
-        && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) { return true }
+        && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
+        if msg.message == WM_LBUTTONUP {
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(app) = guard.as_mut() {
+                        if let Some(id) = app.groups.iter().find(|g| g.hwnd == msg.hwnd).map(|g| g.id) {
+                            if app.title_press.is_some_and(|p| p.owner == id) {
+                                app.cancel_title_press();
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        return true;
+    }
     // Alt+Left/Right while a Gate has focus belong to the Gate, before Range switching (folder-gate-host-spec 2.5).
     if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_APPCOMMAND)
         && APP.with(|cell| cell.try_borrow_mut().ok().is_some_and(|mut g| g.as_mut().is_some_and(|app| app.portal_key(msg)))) {
@@ -1135,7 +1189,7 @@ pub fn run(opts: Options) -> i32 {
     log(&format!("shell extensions refused in-process: {blocked:?}"));
     log(&format!("menu theme (SetPreferredAppMode): {:?}", crate::menu_theme::apply()));
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }.map(|m| HINSTANCE(m.0)).unwrap_or_default();
-    for class in [w!("CorralPreview"), w!("CorralSurface"), w!("CorralGroup"), w!("CorralMessage"), w!("CorralGhost"), w!("CorralTaskbarItem")] {
+    for class in [w!("CorralPreview"), w!("CorralSurface"), w!("CorralGroup"), w!("CorralMessage"), w!("CorralGhost"), w!("CorralTaskbarItem"), w!("CorralFind"), w!("CorralQuickLook")] {
         register_class(instance, class);
     }
     let app = match App::create(opts, instance, settings_existed) {
@@ -1182,9 +1236,9 @@ pub fn run(opts: Options) -> i32 {
     // The wallpaper worker must not post to the message window once it is going away.
     crate::tint::set_notify_window(0);
     let app = APP.with(|cell| cell.borrow_mut().take());
-    if let Some(app) = app {
-        // Flush selection/order/membership even when orderly exit beats the 2 s debounce.
-        app.save();
+    if let Some(mut app) = app {
+        // Flush any debounced tab/layout/desk-setup save even when exit beats the timers.
+        app.flush_pending_saves();
         app.shutdown();
     }
     crate::render::release_factories();
@@ -1209,7 +1263,7 @@ impl App {
                         CW_USEDEFAULT, CW_USEDEFAULT, pw, ph, HWND::default(), HMENU::default(), instance, None)
                 }
                 .map_err(|e| format!("preview window: {e}"))?;
-                preview_desktop::attach_menu(hwnd).map_err(|e| format!("preview menu: {e}"))?;
+                preview_desktop::configure_preview_chrome(hwnd);
                 crate::app_icon::set_for_dpi(hwnd, unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) });
                 (hwnd, Some(hwnd), None)
             }
@@ -1248,6 +1302,9 @@ impl App {
         unsafe {
             let _ = RegisterHotKey(message_window, HOTKEY_QUIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT, 'Q' as u32);
             if host.is_some() {
+                use windows::Win32::UI::Input::KeyboardAndMouse::MOD_NOREPEAT;
+                let ok = RegisterHotKey(message_window, HOTKEY_FIND, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'F' as u32).is_ok();
+                log(&format!("find hotkey (Ctrl+Alt+F): registered={ok}"));
                 SetTimer(message_window, TIMER_REASSERT, 2000, None);
             }
             SetTimer(message_window, TIMER_SETTINGS, 2000, None);
@@ -1301,7 +1358,6 @@ impl App {
             tab_overlay: None,
             tab_fade: None,
             tab_hover_state: crate::tabs::HoverState::default(),
-            tab_save_pending: false,
             tab_base_exclusions: None,
             ole_drag: None,
             naming: None,
@@ -1327,15 +1383,16 @@ impl App {
             hot_group: None,
             roll_hover_suppressed: None,
             pending_hover: None,
-            glyph_press: None,
+            title_press: None,
             title_hover: HashMap::new(),
             title_cache: Default::default(),
             title_hot: None,
             title_clock: None,
-            control_press: None,
             drag_render_pending: None,
             drag_overlay: None,
             preview_camouflage_moving: false,
+            preview_bar_hover: false,
+            loose_hover: None,
             drop_registrations: HashMap::new(),
             pending_drops: HashMap::new(),
             quick_reloads: Vec::new(),
@@ -1354,6 +1411,13 @@ impl App {
             selection: selection::State::default(),
             covered_loose: Default::default(),
             type_ahead: type_ahead::TypeAhead::default(),
+            group_search: group_search::State::default(),
+            find_overlay: None,
+            quick_look: None,
+            note_editor: None,
+            undo: crate::undo::UndoStack::default(),
+            drag_undo_layout: None,
+            previous_look_settings: None,
             snap: snapshot_glue::State::default(),
             style_last_nonce: None,
             color_overlay: Default::default(),
@@ -1405,14 +1469,17 @@ impl App {
             first_run_qa == "1" || first_run_qa == "scatter",
         );
         self.layout_recovery = recovery;
-        for g in &mut layout.groups {g.style.migrate_tint_source(self.settings.color,self.settings.desktop_tint_icons_color);}
+        for g in &mut layout.groups {
+            g.style.migrate_tint_source(self.settings.color, self.settings.desktop_tint_icons_color);
+            g.prune_orphan_pins();
+        }
         layout
     }
 
     fn save(&self) {
         if self.layout_recovery.saving_disabled { return; }
         // desk-setups-spec 3.2: publish a user gesture once after its quiet period.
-        // this deferral can lose one edit if the process dies inside the 500 ms quiet period.
+        // Orderly exit and WM_ENDSESSION flush through `flush_pending_saves`.
         if crate::desk_setup::defers_save(self.layout.desk_setups.runtime.edit_pending, self.profile_pending.is_some(), self.profiles_enabled()) { return; }
         if matches!(self.drag, Drag::MoveGroup { .. } | Drag::ResizeGroup { .. }) || self.tab_defer_save { return; }
         if !self.snapshot_may_save_layout() {
@@ -1420,9 +1487,25 @@ impl App {
         }
         // `layout_to_save` never contains an unfinished colour draft.
         let mut layout = self.layout_to_save().into_owned();
-        for g in &mut layout.groups {g.style.migrate_tint_source(self.settings.color,self.settings.desktop_tint_icons_color);}
+        for g in &mut layout.groups {
+            g.style.migrate_tint_source(self.settings.color, self.settings.desktop_tint_icons_color);
+            g.prune_orphan_pins();
+        }
         if let Err(e) = self.layout_recovery.save(&self.opts.layout_path, &layout) {
             eprintln!("corral: save failed: {e}");
+        }
+    }
+
+    /// Flush any debounced layout, tab or desk-setup save on orderly exit or Windows session end.
+    pub(super) fn flush_pending_saves(&mut self) {
+        unsafe {
+            let _ = KillTimer(self.message_window, TIMER_LAYOUT_SAVE);
+            let _ = KillTimer(self.message_window, TIMER_TAB_SAVE);
+            let _ = KillTimer(self.message_window, TIMER_DESK_SAVE);
+        }
+        match plan_exit_flush(self.layout.desk_setups.runtime.edit_pending, self.profile_pending.is_some()) {
+            ExitFlush::DeskThenSave => self.desk_save_timer(),
+            ExitFlush::SaveDirectly => self.save(),
         }
     }
 
@@ -1684,14 +1767,41 @@ impl App {
             self.end_header_press(false);
             if msg == WM_KEYDOWN { return Some(LRESULT(0)); }
         }
+        if msg == WM_CTLCOLOREDIT {
+            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut _);
+            let ctrl = HWND(lparam.0 as *mut _);
+            if let Some(res) = self.note_editor_ctlcolor(hdc, ctrl) {
+                return Some(res);
+            }
+        }
+        if self.title_press.is_some() && matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
+            self.cancel_title_press();
+        }
+        if self.note_editor_open() && matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
+            self.finish_note_edit(true);
+        }
 
         if msg==crate::camouflage::runtime::WM_READY && hwnd==self.message_window {
             // camouflage-spec 4: lparam names the one Corral whose palette or fade moved; 0 = all.
             match lparam.0 as u64 { 0 => self.rerender_camouflage(), id => self.rerender_group(id) }
             return Some(LRESULT(0));
         }
+        if msg == quick_look::WM_READY && hwnd == self.message_window {
+            self.apply_quick_look_ready();
+            return Some(LRESULT(0));
+        }
+        if msg == find_overlay::WM_RECENTS_READY && hwnd == self.message_window {
+            self.apply_find_recents_ready();
+            return Some(LRESULT(0));
+        }
         if self.taskbar_owns(hwnd) {
             return self.taskbar_message(msg, wparam, lparam);
+        }
+        if self.find_overlay_owns(hwnd) {
+            return self.handle_find_overlay(msg, wparam, lparam);
+        }
+        if self.quick_look_owns(hwnd) {
+            return self.handle_quick_look(msg, wparam, lparam);
         }
         // Central show guard: quick-hide and page animation must never resurrect inactive members.
         let member_id = self.groups.iter().find(|g| g.hwnd == hwnd).map(|g| g.id);
@@ -1703,7 +1813,11 @@ impl App {
                 pos.flags = (pos.flags & !SWP_SHOWWINDOW) | SWP_HIDEWINDOW;
             }
         }
-        if inactive && matches!(msg, WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_KEYDOWN | WM_CHAR | WM_CONTEXTMENU) {
+        if inactive && matches!(msg, WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_KEYDOWN | WM_CHAR | WM_CONTEXTMENU | WM_CAPTURECHANGED | WM_CANCELMODE) {
+            if matches!(msg, WM_LBUTTONUP | WM_CAPTURECHANGED | WM_CANCELMODE)
+                && member_id.is_some_and(|id| self.title_press.is_some_and(|p| p.owner == id)) {
+                self.cancel_title_press();
+            }
             return Some(LRESULT(0));
         }
         // TranslateMessage in run() generates WM_CHAR; pre_translate leaves it for the active
@@ -1715,8 +1829,35 @@ impl App {
                     self.type_ahead.clear();
                     return Some(LRESULT(0));
                 }
+                if self.group_search_char(id, wparam.0 as u16) {
+                    return Some(LRESULT(0));
+                }
                 self.handle_type_ahead(wparam.0 as u16, id);
                 return Some(LRESULT(0)); // no match (or a control character) is silent
+            }
+            // Glance + type: typing any printable character while Glance is active opens Find Anything.
+            if hwnd == self.surface_hwnd && self.peek.is_on() && self.naming.is_none() && self.renaming.is_none() {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_LMENU, VK_RMENU};
+                let (ctrl, lalt, ralt) = unsafe {
+                    (GetKeyState(VK_CONTROL.0 as i32) < 0, GetKeyState(VK_LMENU.0 as i32) < 0, GetKeyState(VK_RMENU.0 as i32) < 0)
+                };
+                let unit = wparam.0 as u16;
+                if type_ahead::is_text_char(unit, ctrl, lalt, ralt) {
+                    if let Some(ch) = char::from_u32(u32::from(unit)).filter(|c| !c.is_control() && *c != ' ') {
+                        let mut buf = [0u8; 4];
+                        let seed = ch.encode_utf8(&mut buf);
+                        self.open_find_overlay(Some(seed));
+                        return Some(LRESULT(0));
+                    }
+                }
+            }
+        }
+        if msg == WM_KILLFOCUS {
+            if let Some(id) = member_id {
+                if self.group_search.is_focused(id) {
+                    self.group_search.unfocus(id);
+                    self.rerender_group(id);
+                }
             }
         }
         if msg == WM_DISPLAYCHANGE { self.draw_cancel(creation::CancelReason::DisplayChange); }
@@ -1807,6 +1948,13 @@ impl App {
                     unsafe { PostQuitMessage(0) };
                     return Some(LRESULT(0));
                 }
+                WM_QUERYENDSESSION => return Some(LRESULT(1)),
+                WM_ENDSESSION => {
+                    if should_flush_on_end_session(wparam.0) {
+                        self.flush_pending_saves();
+                    }
+                    return Some(LRESULT(0));
+                }
                 _ => return None,
             }
         }
@@ -1894,7 +2042,6 @@ impl App {
             }
             WM_TIMER if wparam.0 == TIMER_TAB_SAVE => {
                 unsafe { let _ = KillTimer(self.message_window, TIMER_TAB_SAVE); }
-                self.tab_save_pending = false;
                 self.save();
                 Some(LRESULT(0))
             }
@@ -2011,7 +2158,15 @@ impl App {
                 // One timer steps every running real-colour fade (camouflage-spec 2, 6).
                 let (ids, running) = crate::camouflage::runtime::fade_tick();
                 if !running { unsafe { let _ = KillTimer(self.message_window, wparam.0); } }
-                for id in ids { self.rerender_group(id); }
+                let mut surface_dirty = false;
+                for id in ids {
+                    if crate::camouflage::runtime::is_loose_fade_id(id) {
+                        surface_dirty = true;
+                    } else {
+                        self.rerender_group(id);
+                    }
+                }
+                if surface_dirty { self.render_surface(); }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == peek::TIMER_PEEK => {
@@ -2032,6 +2187,25 @@ impl App {
             }
             WM_HOTKEY if wparam.0 == HOTKEY_QUIT as usize => {
                 unsafe { PostQuitMessage(0) };
+                Some(LRESULT(0))
+            }
+            WM_HOTKEY if wparam.0 == HOTKEY_FIND as usize => {
+                if !self.settings.disabled {
+                    if self.find_overlay_open() {
+                        self.close_find_overlay();
+                    } else {
+                        self.finish_note_edit(true);
+                        self.open_find_overlay(None);
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            WM_QUERYENDSESSION => Some(LRESULT(1)),
+            WM_ENDSESSION => {
+                if should_flush_on_end_session(wparam.0) {
+                    self.finish_note_edit(true);
+                    self.flush_pending_saves();
+                }
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
@@ -2115,7 +2289,55 @@ impl App {
         }
     }
 
-    fn open_settings_window(&self) {
+    /// Snapshot the current stored layout before a committed layout-only edit.
+    pub(super) fn push_undo_before(&mut self, label: &'static str) {
+        let snapshot = self.layout_to_save().into_owned();
+        self.undo.push_before(label, snapshot);
+    }
+
+    /// Undo the last layout arrangement edit (`Ctrl+Z`). Never moves or deletes any file on disk.
+    pub(super) fn undo_layout(&mut self) {
+        if self.layout.desktop_locked || self.profile_pending.is_some() || !matches!(self.drag, Drag::None) || self.ole_drag.is_some() {
+            return;
+        }
+        let current = self.layout_to_save().into_owned();
+        let Some((label, restored)) = self.undo.undo(current) else { return };
+        log(&format!("undo: {label}"));
+        self.apply_history_layout(restored);
+    }
+
+    /// Redo the last undone layout arrangement edit (`Ctrl+Y` / `Ctrl+Shift+Z`). Never touches files.
+    pub(super) fn redo_layout(&mut self) {
+        if self.layout.desktop_locked || self.profile_pending.is_some() || !matches!(self.drag, Drag::None) || self.ole_drag.is_some() {
+            return;
+        }
+        let current = self.layout_to_save().into_owned();
+        let Some((label, restored)) = self.undo.redo(current) else { return };
+        log(&format!("redo: {label}"));
+        self.apply_history_layout(restored);
+    }
+
+    fn apply_history_layout(&mut self, restored: Layout) {
+        self.cancel_title_press();
+        self.end_header_press(false);
+        self.close_find_overlay();
+        self.close_quick_look();
+        self.finish_note_edit(false);
+        self.group_search.clear_all();
+        self.drag_undo_layout = None;
+        self.color_overlay.forget();
+        self.layout = crate::undo::merge_restored(&self.layout, restored);
+        self.runtime_bodies.clear();
+        self.rebuild_runtime_bodies();
+        self.clamp_profile_titles();
+        self.record_desk_edit();
+        self.save();
+        self.sync_group_windows();
+        self.arrange_loose();
+        self.refresh_all();
+    }
+
+    pub(super) fn open_settings_window(&self) {
         // One settings window per layout: several would each save their whole snapshot over the others.
         if crate::settings::style_request::send_raise(&self.opts.layout_path) == crate::settings::style_request::LiveOutcome::Applied {
             return;
@@ -2138,6 +2360,45 @@ impl App {
 pub fn tick_ms() -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExitFlush {
+    /// Flush `edit_pending` through `desk_save_timer()` (which records the desk edit and saves).
+    DeskThenSave,
+    /// Save directly (respecting `defers_save` when a display change is still settling).
+    SaveDirectly,
+}
+
+fn plan_exit_flush(edit_pending: bool, profile_pending: bool) -> ExitFlush {
+    if edit_pending && !profile_pending {
+        ExitFlush::DeskThenSave
+    } else {
+        ExitFlush::SaveDirectly
+    }
+}
+
+fn should_flush_on_end_session(wparam: usize) -> bool {
+    wparam != 0
+}
+
+#[cfg(test)]
+mod exit_flush_tests {
+    use super::*;
+
+    #[test]
+    fn pending_desk_edit_flushes_before_saving_unless_display_settle_is_active() {
+        assert_eq!(plan_exit_flush(true, false), ExitFlush::DeskThenSave);
+        assert_eq!(plan_exit_flush(true, true), ExitFlush::SaveDirectly);
+        assert_eq!(plan_exit_flush(false, false), ExitFlush::SaveDirectly);
+        assert_eq!(plan_exit_flush(false, true), ExitFlush::SaveDirectly);
+    }
+
+    #[test]
+    fn end_session_only_flushes_when_session_is_actually_ending() {
+        assert!(!should_flush_on_end_session(0));
+        assert!(should_flush_on_end_session(1));
+    }
 }
 
 #[cfg(test)]

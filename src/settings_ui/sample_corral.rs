@@ -17,6 +17,7 @@ struct StyleKey {
     outline: bool,
     opacity: u8,
     uses_tint: bool,
+    blend_style: camouflage::BlendStyle,
     /// The room reserved for the hover buttons moves the title.
     controls: bool,
     /// A high-contrast theme switch changes every colour the painter uses.
@@ -57,29 +58,18 @@ fn rgba(color: u32, alpha: u8) -> Rgba {
 /// camouflage-spec 3.1: convert COLORREF only at the drawing boundary.
 pub(super) fn color_rgb(c: u32) -> camouflage::Rgb { camouflage::runtime::colorref_rgb(c) }
 pub(super) fn color_argb(c: u32) -> u32 { camouflage::runtime::colorref_argb(c) }
-pub(super) fn mapped_color(p: &camouflage::Palette, strength: u8, c: u32) -> u32 {
-    let argb = camouflage::recolor_color(p, strength, color_argb(c));
+pub(super) fn harmonized_color(
+    style: camouflage::BlendStyle,
+    ambient: camouflage::Rgb,
+    strength: u8,
+    cap_chroma: bool,
+    c: u32,
+) -> u32 {
+    let argb = camouflage::harmonize_body_color(style, color_argb(c), ambient, strength, cap_chroma);
     camouflage::runtime::rgb_colorref([(argb >> 16) as u8, (argb >> 8) as u8, argb as u8])
-}
-pub(super) fn wallpaper_palette(w: &tint::Wallpaper, rect: [i32; 4]) -> camouflage::Palette {
-    camouflage::derive_wallpaper_palette(&camouflage::sample_rect(w, rect, 32))
 }
 pub(super) fn apply_pixels(p: &camouflage::Palette, strength: u8, bytes: &mut [u8]) {
     camouflage::apply_duotone_bytes(p, strength, bytes);
-}
-/// camouflage-spec 3.5: Auto picks white or dark text against the backdrop the Corral really has:
-/// its (possibly mapped) colour over the sampled mean by the see-through amount.
-pub(super) fn auto_text_color(settings: &Settings, wallpaper: &tint::Wallpaper, rect: [i32; 4], palette: &camouflage::Palette, strength: u8, background: u32, alpha: u8) -> u32 {
-    auto_text_color_for(settings.desktop_blend_icons && settings.desktop_blend_corral_backgrounds, wallpaper, rect, palette, strength, background, alpha)
-}
-/// As [`auto_text_color`], with the Corral's own `blend_body` choice (Camouflage on icons and backgrounds).
-pub(super) fn auto_text_color_for(blend_body: bool, wallpaper: &tint::Wallpaper, rect: [i32; 4], palette: &camouflage::Palette, strength: u8, background: u32, alpha: u8) -> u32 {
-    let mean = camouflage::mean_color(&camouflage::sample_rect(wallpaper, rect, 32));
-    let colour = if blend_body {
-        mapped_color(palette, strength, background)
-    } else { background };
-    let text = camouflage::auto_text_color(camouflage::composite_backdrop(color_rgb(colour), mean, 255 - alpha));
-    camouflage::runtime::rgb_colorref([(text >> 16) as u8, (text >> 8) as u8, text as u8])
 }
 thread_local! {
     /// The cached source is the desktop colour because the picture was not ready: ask again on the next paint.
@@ -293,6 +283,7 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
         outline: settings.outline,
         opacity: settings.desktop_blend_icon_opacity,
         uses_tint: settings.desktop_blend_uses_tint_icons_color,
+        blend_style: settings.blend_style(),
         controls: settings.use_titlebar_controls,
         high_contrast,
     };
@@ -321,13 +312,22 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
     let alpha = group_paint::see_through_alpha(model.see_through as i64);
     let sampled = &p.sampled_group;
     let chosen = model.tint_in_use();
-    let palette = if model.blend_icons && !settings.desktop_blend_uses_tint_icons_color {
-        wallpaper_palette(sampled, [0,0,w as i32,h as i32])
-    } else { camouflage::derive_tint_palette(color_rgb(chosen)) };
+    let blend_style = settings.blend_style();
+    let palette = camouflage::derive_tint_palette(color_rgb(chosen));
     let strength = if model.blend_icons {super::look_pages::blend_percent(settings.desktop_blend_icon_opacity) as u8} else {100};
+    let mean = camouflage::mean_color(&camouflage::sample_rect(sampled, [0, 0, w as i32, h as i32], 32));
+    let ambient = if settings.desktop_blend_uses_tint_icons_color { color_rgb(chosen) } else { mean };
+    let rendered_color = if body_blend {
+        harmonized_color(blend_style, ambient, strength, !settings.desktop_blend_uses_tint_icons_color, model.color)
+    } else { model.color };
     // Item labels read the body alone (corral-painting-spec 4.4); the title text is decided by the painter.
-    let text_color = if model.text_auto {auto_text_color_for(body_blend,sampled,[0,0,w as i32,h as i32],&palette,strength,model.color,alpha)} else {model.text_color};
-    let rendered_color=if body_blend {mapped_color(&palette,strength,model.color)} else {model.color};
+    let text_color = if model.text_auto {
+        let text = camouflage::auto_text_color(camouflage::composite_backdrop(color_rgb(rendered_color), mean, 255 - alpha));
+        camouflage::runtime::rgb_colorref([(text >> 16) as u8, (text >> 8) as u8, text as u8])
+    } else { model.text_color };
+    let label_alpha = if model.blend_icons {
+        camouflage::label_alpha(blend_style, strength as f64 / 100.0)
+    } else { 255 };
     let title_text = "Downloads";
     let weight = group_paint::title_weight(None);
     let text_w = group_paint::measure_title(title_text, dpi, weight, false);
@@ -440,9 +440,9 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
                         family: crate::style::FONT,
                         size_px: scf(11.0, dpi),
                         weight: 400,
-                        color: rgba(if model.text_auto { text_color } else { 0x00ff_ffff },255),
+                        color: rgba(if model.text_auto { text_color } else { 0x00ff_ffff }, label_alpha),
                         align: Align::Center,
-                        shadow: Some((Rgba::new(0, 0, 0, 153), scf(1.0, dpi), scf(1.0, dpi))),
+                        shadow: Some((Rgba::new(0, 0, 0, ((153u32 * label_alpha as u32 + 127) / 255) as u8), scf(1.0, dpi), scf(1.0, dpi))),
                     },
                 )?;
             }
@@ -450,8 +450,15 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
         })?;
     }
     profile.mark("labels");
-    // camouflage-spec 3.4/3.5: icons only; text never enters the pixel mapping.
-    if (model.blend_icons || model.tint_icons) && icons_dirty {
+    // Camouflage applies local Adaptive glass / Quiet fade; plain Tint uses the single-colour palette.
+    if model.blend_icons && icons_dirty {
+        let backdrop = if settings.desktop_blend_uses_tint_icons_color {
+            vec![color_rgb(chosen)]
+        } else {
+            sampled.sample_grid([0, 0, w as i32, h as i32], w as usize, h as usize)
+        };
+        camouflage::apply_style_bytes(blend_style, p.icons.pixels_mut(), &backdrop, strength, !settings.desktop_blend_uses_tint_icons_color);
+    } else if model.tint_icons && icons_dirty {
         apply_pixels(&palette, strength, p.icons.pixels_mut());
     }
     profile.mark("icon-effects");
@@ -623,9 +630,10 @@ mod tests {
         paint(p,&settings,&m).unwrap();
         let labels=p.labels.pixels().to_vec();
         let titles=p.title.pixels().to_vec();
-        {
-            m.blend_icons=true;
-            settings.desktop_blend_icons=true;
+        m.blend_icons=true;
+        settings.desktop_blend_icons=true;
+        for style in [camouflage::BlendStyle::AdaptiveGlass, camouflage::BlendStyle::QuietFade] {
+            settings.desktop_blend_style = style.as_setting().into();
             for strength in [0,128,255] {
                 settings.desktop_blend_icon_opacity=strength;
                 paint(p,&settings,&m).unwrap();

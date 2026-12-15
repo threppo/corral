@@ -25,6 +25,7 @@ impl App {
             GroupContent::Items { .. } => g.columns(),
             GroupContent::Portal { path } => view_state::details_columns(self.portal_current_path(id).unwrap_or(path),
                 &self.layout.view_states, self.settings.folder_portals_inherit_view),
+            GroupContent::Notes { .. } => DetailsColumns::default(),
         }
     }
     fn store_columns(&mut self, id: u64, columns: Option<&DetailsColumns>) {
@@ -42,6 +43,7 @@ impl App {
                 if let Some(columns) = columns { view_state::set_details_columns(&mut self.layout.view_states, &folder, columns); }
                 else { view_state::reset_details_columns(&mut self.layout.view_states, &folder); }
             }
+            GroupContent::Notes { .. } => return,
         }
         self.save();
         self.refresh_all();
@@ -200,11 +202,13 @@ impl App {
                 View::from_mode(view_state::resolve_view(current, &self.layout.view_states,
                     self.settings.folder_portals_inherit_view, view_state::Context { desktop_icon_size: 32 }).style.mode)
             }
+            GroupContent::Notes { .. } => View::Icons,
         }
     }
 
     pub(super) fn set_group_view(&mut self, id: u64, view: View) {
         if self.group_view(id) == view { return; }
+        self.push_undo_before("Change view");
         self.end_header_press(false);
         self.header_hover = None;
         let anchors: Vec<_> = self.layout.groups.iter().map(|g| {
@@ -221,6 +225,7 @@ impl App {
                 let current = self.portal_current_path(id).unwrap_or(path).to_string();
                 view_state::set_view(&mut self.layout.view_states, &current, view);
             }
+            GroupContent::Notes { .. } => return,
         }
         self.hide_item_tip();
         self.item_hover = None;

@@ -31,6 +31,7 @@ const NIN_KEYSELECT: u32 = WM_USER + 1;
 const MENU_SHOW: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_HIDE: usize = 3;
+const MENU_FIND: usize = 4;
 
 /// The last activated window that is not Corral's and is a real application window: what the
 /// foreground returns to when the click on the icon left the taskbar in front (written by the
@@ -483,6 +484,9 @@ impl App {
             let off = self.settings.disabled;
             let show = if off { w!("Turn Corral on") } else if self.peek.is_on() { w!("Hide Corrals") } else { w!("Show Corrals") };
             let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, show);
+            if !off {
+                let _ = AppendMenuW(menu, MF_STRING, MENU_FIND, w!("Find anything...\tCtrl+Alt+F"));
+            }
             let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Configure Corral..."));
             crate::app_icon::set_menu_item_icon(menu, MENU_SETTINGS as u32, windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd));
             if !off {
@@ -501,6 +505,7 @@ impl App {
         log(&format!("taskbar item: menu choice {choice}"));
         match choice {
             MENU_SHOW => self.taskbar_flip(),
+            MENU_FIND => self.open_find_overlay(None),
             MENU_SETTINGS => self.open_settings_window(),
             MENU_HIDE => self.taskbar_closed(),
             _ => {}

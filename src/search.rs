@@ -1,0 +1,191 @@
+//! Pure text matching and ranking shared by in-Corral/Gate search and global Find Anything.
+//!
+//! Matching is case-insensitive Unicode lowercase without diacritic stripping (consistent with
+//! `type_ahead.rs` for Polish and other non-ASCII names). Multi-word queries require every
+//! whitespace-separated token to match either the display name or the file name.
+
+/// A searchable entry across Corrals, Folder Gates, and loose desktop items.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub display_name: String,
+    pub parsing_name: String,
+    /// Human-readable origin label shown on the right of each row (e.g. "Downloads · Gate", "Work", "Desktop").
+    pub location: String,
+    /// Corral or Gate id, or `None` for loose desktop items.
+    pub group_id: Option<u64>,
+    /// Gate id when the item comes from a Folder Gate's listing.
+    pub gate_id: Option<u64>,
+    /// Zero-based Range index where this item lives (0 when Ranges are off or pinned to all Ranges).
+    pub range: i32,
+    pub is_folder: bool,
+}
+
+/// One ranked match referencing an index in the caller's `candidates` slice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Match {
+    pub index: usize,
+    pub score: u32,
+}
+
+/// True when `query` (trimmed; empty matches everything) matches `display_name` or the file name
+/// component of `parsing_name`.
+pub fn matches_item(query: &str, display_name: &str, parsing_name: &str) -> bool {
+    score_item(query, display_name, parsing_name, None).is_some()
+}
+
+/// Score a single item against `query`. Higher is better; `None` means no match.
+///
+/// An empty or whitespace-only query returns `Some(0)` so callers can list unfiltered items in
+/// their natural order. Multi-word queries require every token to match.
+pub fn score_item(
+    query: &str,
+    display_name: &str,
+    parsing_name: &str,
+    location: Option<&str>,
+) -> Option<u32> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Some(0);
+    }
+    let display = display_name.to_lowercase();
+    let file_name = parsing_name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(parsing_name)
+        .to_lowercase();
+    let loc = location.map(str::to_lowercase);
+
+    let tokens: Vec<String> = trimmed.split_whitespace().map(str::to_lowercase).collect();
+    if tokens.is_empty() {
+        return Some(0);
+    }
+
+    let mut total: u32 = 0;
+    for token in &tokens {
+        let best = score_token(&display, token)
+            .map(|s| s + 40)
+            .into_iter()
+            .chain(score_token(&file_name, token).map(|s| s + 20))
+            .chain(loc.as_deref().and_then(|l| score_token(l, token)))
+            .max()?;
+        total = total.saturating_add(best);
+    }
+
+    // Whole-query bonuses reward exact and prefix display-name matches above multi-token scatters.
+    let full = trimmed.to_lowercase();
+    if display == full {
+        total = total.saturating_add(400);
+    } else if display.starts_with(&full) {
+        total = total.saturating_add(200);
+    } else if display.contains(&full) {
+        total = total.saturating_add(80);
+    }
+
+    // Prefer shorter display names on ties (e.g. "Note" over "Notebook Backup 2026").
+    let brevity = 64u32.saturating_sub(display.chars().count().min(64) as u32);
+    Some(total.saturating_add(brevity))
+}
+
+fn score_token(haystack: &str, token: &str) -> Option<u32> {
+    let at = haystack.find(token)?;
+    if haystack == token {
+        return Some(300);
+    }
+    if at == 0 {
+        return Some(220);
+    }
+    let prev = haystack[..at].chars().next_back();
+    let boundary = prev.is_some_and(|c| matches!(c, ' ' | '-' | '_' | '.' | '(' | '[' | '/'));
+    Some(if boundary { 160 } else { 100 })
+}
+
+/// Rank `candidates` against `query`, returning at most `limit` matches ordered best-first
+/// (ties broken by display name, then original index).
+pub fn rank(query: &str, candidates: &[Candidate], limit: usize) -> Vec<Match> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut matches: Vec<Match> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, c)| {
+            let score = score_item(query, &c.display_name, &c.parsing_name, Some(&c.location))?;
+            Some(Match { index, score })
+        })
+        .collect();
+    matches.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| {
+                candidates[a.index]
+                    .display_name
+                    .to_lowercase()
+                    .cmp(&candidates[b.index].display_name.to_lowercase())
+            })
+            .then_with(|| a.index.cmp(&b.index))
+    });
+    matches.truncate(limit);
+    matches
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(display: &str, path: &str, location: &str) -> Candidate {
+        Candidate {
+            display_name: display.into(),
+            parsing_name: path.into(),
+            location: location.into(),
+            group_id: Some(1),
+            gate_id: None,
+            range: 0,
+            is_folder: false,
+        }
+    }
+
+    #[test]
+    fn exact_prefix_word_boundary_and_substring_rank_in_order() {
+        let items = vec![
+            candidate("myreport", r"C:\d\myreport.txt", "Files"),
+            candidate("annual-report", r"C:\d\annual-report.pdf", "Files"),
+            candidate("Report 2026", r"C:\d\Report 2026.pdf", "Files"),
+            candidate("Report", r"C:\d\Report.pdf", "Files"),
+        ];
+        let ranked = rank("report", &items, 10);
+        let names: Vec<&str> = ranked.iter().map(|m| items[m.index].display_name.as_str()).collect();
+        assert_eq!(names, vec!["Report", "Report 2026", "annual-report", "myreport"]);
+    }
+
+    #[test]
+    fn multi_word_query_matches_tokens_across_name_and_extension_or_location() {
+        let items = vec![
+            candidate("Invoice Autumn", r"C:\Downloads\Invoice Autumn.pdf", "Downloads"),
+            candidate("Invoice Autumn", r"C:\Desktop\Invoice Autumn.docx", "Work"),
+            candidate("Vacation", r"C:\Downloads\Vacation.jpg", "Downloads"),
+        ];
+        let ranked = rank("invoice pdf", &items, 10);
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(items[ranked[0].index].parsing_name, r"C:\Downloads\Invoice Autumn.pdf");
+
+        let by_loc = rank("invoice work", &items, 10);
+        assert_eq!(by_loc.len(), 1);
+        assert_eq!(items[by_loc[0].index].location, "Work");
+    }
+
+    #[test]
+    fn unicode_polish_case_folding_works_without_stripping_diacritics() {
+        assert!(matches_item("łódź", "Łódź Plan", r"C:\Desktop\Łódź Plan.txt"));
+        assert!(!matches_item("lodz", "Łódź Plan", r"C:\Desktop\Łódź Plan.txt"));
+        assert!(matches_item("", "Anything", r"C:\Desktop\Anything.txt"));
+    }
+
+    #[test]
+    fn limit_caps_returned_results() {
+        let items: Vec<_> = (0..20)
+            .map(|i| candidate(&format!("File {i}"), &format!(r"C:\d\File {i}.txt"), "Files"))
+            .collect();
+        assert_eq!(rank("file", &items, 5).len(), 5);
+        assert_eq!(rank("file", &items, 0).len(), 0);
+    }
+}

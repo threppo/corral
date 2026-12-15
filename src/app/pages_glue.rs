@@ -165,10 +165,17 @@ impl App {
         !self.settings.disabled && self.page_group_visible(group) && (!self.pages.moving() || group.all_pages || matches!(self.drag, Drag::MoveGroup { id, .. } if id == group.id))
     }
 
+    pub(super) fn page_item_visible(&self, gate: Option<u64>, name: &str) -> bool {
+        match gate {
+            Some(id) => self.page_group_id_visible(id),
+            None => self.page_name_visible(name),
+        }
+    }
+
     pub(super) fn page_refresh(&mut self) {
         // Off-page selection cannot reach shell verbs, drag sets or later Shift ranges.
         if !matches!(self.drag, Drag::Item { active: true, .. }) && self.ole_drag.is_none() {
-            let visible: Vec<bool> = self.items.iter().map(|i| self.page_name_visible(&i.shell.parsing_name)).collect();
+            let visible: Vec<bool> = self.items.iter().map(|i| self.page_item_visible(i.gate, &i.shell.parsing_name)).collect();
             for (item, visible) in self.items.iter_mut().zip(visible) { if !visible { item.selected = false; } }
         }
         self.refresh_all();
@@ -283,7 +290,10 @@ impl App {
     /// Show Range `target` (a neighbour of the effective current one), by the stored transition. A switch
     /// while a transition runs is accepted at once.
     pub(super) fn page_to(&mut self, target: i32) {
+        self.finish_note_edit(true);
         if target < 0 || target >= self.pages_count() { return; }
+        self.cancel_title_press();
+        self.end_header_press(false);
         if self.pages.animation.is_some() { self.page_retarget(target); return; }
         if target == self.pages.current { return; }
         // SwipeShowIcons: any switch first ends Clear view, so its fade-in runs with the slide (spec 3.6)

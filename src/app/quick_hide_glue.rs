@@ -182,10 +182,17 @@ impl App {
     /// The item `name` is invisible or fading under quick-hide: it must not be pressed, selected,
     /// dragged, opened, renamed or deleted (members follow their group's exemption).
     pub(super) fn qh_name_hidden(&self, name: &str) -> bool {
-        if self.peek.is_on() && self.group_of(name).is_some() {
+        self.qh_item_hidden(None, name)
+    }
+
+    /// Gate-aware quick-hide check: a Gate item follows its own Gate's exemption rather than
+    /// another Gate that happens to display the same folder.
+    pub(super) fn qh_item_hidden(&self, gate: Option<u64>, name: &str) -> bool {
+        let home = gate.or_else(|| self.group_of(name));
+        if self.peek.is_on() && home.is_some() {
             return false; // members of the groups Peek shows are actionable
         }
-        let exempt = match self.group_of(name) {
+        let exempt = match home {
             Some(gid) => self.qh_group_exempt(gid),
             None => self.qh_loose_exempt(name),
         };
@@ -323,6 +330,9 @@ impl App {
     /// Bring the fade in line with the state: hidden when `Hidden(..)` and not peeking, shown otherwise.
     /// `Hidden(Manual)` is the only state written to the settings.
     pub(super) fn qh_sync(&mut self) {
+        if self.qh.is_hidden() {
+            self.finish_note_edit(true);
+        }
         // a running Range transition ends where it was going (a carry keeps its Range)
         self.page_finish_motion();
         let hide = self.qh.want_hidden(self.settings.quick_hide_enabled);
@@ -349,6 +359,11 @@ impl App {
         if self.qh.end() || self.quick_hide.is_hidden() {
             self.qh_sync();
         }
+    }
+
+    pub(super) fn qh_toggle(&mut self) {
+        self.qh.toggle();
+        self.qh_sync();
     }
 
     /// The pointer events of the desktop: the double-click toggle and the click that shows again.
@@ -511,7 +526,7 @@ impl App {
     /// Re-present every group window at its fade alpha, hide fully faded ones, redraw loose icons.
     pub(super) fn quick_hide_apply(&mut self) {
         // items going invisible leave the selection (no verb may reach them)
-        let gone: Vec<bool> = self.items.iter().map(|i| i.selected && self.qh_name_hidden(&i.shell.parsing_name)).collect();
+        let gone: Vec<bool> = self.items.iter().map(|i| i.selected && self.qh_item_hidden(i.gate, &i.shell.parsing_name)).collect();
         for (item, gone) in self.items.iter_mut().zip(gone) {
             if gone {
                 item.selected = false;

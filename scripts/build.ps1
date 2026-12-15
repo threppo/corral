@@ -4,7 +4,9 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 # Optional portable toolchain: CORRAL_PORTABLE_RUST, else the project's own .tools rust folder; otherwise cargo from PATH.
 $portableRoot = if ($env:CORRAL_PORTABLE_RUST) { $env:CORRAL_PORTABLE_RUST } else { Join-Path $projectRoot '.tools\rust' }
 if (Test-Path -LiteralPath (Join-Path $portableRoot 'bin\cargo.exe')) {
-    $env:PATH = "$(Join-Path $portableRoot 'bin');$(Join-Path $portableRoot 'lib\rustlib\x86_64-pc-windows-gnu\bin');$(Join-Path $portableRoot 'lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained');$env:PATH"
+    # Not bin\self-contained: with its gcc on PATH rustc assumes a system MinGW, stops passing its own
+    # CRT folder, and a clean build fails with "ld: cannot find crt2.o". rustc finds that gcc itself.
+    $env:PATH = "$(Join-Path $portableRoot 'bin');$(Join-Path $portableRoot 'lib\rustlib\x86_64-pc-windows-gnu\bin');$env:PATH"
     $env:CARGO_HOME = Join-Path $projectRoot '.tools\cargo-home'
     $env:RUSTC = Join-Path $portableRoot 'bin\rustc.exe'
 }

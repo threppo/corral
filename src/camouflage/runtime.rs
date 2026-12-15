@@ -7,6 +7,21 @@ use crate::motion::Curve;
 /// Posted to the engine message window; `lparam` = Corral id, 0 = every Corral.
 pub const WM_READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x173;
 
+/// High-bit tag reserving fade ids for loose desktop icons (never collides with sequential `Group::id`).
+const LOOSE_FADE_MASK: u64 = 1u64 << 63;
+
+pub fn loose_fade_id(name: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in name.as_bytes() {
+        hash = (hash ^ byte.to_ascii_lowercase() as u64).wrapping_mul(0x100000001b3);
+    }
+    LOOSE_FADE_MASK | (hash & !LOOSE_FADE_MASK)
+}
+
+pub fn is_loose_fade_id(id: u64) -> bool {
+    (id & LOOSE_FADE_MASK) != 0
+}
+
 /// What one Corral draws with (camouflage-spec 5.3). `body` and `icons` are effective strengths
 /// 0..1 after the real-colour fade; `palette` is a `Palette::hash` resolved by `palette()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,13 +33,39 @@ pub struct Effects {
     pub text: u32,
     /// COLORREF of item labels: Auto picks by contrast, otherwise the fixed light label colour.
     pub label: u32,
+    /// Alpha (0..=255) for item labels; Camouflage softens labels when active, restoring on hover.
+    pub label_alpha: u8,
     /// Mean wallpaper colour behind the Corral (RGB), the backdrop of the Auto title text
     /// (corral-painting-spec 4.4); mid grey when nothing was sampled.
     pub mean: Rgb,
+    /// Coarse 4x4 spatial wallpaper grid behind the Corral (computed off the UI thread and frozen
+    /// during move/resize so dragging, resizing, and scrolling reuse cached icons).
+    pub grid: [Rgb; 16],
+    /// Active Camouflage visual style (`Some`) vs plain single-colour Tint or off (`None`).
+    pub style: Option<BlendStyle>,
+    /// Configured Camouflage strength `0..=100` before hover/active visibility fade.
+    pub configured_strength: u8,
+    /// Current hover/active visibility `0..=1` (`1` = full effect, `0` = real colours).
+    pub visibility: f64,
+    /// `Some(rgb)` when Camouflage blends toward the chosen tint colour instead of the wallpaper.
+    pub chosen_rgb: Option<Rgb>,
 }
 impl Default for Effects {
     fn default() -> Self {
-        Effects { body: 0.0, icons: 0.0, palette: 0, text: 0x00ff_ffff, label: 0x00ff_ffff, mean: [128; 3] }
+        Effects {
+            body: 0.0,
+            icons: 0.0,
+            palette: 0,
+            text: 0x00ff_ffff,
+            label: 0x00ff_ffff,
+            label_alpha: 255,
+            mean: [128; 3],
+            grid: [[128; 3]; 16],
+            style: None,
+            configured_strength: 0,
+            visibility: 1.0,
+            chosen_rgb: None,
+        }
     }
 }
 
@@ -75,13 +116,18 @@ struct Entry {
     pending: Option<Key>,
     wall: Rc<Palette>,
     mean: Rgb,
+    grid: [Rgb; 16],
     tint: Option<(u32, Rc<Palette>)>,
 }
 struct Work { key: Key, samples: Vec<Rgb>, notify: isize }
-struct Derived { palette: Palette, mean: Rgb }
+struct Derived { palette: Palette, mean: Rgb, grid: [Rgb; 16] }
 
 fn derive(samples: &[Rgb]) -> Derived {
-    Derived { palette: derive_wallpaper_palette(samples), mean: mean_color(samples) }
+    Derived {
+        palette: derive_wallpaper_palette(samples),
+        mean: mean_color(samples),
+        grid: coarse_grid_4x4(samples),
+    }
 }
 
 /// Finished palettes by Corral; a newer result for a Corral replaces an older one.
@@ -173,18 +219,35 @@ fn register(palette: &Rc<Palette>) { PALETTES.with(|p| p.borrow_mut().insert(pal
 /// Forget everything held for Corrals that no longer exist.
 pub fn prune(live: &[u64]) {
     ENTRIES.with(|e| e.borrow_mut().retain(|id, _| live.contains(id)));
-    FADES.with(|f| f.borrow_mut().retain(|id, _| live.contains(id)));
+    FADES.with(|f| f.borrow_mut().retain(|id, _| is_loose_fade_id(*id) || live.contains(id)));
     if let Ok(mut r) = ready().lock() { r.retain(|id, _| live.contains(id)); }
 }
 
-/// The wallpaper palette and sampled mean colour of one Corral. A new key is derived off the paint
-/// path; until it is ready the previous pair stays (no flash). The first pair is derived at once.
-/// `freeze` (move/resize in progress) keeps the settled pair; the drop changes the key (spec 4).
-fn wall_for(id: u64, rect: [i32; 4], freeze: bool, notify: isize) -> (Rc<Palette>, Rgb) {
+/// Forget hover-fade entries for loose desktop icons that are no longer loose on the desktop.
+pub fn prune_loose<'a>(live_names: impl IntoIterator<Item = &'a str>) {
+    FADES.with(|f| {
+        let mut map = f.borrow_mut();
+        if !map.keys().any(|id| is_loose_fade_id(*id)) {
+            return;
+        }
+        let live: std::collections::HashSet<u64> = live_names.into_iter().map(loose_fade_id).collect();
+        map.retain(|id, _| !is_loose_fade_id(*id) || live.contains(id));
+    });
+}
+
+/// The wallpaper palette, sampled mean colour, and 4x4 coarse grid of one Corral. A new key is
+/// derived off the paint path; until it is ready the previous set stays (no flash).
+/// `freeze` (move/resize in progress) keeps the settled set; the drop changes the key (spec 4).
+fn wall_for(id: u64, rect: [i32; 4], freeze: bool, notify: isize) -> (Rc<Palette>, Rgb, [Rgb; 16]) {
     ENTRIES.with(|entries| {
         let mut entries = entries.borrow_mut();
         let e = entries.entry(id).or_insert_with(|| Entry {
-            key: None, pending: None, wall: Rc::new(derive_tint_palette([128; 3])), mean: [128; 3], tint: None,
+            key: None,
+            pending: None,
+            wall: Rc::new(derive_tint_palette([128; 3])),
+            mean: [128; 3],
+            grid: [[128; 3]; 16],
+            tint: None,
         });
         if !freeze {
             if let Some(pending) = e.pending.clone() {
@@ -206,7 +269,7 @@ fn wall_for(id: u64, rect: [i32; 4], freeze: bool, notify: isize) -> (Rc<Palette
             }
         }
         register(&e.wall);
-        (e.wall.clone(), e.mean)
+        (e.wall.clone(), e.mean, e.grid)
     })
 }
 
@@ -217,13 +280,19 @@ fn adopt(e: &mut Entry, key: Key, derived: Derived) {
     e.pending = None;
     e.wall = Rc::new(derived.palette);
     e.mean = derived.mean;
+    e.grid = derived.grid;
 }
 
 fn tint_for(id: u64, chosen: u32) -> Rc<Palette> {
     ENTRIES.with(|entries| {
         let mut entries = entries.borrow_mut();
         let e = entries.entry(id).or_insert_with(|| Entry {
-            key: None, pending: None, wall: Rc::new(derive_tint_palette([128; 3])), mean: [128; 3], tint: None,
+            key: None,
+            pending: None,
+            wall: Rc::new(derive_tint_palette([128; 3])),
+            mean: [128; 3],
+            grid: [[128; 3]; 16],
+            tint: None,
         });
         if e.tint.as_ref().is_none_or(|(c, _)| *c != chosen) {
             e.tint = Some((chosen, Rc::new(derive_tint_palette(colorref_rgb(chosen)))));
@@ -311,11 +380,13 @@ pub fn resolve(s: &crate::settings::Settings, g: &crate::model::Group, rect: [i3
     // The sampled region is needed for the wallpaper source and for the Auto text colour.
     let sampled = (treated && !use_chosen) || auto;
     let wall = sampled.then(|| wall_for(g.id, rect, freeze, notify));
-    let mean = wall.as_ref().map_or([128; 3], |(_, mean)| *mean);
+    let mean = wall.as_ref().map_or([128; 3], |(_, mean, _)| *mean);
+    let grid = wall.as_ref().map_or([[128; 3]; 16], |(_, _, grid)| *grid);
     fx.mean = mean;
+    fx.grid = grid;
     if treated {
         let palette = match wall {
-            Some((wall, _)) if !use_chosen => wall,
+            Some((wall, _, _)) if !use_chosen => wall,
             _ => tint_for(g.id, options.chosen),
         };
         // Plain tint never fades back to the real colours (spec 3.4).
@@ -326,6 +397,14 @@ pub fn resolve(s: &crate::settings::Settings, g: &crate::model::Group, rect: [i3
         fx.icons = strength;
         fx.body = if options.on && look.blend_background { strength } else { 0.0 };
         fx.palette = palette.hash;
+        if options.on {
+            let style = s.blend_style();
+            fx.style = Some(style);
+            fx.configured_strength = options.strength;
+            fx.visibility = visibility;
+            fx.chosen_rgb = use_chosen.then(|| colorref_rgb(options.chosen));
+            fx.label_alpha = super::label_alpha(style, strength);
+        }
     }
     fx.label = 0x00ff_ffff;
     if auto {
@@ -338,12 +417,48 @@ pub fn resolve(s: &crate::settings::Settings, g: &crate::model::Group, rect: [i3
     fx
 }
 
+/// Resolve Camouflage effects for a single loose desktop icon (`name` provides its own smooth hover fade).
+pub fn resolve_loose(s: &crate::settings::Settings, name: &str, hovered: bool, notify: isize) -> Effects {
+    if !s.desktop_blend_icons {
+        return Effects::default();
+    }
+    let configured = byte_percent(s.desktop_blend_icon_opacity);
+    if configured == 0 {
+        return Effects::default();
+    }
+    let style = s.blend_style();
+    let vis = visibility(
+        loose_fade_id(name),
+        (s.desktop_blend_color_on_mouseover && hovered) || (s.desktop_blend_color_on_active && desktop_active()),
+        notify,
+    );
+    let strength = configured as f64 / 100.0 * vis;
+    let chosen_rgb = s.desktop_blend_uses_tint_icons_color.then(|| {
+        let look = crate::color_state::effective_of(s, &crate::model::GroupStyle::default());
+        colorref_rgb(look.tint_in_use())
+    });
+    Effects {
+        icons: strength,
+        label_alpha: super::label_alpha(style, strength),
+        style: Some(style),
+        configured_strength: configured,
+        visibility: vis,
+        chosen_rgb,
+        ..Effects::default()
+    }
+}
+
 pub fn palette(fx: Effects) -> Option<Rc<Palette>> { PALETTES.with(|p| p.borrow_mut().get(fx.palette)) }
 
 /// Straight-pixel adapter for surfaces (scrollbar track, thumb): premultiplied BGRA bytes.
 pub fn apply_pixels(pixels: &mut [u8], fx: Effects, body: bool) {
     let s = percent(if body { fx.body } else { fx.icons });
     if s == 0 { return; }
+    if let Some(style) = fx.style {
+        let ambient = fx.chosen_rgb.unwrap_or(fx.mean);
+        apply_style_bytes(style, pixels, &[ambient], s, fx.chosen_rgb.is_none());
+        return;
+    }
     let Some(p) = palette(fx) else { return };
     apply_duotone_bytes(&p, s, pixels);
 }
@@ -351,7 +466,13 @@ pub fn apply_pixels(pixels: &mut [u8], fx: Effects, body: bool) {
 /// One COLORREF (background, titlebar stop) through the same mapping; alpha is not part of it.
 pub fn recolor_colorref(c: u32, fx: Effects) -> u32 {
     let s = percent(fx.body);
-    let Some(p) = palette(fx).filter(|_| s > 0) else { return c };
+    if s == 0 { return c; }
+    if let Some(style) = fx.style {
+        let ambient = fx.chosen_rgb.unwrap_or(fx.mean);
+        let argb = harmonize_body_color(style, colorref_argb(c), ambient, s, fx.chosen_rgb.is_none());
+        return rgb_colorref([(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]);
+    }
+    let Some(p) = palette(fx) else { return c };
     let argb = recolor_color(&p, s, colorref_argb(c));
     rgb_colorref([(argb >> 16) as u8, (argb >> 8) as u8, argb as u8])
 }
@@ -382,6 +503,81 @@ pub fn cached_pixels(original: &[u8], fx: Effects) -> Vec<u8> {
     let mut out = vec![0; original.len()];
     lerp_bytes(original, &full, s, &mut out);
     out
+}
+
+/// Recolour an icon using a coarse quantized ambient wallpaper colour for Camouflage styles
+/// ([`BlendStyle::AdaptiveGlass`] / [`BlendStyle::QuietFade`]), or fall back to [`cached_pixels`]
+/// for plain single-colour Tint.
+///
+/// Keying the cache by `(icon_hash, style, configured_strength, quantized_ambient_rgb)` avoids
+/// screen-coordinate coupling: dragging/resizing a Corral reuses its frozen 4x4 grid with zero
+/// recomputation, and scrolling a Gate reuses cached buckets across icons without touching the
+/// wallpaper on the UI thread.
+pub fn recolor_icon_with_ambient(
+    original: &[u8],
+    ambient: Rgb,
+    fx: Effects,
+) -> Vec<u8> {
+    use std::hash::{Hash, Hasher};
+    let Some(style) = fx.style else {
+        return cached_pixels(original, fx);
+    };
+    let vis_pct = percent(fx.visibility);
+    if fx.configured_strength == 0 || vis_pct == 0 || original.len() < 4 {
+        return original.to_vec();
+    }
+    let cap_chroma = fx.chosen_rgb.is_none();
+    let effective_ambient = fx.chosen_rgb.unwrap_or(ambient);
+    // Quantize wallpaper ambient samples to 5 bits/channel (32 steps, max 4-level error) so
+    // scrolling and neighbouring icons over similar wallpaper areas share one cached result.
+    let bucket = if cap_chroma {
+        [
+            effective_ambient[0] & !7,
+            effective_ambient[1] & !7,
+            effective_ambient[2] & !7,
+        ]
+    } else {
+        effective_ambient
+    };
+
+    let mut icon_hasher = std::collections::hash_map::DefaultHasher::new();
+    original.hash(&mut icon_hasher);
+    let icon_hash = icon_hasher.finish();
+
+    let mut ctx_hasher = std::collections::hash_map::DefaultHasher::new();
+    style.tag().hash(&mut ctx_hasher);
+    fx.configured_strength.hash(&mut ctx_hasher);
+    cap_chroma.hash(&mut ctx_hasher);
+    bucket.hash(&mut ctx_hasher);
+    let key = (icon_hash, ctx_hasher.finish());
+
+    let resting = PROCESSED.with(|cache| {
+        cache.borrow_mut().get_or_insert_with(key, || {
+            let mut d = words(original);
+            apply_style(style, &mut d, &[bucket], fx.configured_strength, cap_chroma);
+            bytes_of(&d)
+        })
+    });
+
+    if vis_pct == 100 {
+        return resting.as_ref().clone();
+    }
+    let mut out = vec![0; original.len()];
+    lerp_bytes(original, &resting, vis_pct, &mut out);
+    out
+}
+
+/// Look up the local ambient colour for an icon centred at `(rel_x, rel_y)` inside a Corral of
+/// size `(width, height)` from its frozen/settled 4x4 wallpaper grid.
+pub fn grid_ambient(fx: &Effects, rel_x: f32, rel_y: f32, width: i32, height: i32) -> Rgb {
+    if let Some(rgb) = fx.chosen_rgb {
+        return rgb;
+    }
+    let w = width.max(1) as f32;
+    let h = height.max(1) as f32;
+    let col = ((rel_x / w) * 4.0).floor().clamp(0.0, 3.0) as usize;
+    let row = ((rel_y / h) * 4.0).floor().clamp(0.0, 3.0) as usize;
+    fx.grid[row * 4 + col]
 }
 
 
@@ -600,5 +796,43 @@ mod tests {
         assert_eq!(recolor_colorref(0x00203040, Effects { body: 0.0, ..full }), 0x00203040);
         let expected = recolor_color(&p, 100, colorref_argb(0x00203040));
         assert_eq!(colorref_argb(mapped), expected);
+    }
+
+    #[test]
+    fn prune_loose_removes_gone_items_and_keeps_live_and_corral_fades() {
+        let mut s = crate::settings::Settings::default();
+        s.desktop_blend_icons = true;
+        let _ = visibility(42, true, 0);
+        let _ = resolve_loose(&s, "keep.lnk", true, 0);
+        let _ = resolve_loose(&s, "deleted.lnk", true, 0);
+        prune_loose(["keep.lnk"]);
+        FADES.with(|f| {
+            let map = f.borrow();
+            assert!(map.contains_key(&42), "corral fade kept");
+            assert!(map.contains_key(&loose_fade_id("keep.lnk")), "live loose fade kept");
+            assert!(!map.contains_key(&loose_fade_id("deleted.lnk")), "deleted loose fade pruned");
+        });
+        prune(&[]);
+        prune_loose(std::iter::empty::<&str>());
+    }
+
+    #[test]
+    fn grid_ambient_and_cache_recolor_are_independent_of_screen_coords() {
+        let mut grid = [[20, 60, 140]; 16];
+        grid[15] = [210, 100, 40];
+        let fx = Effects {
+            icons: 0.6,
+            style: Some(BlendStyle::AdaptiveGlass),
+            configured_strength: 60,
+            visibility: 1.0,
+            grid,
+            ..Default::default()
+        };
+        assert_eq!(grid_ambient(&fx, 10.0, 10.0, 400, 300), [20, 60, 140]);
+        assert_eq!(grid_ambient(&fx, 390.0, 290.0, 400, 300), [210, 100, 40]);
+        let original = bytes_of(&[0xffe85d50u32; 16]);
+        let a = recolor_icon_with_ambient(&original, [22, 61, 141], fx);
+        let b = recolor_icon_with_ambient(&original, [20, 63, 143], fx);
+        assert_eq!(a, b, "same 5-bit ambient bucket reuses identical cached output");
     }
 }

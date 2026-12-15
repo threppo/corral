@@ -161,6 +161,8 @@ settings_storage_schema! {
     pub desktop_blend_uses_tint_icons_color: bool,
     #[serde(rename = "DesktopBlendIconOpacity")]
     pub desktop_blend_icon_opacity: u8,
+    #[serde(rename = "DesktopBlendStyle")]
+    pub desktop_blend_style: String,
     // Personalization (4.3)
     #[serde(rename = "Color")]
     pub color: u32,
@@ -360,6 +362,9 @@ settings_storage_schema! {
     /// drawn fully visible while set; picking an opacity value clears it.
     #[serde(rename = "ShowHiddenCorrals")]
     pub show_hidden_corrals: bool,
+    /// Show compact item/todo count badges in Corral and Gate titlebars.
+    #[serde(rename = "ShowItemCounts")]
+    pub show_item_counts: bool,
     /// The `Tips` sub-key: help-tip flags/counters by name (e.g. `FolderViewReorderMsg`);
     /// non-zero = seen.
     #[serde(rename = "Tips")]
@@ -442,6 +447,7 @@ impl Default for Settings {
             desktop_blend_color_on_active: false,
             desktop_blend_uses_tint_icons_color: false,
             desktop_blend_icon_opacity: 153, // camouflage-spec 5.1: 60% on the byte scale.
+            desktop_blend_style: crate::camouflage::BlendStyle::AdaptiveGlass.as_setting().into(),
             color: 0,                  // RGB(0,0,0)
             text_color: 0x00FF_FFFF,   // RGB(255,255,255)
             text_color_auto: true,
@@ -525,6 +531,7 @@ impl Default for Settings {
             allow_sorting_breakup: false,
             title_edge_auto_adjust: true,
             show_hidden_corrals: false,
+            show_item_counts: false,
             tips: std::collections::BTreeMap::new(),
             blocked_shell_extensions: Vec::new(),
             hidden_shell_menu_entries: Vec::new(),
@@ -549,6 +556,7 @@ pub enum Field {
     BlendColorOnActive,
     BlendUsesTintColor,
     BlendIconOpacity,
+    BlendStyle,
     FadeInOpacity,
     FadedGroupsVisible,
     TabsStyle,
@@ -645,6 +653,10 @@ impl Settings {
         monitors > 1
     }
 
+    pub fn blend_style(&self) -> crate::camouflage::BlendStyle {
+        crate::camouflage::BlendStyle::from_setting(&self.desktop_blend_style)
+    }
+
     pub fn get(&self, f: Field) -> i64 {
         use Field::*;
         match f {
@@ -658,6 +670,7 @@ impl Settings {
             BlendColorOnActive => b(self.desktop_blend_color_on_active),
             BlendUsesTintColor => b(self.desktop_blend_uses_tint_icons_color),
             BlendIconOpacity => self.desktop_blend_icon_opacity as i64,
+            BlendStyle => self.blend_style().index(),
             FadeInOpacity => b(self.fade_in_opacity_on_mouseover),
             FadedGroupsVisible => b(layout_flags().any_group_faded),
             TabsStyle => self.tabs_style as i64,
@@ -761,6 +774,7 @@ impl Settings {
             BlendColorOnActive => self.desktop_blend_color_on_active = on,
             BlendUsesTintColor => self.desktop_blend_uses_tint_icons_color = on,
             BlendIconOpacity => self.desktop_blend_icon_opacity = v.clamp(0, 255) as u8,
+            BlendStyle => self.desktop_blend_style = crate::camouflage::BlendStyle::from_index(v).as_setting().into(),
             FadeInOpacity => self.fade_in_opacity_on_mouseover = on,
             FadedGroupsVisible | PeekWinSpaceNote | PeekToggleFallback | PeekHoldFallback | PeekHookFailed => {},
             TabsStyle => self.tabs_style = v.clamp(0, 3) as u32,

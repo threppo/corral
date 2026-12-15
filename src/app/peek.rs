@@ -504,6 +504,26 @@ impl App {
                     log(&format!("peek: unknown key event {wparam:#x}"));
                     return;
                 };
+                if event == Event::Dismiss && self.note_editor_open() {
+                    self.finish_note_edit(true);
+                    return;
+                }
+                if event == Event::Dismiss && self.quick_look_open() {
+                    self.close_quick_look();
+                    unsafe { let _ = SetForegroundWindow(self.surface_hwnd); }
+                    return;
+                }
+                if event == Event::Dismiss && self.find_overlay_open() {
+                    self.close_find_overlay();
+                    unsafe { let _ = SetForegroundWindow(self.surface_hwnd); }
+                    return;
+                }
+                if event == Event::Dismiss {
+                    if let Some(id) = self.group_search.focused_group() {
+                        self.close_group_search(id);
+                        return;
+                    }
+                }
                 if event == Event::Dismiss && self.peek_editing() {
                     // the hook took the Esc away from the edit box: hand it over, the edit cancels itself
                     self.peek_forward_escape_to_edit();
@@ -634,7 +654,10 @@ impl App {
     /// the window sees it; this path serves Glance opened without the shortcuts (the tray icon). Not while a
     /// name is edited: there Esc cancels the edit.
     pub(super) fn peek_escape(&mut self, target: HWND) -> bool {
-        if !self.peek.is_on() || self.peek_editing() || class_name(target).eq_ignore_ascii_case("Edit") {
+        if !self.peek.is_on() || self.peek_editing() || self.find_overlay_open() || self.quick_look_open() || class_name(target).eq_ignore_ascii_case("Edit") {
+            return false;
+        }
+        if self.groups.iter().find(|g| g.hwnd == target).is_some_and(|g| self.group_search.is_open(g.id)) {
             return false;
         }
         log("peek: Esc");
@@ -702,6 +725,9 @@ impl App {
     /// Turn Peek off: demote the lifted windows (and open edit boxes) in one batch, release the guard,
     /// run the normal restack, restore the quick-hide display and, if the cause allows, the foreground.
     pub(super) fn peek_exit(&mut self, cause: Cause) {
+        self.close_find_overlay();
+        self.close_quick_look();
+        self.finish_note_edit(true);
         let Some(mode) = self.peek.mode else { return };
         log(&format!("peek: EXIT ({mode:?}) cause {cause:?}"));
         if let Some(keys) = &self.peek.keys {

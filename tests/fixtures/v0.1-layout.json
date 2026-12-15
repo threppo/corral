@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "next_id": 4,
+  "groups": [
+    {
+      "id": 1,
+      "title": "Work",
+      "monitor": "\\\\.\\DISPLAY1",
+      "rect": { "left": 24, "top": 48, "right": 344, "bottom": 328 },
+      "content": {
+        "kind": "items",
+        "items": ["C:\\Users\\Sample\\Desktop\\Notes.txt", "C:\\Users\\Sample\\Desktop\\Report.pdf"]
+      },
+      "roll": "Expanded",
+      "scroll": 48,
+      "sort_method": 1,
+      "opacity": 255
+    },
+    {
+      "id": 2,
+      "title": "Downloads",
+      "monitor": "\\\\.\\DISPLAY1",
+      "rect": { "left": 380, "top": 48, "right": 740, "bottom": 420 },
+      "content": { "kind": "portal", "path": "C:\\Users\\Sample\\Downloads" },
+      "nav_history": ["C:\\Users\\Sample\\Downloads"],
+      "hide_link_overlays": true
+    }
+  ],
+  "loose": {
+    "C:\\Users\\Sample\\Desktop\\Loose.txt": { "monitor": "\\\\.\\DISPLAY1", "x": 20, "y": 400 }
+  },
+  "view_states": {
+    "C:\\Users\\Sample\\Downloads": { "view_mode": 4, "sort_mode": -4 }
+  }
+}

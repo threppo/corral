@@ -378,6 +378,7 @@ impl App {
                                         GroupContent::Portal { path } if fixture_requested && !safe_qa_folder(path) => DropHint::Reject,
                                         GroupContent::Portal { path } => DropHint::ShellTo(Destination::Folder(path.clone())),
                                         GroupContent::Items { .. } => own.clone(),
+                                        GroupContent::Notes { .. } => DropHint::Reject,
                                     })
                                 })
                             })
@@ -536,7 +537,7 @@ impl App {
                     // A Gate shows what is in its folder: nothing to record, and no manual mark for its files.
                     let len = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| match &g.content {
                         GroupContent::Items { items } => Some(items.len()),
-                        GroupContent::Portal { .. } => None,
+                        GroupContent::Portal { .. } | GroupContent::Notes { .. } => None,
                     });
                     if let Some(len) = len {
                         let slot = match placement { PendingPlacement::GroupAt(_, slot) => slot, _ => len };
@@ -657,7 +658,7 @@ impl App {
             if let Some((id, dpi, slot)) = list {
                 let shift = |r: Rect| r.offset(-slot.hit.left, -slot.hit.top);
                 let slot = super::metrics::Slot { icon: shift(slot.icon), label: shift(slot.label), hit: shift(slot.hit) };
-                let effects = self.layout.groups.iter().find(|g| g.id == id).map(|g| super::paint::CellFx { effects: self.group_effects(g) });
+                let effects = self.layout.groups.iter().find(|g| g.id == id).map(|g| super::paint::CellFx { effects: self.group_effects(g), origin: position, group_size: None, backdrop: None });
                 self.draw_list_slot(ctx, item, slot, dpi, id, effects.as_ref())
             } else { self.draw_cell(ctx, item, 0.0, 0.0, cell) }
         });
@@ -963,13 +964,14 @@ impl App {
         if let Some((_, member)) = self.tab_label_at(screen) {
             let end = self.layout.groups.iter().find(|g| g.id == member).and_then(|g| match &g.content {
                 GroupContent::Items { items } => Some(items.len()),
-                GroupContent::Portal { .. } => None,
+                GroupContent::Portal { .. } | GroupContent::Notes { .. } => None,
             });
             if let Some(end) = end {
                 log(&format!("drop of {} item(s) on the tab label of group {member}", names.len()));
                 let sorted_list = self.layout.groups.iter().find(|g| g.id == member).is_some_and(|g|
                     self.group_view(member) != crate::view_state::View::Icons && crate::sorting::is_maintained(g.sort_method, g.sort_flags));
                 if source == Some(member) && sorted_list { return; }
+                self.push_undo_before("Move icons to tab");
                 selection::insert_set(&mut self.layout, &names, member, end);
                 self.select_tab(member);
                 self.record_desk_edit(); self.save();
@@ -987,25 +989,69 @@ impl App {
                 return;
             }
             Some((id, rect, body)) => {
-                if source == Some(id) {
-                    let group = self.layout.groups.iter().find(|g| g.id == id).unwrap();
-                    if self.group_view(id) != crate::view_state::View::Icons && crate::sorting::is_maintained(group.sort_method, group.sort_flags) {
+                if self.layout.groups.iter().any(|g| g.id == id && matches!(g.content, GroupContent::Notes { .. })) {
+                    return;
+                }
+                if self.group_search.is_filtered(id) {
+                    // Do not reorder using filtered slot indices; external drops append safely at the end.
+                    if source == Some(id) {
                         return;
                     }
-                    self.sorted_move(id, start, screen);
+                    let end = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| match &g.content {
+                        GroupContent::Items { items } => Some(items.len()),
+                        GroupContent::Portal { .. } | GroupContent::Notes { .. } => None,
+                    }).unwrap_or(0);
+                    self.push_undo_before("Move icons to Corral");
+                    selection::insert_set(&mut self.layout, &names, id, end);
+                } else {
+                    if source == Some(id) {
+                        let group = self.layout.groups.iter().find(|g| g.id == id).unwrap();
+                        if self.group_view(id) != crate::view_state::View::Icons && crate::sorting::is_maintained(group.sort_method, group.sort_flags) {
+                            return;
+                        }
+                        self.sorted_move(id, start, screen);
+                    }
+                    let dpi = self.group_dpi(id);
+                    let scroll = self.layout.groups.iter().find(|g| g.id == id).map_or(0, |g| g.scroll);
+                    let grid = self.group_grid(id, dpi, body, scroll);
+                    let display_order = self.container_order(Some(id));
+                    let display_slot = grid.drop_slot((client.0 - rect.left, client.1 - rect.top), display_order.len());
+                    let pinned_reorder = source == Some(id) && self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| {
+                        !g.pinned_items.is_empty()
+                            && names.iter().all(|n| g.is_pinned(n))
+                            && display_slot <= display_order.iter().filter(|n| g.is_pinned(n)).count()
+                    });
+                    if pinned_reorder {
+                        log(&format!("reorder {} pinned item(s) in group {id} to slot {display_slot}", names.len()));
+                        self.push_undo_before("Reorder pinned icons");
+                        if let Some(g) = self.layout.group_mut(id) {
+                            selection::reorder_pinned_items(&mut g.pinned_items, &names, display_slot, grid.is_list());
+                        }
+                    } else {
+                        let slot = self.layout.groups.iter().find(|g| g.id == id).map_or(display_slot, |g| {
+                            let stored = match &g.content {
+                                GroupContent::Items { items } => items.as_slice(),
+                                _ => &[],
+                            };
+                            selection::display_slot_to_stored(
+                                stored,
+                                &g.pinned_items,
+                                &display_order,
+                                &names,
+                                display_slot,
+                                grid.is_list(),
+                            )
+                        });
+                        log(&format!("drop of {} item(s) into group {id} at slot {slot}", names.len()));
+                        self.push_undo_before("Arrange icons in Corral");
+                        selection::insert_set(&mut self.layout, &names, id, slot);
+                    }
                 }
-                let dpi = self.group_dpi(id);
-                let scroll = self.layout.groups.iter().find(|g| g.id == id).map_or(0, |g| g.scroll);
-                let grid = self.group_grid(id, dpi, body, scroll);
-                let count = self.layout.groups.iter().find(|g| g.id == id).map_or(0, |g| self.group_members(g).len());
-                let slot = grid.drop_slot((client.0 - rect.left, client.1 - rect.top), count);
-                let slot = if grid.is_list() { selection::remaining_insertion_slot(&self.container_order(Some(id)), &names, slot) } else { slot };
-                log(&format!("drop of {} item(s) into group {id} at slot {slot}", names.len()));
-                selection::insert_set(&mut self.layout, &names, id, slot);
             }
             None => {
                 let cell_origin = (client.0 - grab.0, client.1 - grab.1);
                 log(&format!("drop of {} item(s) loose at {cell_origin:?}", names.len()));
+                self.push_undo_before("Move icons to desktop");
                 let offsets = self.drop_offsets(pressed, &names);
                 self.place_loose_set(pressed, screen, cell_origin, offsets);
             }

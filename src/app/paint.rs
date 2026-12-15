@@ -74,23 +74,48 @@ impl App {
         })
     }
 
+    /// Format a Corral/Gate/Note title with its optional glyph prefix and optional item count badge.
+    pub(super) fn formatted_group_title(&self, m: &model::Group) -> String {
+        let base = self.portal_title(m);
+        let badge = self.settings.show_item_counts.then(|| match &m.content {
+            GroupContent::Notes { text } => {
+                let lines = super::notes::parse_lines(text);
+                let mut todos = 0usize;
+                let mut done = 0usize;
+                for l in &lines {
+                    if let super::notes::LineKind::Todo { checked } = l.kind {
+                        todos += 1;
+                        if checked { done += 1; }
+                    }
+                }
+                if todos > 0 {
+                    format!("{done}/{todos}")
+                } else {
+                    lines.iter().filter(|l| !l.text.trim().is_empty()).count().to_string()
+                }
+            }
+            _ => self.group_unsearched_count(m).to_string(),
+        });
+        crate::look_presets::format_title(&base, m.icon_glyph.as_deref(), badge.as_deref())
+    }
+
     /// The titles and measured widths of `group`'s tab set (or of the single Corral), cached per window:
     /// pointer moves and repaints reuse them. The cache key is everything a title or its width depends
-    /// on (title text, a Gate's current folder, font weight and italic, DPI), so any change measures again.
+    /// on (formatted title text, a Gate's current folder, font weight and italic, DPI), so any change measures again.
     pub(super) fn title_metrics_of(&self, group: &model::Group, dpi: u32) -> std::rc::Rc<TitleMetrics> {
         let members = tabs::members(&self.layout.groups, group);
         let list: Vec<&model::Group> = if members.is_empty() { vec![group] } else { members };
         let italic = |m: &model::Group| m.style.font_italics.is_some_and(|i| i != 0);
-        let key: Vec<TitleKey> = list.iter().map(|m| (
-            m.id, m.title.clone(), self.portals.get(&m.id).map(|v| v.current.clone()).unwrap_or_default(),
+        let formatted: Vec<String> = list.iter().map(|m| self.formatted_group_title(m)).collect();
+        let key: Vec<TitleKey> = list.iter().zip(&formatted).map(|(m, title)| (
+            m.id, title.clone(), self.portals.get(&m.id).map(|v| v.current.clone()).unwrap_or_default(),
             group_paint::title_weight(m.style.font_weight), italic(m),
         )).collect();
         let ids: Vec<u64> = list.iter().map(|m| m.id).collect();
         cached_title_metrics(&self.title_cache, group.id, dpi, key, ids, || {
-            let titles: Vec<String> = list.iter().map(|m| self.portal_title(m)).collect();
-            let widths = list.iter().zip(&titles)
+            let widths = list.iter().zip(&formatted)
                 .map(|(m, t)| group_paint::measure_title(t, dpi, group_paint::title_weight(m.style.font_weight), italic(m))).collect();
-            (titles, widths)
+            (formatted, widths)
         })
     }
 
@@ -134,8 +159,8 @@ impl App {
         let id = self.groups[index].id;
         let hot = self.groups[index].hot_button == Some(button);
         let down = match button {
-            TitleButton::Menu => self.control_press == Some((id, false)),
-            TitleButton::Close => self.control_press == Some((id, true)),
+            TitleButton::Menu => self.title_press == Some(super::TitlePress { owner: id, kind: super::TitlePressKind::Menu }),
+            TitleButton::Close => self.title_press == Some(super::TitlePress { owner: id, kind: super::TitlePressKind::Close }),
             TitleButton::Up => self.tab_press.is_some_and(|p| p.owner == id && p.portal_glyph && p.portal_up),
         };
         match (down, hot) {
@@ -156,22 +181,51 @@ impl App {
             (fx.body > 0.0 || fx.icons > 0.0 || tint::blur_enabled() || auto || self.scrollbars.contains_key(&group.id)).then_some(i)
         }).collect();
         for index in indices { self.render_group(index); }
-    }
-
-    /// Items drawn by Corral in a group: members of a Corral, or the items a Gate read from its folder (in
-    /// its sort order, corral-views-spec 2.2).
-    pub(super) fn group_members(&self, group: &model::Group) -> Vec<&Item> {
-        match &group.content {
-            GroupContent::Items { items } => items
-                .iter()
-                .filter_map(|name| self.items.iter().find(|i| i.shell.parsing_name.eq_ignore_ascii_case(name)))
-                .collect(),
-            GroupContent::Portal { .. } => self.items.iter().filter(|i| i.gate == Some(group.id)).collect(),
+        if self.settings.desktop_blend_icons {
+            self.render_surface();
         }
     }
 
+    /// Items drawn by Corral in a group: members of a Corral, or the items a Gate read from its folder (in
+    /// its sort order, corral-views-spec 2.2), filtered by any active Smart Gate filter and inline search.
+    pub(super) fn group_members(&self, group: &model::Group) -> Vec<&Item> {
+        let query = self.group_search.active_query(group.id);
+        let mut out: Vec<&Item> = match &group.content {
+            GroupContent::Items { items } => items
+                .iter()
+                .filter_map(|name| self.items.iter().find(|i| i.gate.is_none() && i.shell.parsing_name.eq_ignore_ascii_case(name)))
+                .filter(|i| query.is_none_or(|q| crate::search::matches_item(q, &i.shell.display_name, &i.shell.parsing_name)))
+                .collect(),
+            GroupContent::Portal { .. } => {
+                let now = group.gate_filter.as_ref().and_then(|f| f.recent_days).filter(|d| *d > 0)
+                    .map(|_| crate::gate_filter::now_unix_secs()).unwrap_or(0);
+                self.items
+                    .iter()
+                    .filter(|i| i.gate == Some(group.id))
+                    .filter(|i| group.gate_filter.as_ref().is_none_or(|f| f.matches(&i.shell, now)))
+                    .filter(|i| query.is_none_or(|q| crate::search::matches_item(q, &i.shell.display_name, &i.shell.parsing_name)))
+                    .collect()
+            }
+            GroupContent::Notes { .. } => Vec::new(),
+        };
+        if !group.pinned_items.is_empty() && out.len() > 1 {
+            let mut pinned = Vec::new();
+            let mut rest = Vec::new();
+            for item in out {
+                if let Some(rank) = group.pinned_items.iter().position(|p| p.eq_ignore_ascii_case(&item.shell.parsing_name)) {
+                    pinned.push((rank, item));
+                } else {
+                    rest.push(item);
+                }
+            }
+            pinned.sort_by_key(|(rank, _)| *rank);
+            out = pinned.into_iter().map(|(_, item)| item).chain(rest).collect();
+        }
+        out
+    }
+
     /// What a Gate's body says instead of items (folder-gate-host-spec 3): the error, "Opening folder..." until
-    /// the first read, or the empty text; (text, strong). Nothing for a Corral or a Gate with items.
+    /// the first read, or the empty / no-matches text; (text, strong). Nothing for a Corral or a Gate with items.
     fn gate_body_lines(&self, id: u64) -> Vec<(String, bool)> {
         let Some(view) = self.portals.get(&id) else { return Vec::new() };
         if let Some((kind, path)) = &view.error {
@@ -179,7 +233,14 @@ impl App {
             return vec![(title, true), (detail, false), (path.clone(), false)];
         }
         if !view.loaded { return vec![("Opening folder...".to_string(), false)]; }
-        if self.items.iter().any(|i| i.gate == Some(id)) { return Vec::new(); }
+        let Some(group) = self.layout.groups.iter().find(|g| g.id == id) else { return Vec::new() };
+        if !self.group_members(group).is_empty() { return Vec::new(); }
+        if self.group_search.is_filtered(id) {
+            return vec![("No matching items.".to_string(), false)];
+        }
+        if self.items.iter().any(|i| i.gate == Some(id)) {
+            return vec![("No items match the active filter.".to_string(), false)];
+        }
         vec![("This folder is empty.".to_string(), false)]
     }
 
@@ -296,7 +357,7 @@ impl App {
             }
             super::pages_glue::register_touch(hwnd);
             self.groups.push(GroupWindow { id: group.id, hwnd, surface, rect, title: Rect::default(), body: Rect::default(), glyph: Rect::default(), menu_glyph: Rect::default(), close_glyph: Rect::default(), up_glyph: Rect::default(), tab_list: Rect::default(), tab_hover: None, strip_hot: false, hot_button: None,
-                segments: Vec::new(), segment_hot: None, segment_press: None, segment_hover: Default::default() });
+                segments: Vec::new(), segment_hot: None, segment_hover: Default::default() });
             if tabs::body_visible(&self.layout.groups, &group) {
                 self.ensure_drop_target(hwnd, DropSite::Group(group.id));
             } else {
@@ -322,25 +383,61 @@ impl App {
         self.draw_cell_fx(ctx, item, x, y, cell, None)
     }
 
-    /// Draw icons through camouflage-spec 3.3; glyph labels retain their text colour.
-    pub(super) fn draw_cell_fx(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), fx: Option<&CellFx>) -> windows::core::Result<()> {
+    /// Draw icons through Camouflage; glyph labels retain their text colour and soften opacity when active.
+    pub(super) fn draw_cell_fx(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         self.draw_cell_raster(ctx, item, x, y, cell, self.dpi(), self.icon_px as f32, item.icon.as_ref(), fx)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_group_cell_fx(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), dpi: u32, group_id: u64, fx: Option<&CellFx>) -> windows::core::Result<()> {
-        let bitmap = self.group_icon_bitmap(item, dpi, group_id);
-        self.draw_cell_raster(ctx, item, x, y, cell, dpi, self.group_icon_px_of(group_id, dpi) as f32, bitmap.as_deref(), fx)
+    fn draw_pin_badge(ctx: &crate::render::Ctx, icon_rect: RectF, dpi: u32) -> windows::core::Result<()> {
+        let scale = dpi as f32 / 96.0;
+        let sz = (12.0 * scale).max(10.0);
+        let pill = RectF::new(icon_rect.right - sz + 2.0 * scale, icon_rect.top - 1.0 * scale, icon_rect.right + 2.0 * scale, icon_rect.top + sz - 1.0 * scale);
+        ctx.fill_rounded_rect(pill, sz * 0.5, Rgba::new(24, 26, 32, 225))?;
+        let glyph = TextStyle {
+            family: crate::glyphs::FLUENT,
+            size_px: 8.5 * scale,
+            weight: 400,
+            color: Rgba::new(235, 170, 68, 255),
+            align: Align::Center,
+            shadow: None,
+        };
+        ctx.draw_text("\u{E718}", pill, &glyph)
     }
 
-    fn draw_details_header(&self, ctx: &crate::render::Ctx, grid: &Grid, id: u64, fx: Option<&CellFx>) -> windows::core::Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_group_cell_fx(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), dpi: u32, group_id: u64, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
+        let bitmap = self.group_icon_bitmap(item, dpi, group_id);
+        let icon = self.group_icon_px_of(group_id, dpi) as f32;
+        self.draw_cell_raster(ctx, item, x, y, cell, dpi, icon, bitmap.as_deref(), fx)?;
+        if self.layout.groups.iter().find(|g| g.id == group_id).is_some_and(|g| g.is_pinned(&item.shell.parsing_name)) {
+            let left = x + (cell.0 as f32 - icon) / 2.0;
+            let top = y + 4.0 * dpi as f32 / 96.0;
+            Self::draw_pin_badge(ctx, RectF::new(left, top, left + icon, top + icon), dpi)?;
+        }
+        Ok(())
+    }
+
+    fn apply_label_fx(text: &mut TextStyle<'_>, fx: Option<&CellFx<'_>>) {
+        let Some(f) = fx else { return };
+        let c = camouflage::colorref_rgb(f.effects.label);
+        let a = f.effects.label_alpha;
+        text.color = Rgba::new(c[0], c[1], c[2], a);
+        if a < 255 {
+            if let Some((mut sc, sx, sy)) = text.shadow {
+                sc.a = ((sc.a as u32 * a as u32 + 127) / 255) as u8;
+                text.shadow = Some((sc, sx, sy));
+            }
+        }
+    }
+
+    fn draw_details_header(&self, ctx: &crate::render::Ctx, grid: &Grid, id: u64, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         if grid.view != crate::view_state::View::Details { return Ok(()); }
         let rect = |r: Rect| RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
         let scale = grid.dpi as f32 / 96.0;
         let mut text = self.label_style(grid.dpi);
-        if let Some(f) = fx { let c = camouflage::colorref_rgb(f.effects.label); text.color = Rgba::new(c[0], c[1], c[2], 255); }
+        Self::apply_label_fx(&mut text, fx);
         let label = text.color;
-        text.color.a = 217;
+        text.color.a = ((text.color.a as u32 * 217 + 127) / 255) as u8;
         if let Some((mut c, x, y)) = text.shadow { c.a = (c.a as f32 * 0.85) as u8; text.shadow = Some((c, x, y)); }
         let separator = Rgba { a: 64, ..label };
         let (method, reverse) = self.group_sort_indicator(id);
@@ -364,10 +461,10 @@ impl App {
             ctx.fill_rect(RectF::new(grid.header.left as f32, grid.header.bottom as f32 - 1.0, grid.header.right as f32, grid.header.bottom as f32), separator)
         })
     }
-    fn draw_details_columns(&self, ctx: &crate::render::Ctx, grid: &Grid, slot: usize, item: &Item, fx: Option<&CellFx>) -> windows::core::Result<()> {
+    fn draw_details_columns(&self, ctx: &crate::render::Ctx, grid: &Grid, slot: usize, item: &Item, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         if grid.view != crate::view_state::View::Details { return Ok(()); }
         let mut text = self.label_style(grid.dpi);
-        if let Some(f) = fx { let c = camouflage::colorref_rgb(f.effects.label); text.color = Rgba::new(c[0], c[1], c[2], 255); }
+        Self::apply_label_fx(&mut text, fx);
         for cell in grid.headers.iter().flatten().skip(1) {
             let Some(r) = grid.column_rect(cell.key, slot) else { continue };
             text.align = if cell.key == crate::view_state::ColumnKey::Size { Align::Right } else { Align::Left };
@@ -376,28 +473,41 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn draw_list_slot(&self, ctx: &crate::render::Ctx, item: &Item, slot: super::metrics::Slot, dpi: u32, group_id: u64, fx: Option<&CellFx>) -> windows::core::Result<()> {
+    fn icon_ambient(f: &CellFx<'_>, rel_cx: f32, rel_cy: f32) -> crate::camouflage::Rgb {
+        if let Some((gw, gh)) = f.group_size {
+            camouflage::grid_ambient(&f.effects, rel_cx, rel_cy, gw, gh)
+        } else if let Some(bg) = f.backdrop {
+            bg.sample_point(f.origin.0 + rel_cx.round() as i32, f.origin.1 + rel_cy.round() as i32)
+        } else {
+            f.effects.mean
+        }
+    }
+
+    pub(super) fn draw_list_slot(&self, ctx: &crate::render::Ctx, item: &Item, slot: super::metrics::Slot, dpi: u32, group_id: u64, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         let rect = |r: Rect| RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
         if let Some(bitmap) = self.group_icon_bitmap(item, dpi, group_id) {
             match fx.filter(|f| f.effects.icons > 0.0) {
                 Some(f) => {
-                    let pixels = camouflage::cached_pixels(&bitmap.bgra_premultiplied, f.effects);
+                    let cx = (slot.icon.left + slot.icon.right) as f32 * 0.5;
+                    let cy = (slot.icon.top + slot.icon.bottom) as f32 * 0.5;
+                    let ambient = Self::icon_ambient(f, cx, cy);
+                    let pixels = camouflage::recolor_icon_with_ambient(&bitmap.bgra_premultiplied, ambient, f.effects);
                     ctx.draw_bitmap(&pixels, bitmap.width, bitmap.height, rect(slot.icon), 1.0)?;
                 }
                 None => ctx.draw_bitmap(&bitmap.bgra_premultiplied, bitmap.width, bitmap.height, rect(slot.icon), 1.0)?,
             }
+            if self.layout.groups.iter().find(|g| g.id == group_id).is_some_and(|g| g.is_pinned(&item.shell.parsing_name)) {
+                Self::draw_pin_badge(ctx, rect(slot.icon), dpi)?;
+            }
         }
         let mut text = self.label_style(dpi);
         text.align = Align::Left;
-        if let Some(f) = fx {
-            let c = camouflage::colorref_rgb(f.effects.label);
-            text.color = Rgba::new(c[0], c[1], c[2], 255);
-        }
+        Self::apply_label_fx(&mut text, fx);
         ctx.draw_text(&item.shell.display_name, rect(slot.label), &text)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_cell_raster(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), dpi: u32, icon: f32, bitmap: Option<&crate::shell::IconBitmap>, fx: Option<&CellFx>) -> windows::core::Result<()> {
+    fn draw_cell_raster(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), dpi: u32, icon: f32, bitmap: Option<&crate::shell::IconBitmap>, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         let (cw, ch) = (cell.0 as f32, cell.1 as f32);
         if let Some(bitmap) = bitmap {
             let left = x + (cw - icon) / 2.0;
@@ -405,7 +515,8 @@ impl App {
             let dest = RectF::new(left, top, left + icon, top + icon);
             match fx.filter(|f| f.effects.icons > 0.0) {
                 Some(f) => {
-                    let pixels = camouflage::cached_pixels(&bitmap.bgra_premultiplied, f.effects);
+                    let ambient = Self::icon_ambient(f, left + icon * 0.5, top + icon * 0.5);
+                    let pixels = camouflage::recolor_icon_with_ambient(&bitmap.bgra_premultiplied, ambient, f.effects);
                     ctx.draw_bitmap(&pixels, bitmap.width, bitmap.height, dest, 1.0)?;
                 }
                 None => ctx.draw_bitmap(&bitmap.bgra_premultiplied, bitmap.width, bitmap.height, dest, 1.0)?,
@@ -417,7 +528,7 @@ impl App {
         let lines = if item.selected { 6 } else { 2 };
         let mut text_style=self.label_style(dpi);
         // camouflage-spec 3.5: only the Auto choice changes label colour; glyphs are never recoloured.
-        if let Some(f)=fx { let c=camouflage::colorref_rgb(f.effects.label);text_style.color=Rgba::new(c[0],c[1],c[2],255); }
+        Self::apply_label_fx(&mut text_style, fx);
         ctx.draw_label(&item.shell.display_name,label_rect,&text_style,lines).map(|_| ())
     }
 
@@ -442,8 +553,21 @@ impl App {
         if self.settings.desktop_blend_color_on_active {self.rerender_camouflage();}
     }
 
-    /// The approved spec defines a palette per Corral; loose desktop icons keep their own colours.
-    pub(super) fn loose_fx(&self) -> Option<CellFx> { None }
+    /// Resolve Camouflage for one loose desktop icon (with per-icon hover restore).
+    fn loose_fx_for<'a>(&self, item: &Item, surface_origin: (i32, i32), backdrop: Option<&'a tint::Backdrop>) -> Option<CellFx<'a>> {
+        if !self.settings.desktop_blend_icons {
+            return None;
+        }
+        let hovered = self.loose_hover.as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&item.shell.parsing_name));
+        let effects = camouflage::resolve_loose(
+            &self.settings,
+            &item.shell.parsing_name,
+            hovered,
+            self.message_window.0 as isize,
+        );
+        (effects.icons > 0.0).then_some(CellFx { effects, origin: surface_origin, group_size: None, backdrop })
+    }
 
     pub(super) fn render_surface(&mut self) {
         if self.settings.disabled {
@@ -471,8 +595,23 @@ impl App {
             _ => None,
         };
         let origin = self.origin();
+        let surface_origin = self.to_screen((0, 0));
+        // Prune stale loose-icon hover fades whenever items are deleted, moved into a Corral, or hidden.
+        let live_loose: Vec<&str> = self
+            .items
+            .iter()
+            .filter(|i| self.group_of(&i.shell.parsing_name).is_none())
+            .map(|i| i.shell.parsing_name.as_str())
+            .collect();
+        camouflage::prune_loose(live_loose.iter().copied());
+        if let Some(ref hot) = self.loose_hover {
+            if !live_loose.iter().any(|n| n.eq_ignore_ascii_case(hot)) {
+                self.loose_hover = None;
+            }
+        }
+        let loose_backdrop = (self.settings.desktop_blend_icons && !self.settings.desktop_blend_uses_tint_icons_color)
+            .then(tint::camouflage_source);
         let mut surface = std::mem::replace(&mut self.surface, Surface::new(1, 1).expect("surface"));
-        let loose_fx = self.loose_fx();
         let result = surface.draw(|ctx| {
             if preview {
                 ctx.fill_linear_gradient(RectF::new(0.0, 0.0, w as f32, h as f32), Rgba::new(28, 64, 110, 255), Rgba::new(10, 22, 40, 255))?;
@@ -492,6 +631,7 @@ impl App {
                     ctx.stroke_rounded_rect(r, 0.0, 1.0, Self::qh_scaled(style::SELECTION_BORDER, qh_alpha))?;
                 }
                 if qh_alpha == 255 {
+                    let loose_fx = self.loose_fx_for(item, surface_origin, loose_backdrop.as_ref());
                     self.draw_cell_fx(ctx, item, item.pos.0 as f32, item.pos.1 as f32, self.loose_cell(), loose_fx.as_ref())?;
                 } else {
                     self.draw_cell_alpha(ctx, item, item.pos.0 as f32, item.pos.1 as f32, self.loose_cell(), qh_alpha)?;
@@ -524,6 +664,9 @@ impl App {
                     RectF::new((g.from - origin.0) as f32, (g.at - origin.1) as f32 - 0.5, (g.to - origin.0) as f32, (g.at - origin.1) as f32 + 0.5)
                 };
                 ctx.fill_rect(line, style::BAND_BORDER)?;
+            }
+            if preview {
+                super::preview_desktop::draw_bar(ctx, w, self.dpi(), self.preview_bar_hover)?;
             }
             Ok(())
         });
@@ -727,7 +870,11 @@ impl App {
                     let gw = &self.groups[index];
                     let hot = gw.segment_hot.filter(|(id, _)| *id == member.id).map(|(_, part)| part);
                     let state = |part| if hot == Some(part) {
-                        if gw.segment_press == Some((member.id, part)) { group_paint::ButtonState::Pressed } else { group_paint::ButtonState::Hover }
+                        if self.title_press == Some(super::TitlePress { owner: gw.id, kind: super::TitlePressKind::Segment { member: member.id, part } }) {
+                            group_paint::ButtonState::Pressed
+                        } else {
+                            group_paint::ButtonState::Hover
+                        }
                     } else { group_paint::ButtonState::Rest };
                     let level = if qa_hover() { 250.0 } else { gw.segment_hover.get(&member.id).copied().unwrap_or(0.0) };
                     let progress = (level / 250.0).clamp(0.0, 1.0);
@@ -796,10 +943,10 @@ impl App {
                 buttons: (chrome.buttons > 0.0 && fade > 0 && reveal > 0.0) || high_contrast.is_some(),
                 up_enabled: chrome.up != group_paint::ButtonState::Disabled && reveal > 0.0 })
         }).collect();
-        // Camouflage (camouflage-spec 3.5): body, strip and scrollbar colours were mapped above; icons
-        // go through the palette one by one in `draw_cell_fx`; text keeps its colour.
+        // Camouflage: body, strip and scrollbar colours were mapped above; icons reuse the Corral's
+        // frozen/settled 4x4 wallpaper grid by relative position so drag, resize, and scroll stay cached.
         let origin = self.to_screen((union.left, union.top));
-        let cell_fx = Some(CellFx { effects:fx });
+        let cell_fx = Some(CellFx { effects: fx, origin, group_size: Some((w, h)), backdrop: None });
         let mut result = surface.draw(|ctx| {
             ctx.clear(Rgba::TRANSPARENT);
             group_paint::paint_fills(&mut group_paint::CtxSink(ctx), &paint)
@@ -826,6 +973,11 @@ impl App {
             // Icons between the fills and the chrome: the outline, glyphs and text never lie under them.
             result = surface.draw(|ctx| {
             if !geo.rolled {
+                if let GroupContent::Notes { text } = &group.content {
+                    let (r, g, b) = colorref(fx.label);
+                    let scroll_px = to_px(group.scroll, geo.dpi);
+                    super::notes::draw_notes_body(ctx, body, geo.dpi, scroll_px, text, Rgba::new(r, g, b, 255))?;
+                } else {
                 let clip = RectF::new(body.left as f32, grid.body.top.max(body.top).min(body.bottom) as f32, body.right as f32, body.bottom as f32);
                 let members = self.group_members(&group);
                 ctx.with_clip(clip, |ctx| {
@@ -836,7 +988,7 @@ impl App {
                             continue;
                         }
                         let hot = !stale_hover && grid.is_list() && self.item_hover.as_ref().is_some_and(|(id, name)| *id == group.id && name.eq_ignore_ascii_case(&item.shell.parsing_name));
-                        let focused = grid.is_list() && self.selection.focus.as_ref().is_some_and(|name| name.eq_ignore_ascii_case(&item.shell.parsing_name));
+                        let focused = grid.is_list() && self.selection.focus.as_ref().is_some_and(|key| key.matches(item.gate, &item.shell.parsing_name));
                         if grid.is_list() && (item.selected || hot || focused || super::item_drag::item_drop_highlight(&item.shell.parsing_name)) {
                             let r = RectF::new(x as f32, y as f32, (x + cell.0) as f32, (y + cell.1) as f32);
                             let radius = 4.0 * geo.dpi as f32 / 96.0;
@@ -859,8 +1011,11 @@ impl App {
                         ctx.fill_rect(RectF::new((body.left + inset) as f32, y as f32 - 1.0,
                             (body.right - inset).max(body.left + inset) as f32, y as f32 + 1.0), style::SELECTION_BORDER)?;
                     }
-                    // A Gate's empty, loading or error text, centred in the body in the label colour.
-                    let lines = self.gate_body_lines(group.id);
+                    // A Gate's empty, loading or error text (or a Corral's "No matching items." during search).
+                    let mut lines = self.gate_body_lines(group.id);
+                    if lines.is_empty() && members.is_empty() && self.group_search.is_filtered(group.id) {
+                        lines.push(("No matching items.".to_string(), false));
+                    }
                     let line_h = 22.0 * geo.dpi as f32 / 96.0;
                     let buttons = self.portals.get(&group.id).filter(|v| v.error.is_some())
                         .map(|_| crate::portal::error_buttons(body, geo.dpi));
@@ -899,6 +1054,30 @@ impl App {
                 if !members.is_empty() {
                     ctx.with_clip(RectF::new(body.left as f32, body.top as f32, body.right as f32, body.bottom as f32), |ctx|
                         self.draw_details_header(ctx, &grid, group.id, cell_fx.as_ref()))?;
+                }
+                }
+                if self.group_has_top_bar(group.id) {
+                    let is_gate = matches!(group.content, GroupContent::Portal { .. });
+                    let filter_summary = is_gate
+                        .then(|| group.gate_filter.as_ref().filter(|f| f.is_active()).map(crate::gate_filter::GateFilter::summary))
+                        .flatten();
+                    let query = self.group_search.query(group.id).unwrap_or("");
+                    let total = self.group_unsearched_count(&group);
+                    let shown = member_count;
+                    ctx.with_clip(RectF::new(body.left as f32, body.top as f32, body.right as f32, body.bottom as f32), |ctx| {
+                        super::group_search::draw_bar(
+                            ctx,
+                            body,
+                            geo.dpi,
+                            self.group_search.is_open(group.id),
+                            self.group_search.is_focused(group.id),
+                            query,
+                            filter_summary.as_deref(),
+                            shown,
+                            total,
+                            is_gate,
+                        )
+                    })?;
                 }
             }
             // Outline after every fill and after Camouflage, then glyphs and title text (spec 3.1).
@@ -1131,9 +1310,14 @@ pub(super) fn position_only_ok(rendered: Rect, now: Rect, side_last: i32, below:
     rendered.width() == now.width() && rendered.height() == now.height() && side_last == below as i32
 }
 
-/// camouflage-spec 3.5: icon treatment and independently resolved label colour.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CellFx { pub effects:camouflage::Effects }
+/// Icon treatment, virtual-screen origin, optional Corral size (for relative 4x4 grid lookup),
+/// and optional borrowed backdrop (used only for loose desktop icon single-point sampling).
+pub(super) struct CellFx<'a> {
+    pub effects: camouflage::Effects,
+    pub origin: (i32, i32),
+    pub group_size: Option<(i32, i32)>,
+    pub backdrop: Option<&'a tint::Backdrop>,
+}
 
 #[cfg(test)]
 mod tests {

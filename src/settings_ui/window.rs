@@ -3254,6 +3254,12 @@ fn load_groups(layout_path: &Path) -> Vec<GroupInfo> {
                 portal: true,
                 items: 0,
             },
+            crate::model::GroupContent::Notes { .. } => GroupInfo {
+                id: g.id as i32,
+                title: g.title.clone(),
+                portal: false,
+                items: 0,
+            },
         })
         .collect()
 }

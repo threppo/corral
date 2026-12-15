@@ -617,6 +617,10 @@ impl App {
         self.pages.drag_names.clear();
         self.drag = Drag::None;
         self.selection = Default::default();
+        self.group_search.clear_all();
+        self.close_find_overlay();
+        self.undo.clear();
+        self.drag_undo_layout = None;
         unsafe {
             let _ = KillTimer(self.message_window, super::TIMER_DRAG_RENDER);
             let _ = KillTimer(self.message_window, super::TIMER_HOVER_DELAY);
@@ -633,11 +637,11 @@ impl App {
         self.hot_group = None;
         self.roll_hover_suppressed = None;
         self.pending_hover = None;
-        self.glyph_press = None;
+        self.cancel_title_press();
+        self.end_header_press(false);
         self.title_hover.clear();
         self.title_hot = None;
         self.title_clock = None;
-        self.control_press = None;
         self.pending_drops.clear();
         self.pages.current = 0;
         // Group windows, portal shell views (not saved back: the old layout is being replaced)

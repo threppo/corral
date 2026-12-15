@@ -109,6 +109,7 @@ impl App {
             let states = crate::desk_setup::read_monitors(&self.monitors);
             let saved = crate::desk_setup::adopt(&mut self.layout, &states, now_ms());
             log(&format!("desk setup enabled: adopted the live layout (saved a setup: {saved})"));
+            self.undo.clear();
             self.runtime_bodies.clear(); self.rebuild_runtime_bodies(); self.clamp_profile_titles(); self.acknowledge_desk_display();
             self.save();
         } else {
@@ -174,6 +175,8 @@ impl App {
             return;
         }
         if self.layout.desk_setups.runtime.edit_pending {self.desk_save_timer();}
+        // Undo steps describe positions on the old displays; replaying them here would mix setups.
+        self.undo.clear();
         self.remember_preferred_sizes();
         self.cancel_group_for_display();
         self.page_cancel_motion();
@@ -238,6 +241,7 @@ impl App {
         let states=crate::desk_setup::read_monitors(&snapshot_monitors(&live));
         let active_before=self.layout.desk_setups.active.clone();
         let outcome = pending.select_states(&mut self.layout, &live, &states, now_ms());
+        self.undo.clear(); // another desk setup's arrangement is now live
         self.monitors = snapshot_monitors(&live); self.display_snapshot = Some(live);
         self.runtime_bodies.clear();
         self.load_items();

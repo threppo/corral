@@ -239,6 +239,73 @@ pub fn sample_rect(layers: &[Layer], rect: [i32; 4], grid: usize) -> Vec<[u8; 3]
     samples
 }
 
+/// Bilinearly sample `layers` across screen rectangle `rect` into a `w x h` grid of sRGB pixels
+/// (or a 1-element slice when a single flat solid colour covers the entire rectangle).
+pub fn sample_grid(layers: &[Layer<'_>], rect: [i32; 4], w: usize, h: usize) -> Vec<crate::camouflage::Rgb> {
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    if layers.is_empty() {
+        return vec![[128; 3]];
+    }
+    let rw = (rect[2] - rect[0]).max(1) as f32;
+    let rh = (rect[3] - rect[1]).max(1) as f32;
+    let rects: Vec<[i32; 4]> = layers.iter().map(|l| l.rect).collect();
+    let single_monitor = layers.iter().position(|l| {
+        rect[0] >= l.rect[0] && rect[2] <= l.rect[2] && rect[1] >= l.rect[1] && rect[3] <= l.rect[3]
+    }).or_else(|| (layers.len() == 1).then_some(0));
+
+    if let Some(mi) = single_monitor {
+        let layer = &layers[mi];
+        if let Some(c) = layer.solid {
+            return vec![[c as u8, (c >> 8) as u8, (c >> 16) as u8]];
+        }
+        if !layer.valid() {
+            return vec![[128; 3]];
+        }
+        let x_axes: Vec<Axis> = (0..w)
+            .map(|x| {
+                let sx = rect[0] as f32 + (x as f32 + 0.5) * rw / w as f32;
+                layer.map(sx, layer.rect[0], layer.w)
+            })
+            .collect();
+        let y_axes: Vec<Axis> = (0..h)
+            .map(|y| {
+                let sy = rect[1] as f32 + (y as f32 + 0.5) * rh / h as f32;
+                layer.map(sy, layer.rect[1], layer.h)
+            })
+            .collect();
+        let mut out = Vec::with_capacity(w * h);
+        for &ya in &y_axes {
+            for &xa in &x_axes {
+                let c = layer.at_mapped(xa, ya);
+                out.push([
+                    c[0].clamp(0.0, 255.0).round() as u8,
+                    c[1].clamp(0.0, 255.0).round() as u8,
+                    c[2].clamp(0.0, 255.0).round() as u8,
+                ]);
+            }
+        }
+        return out;
+    }
+
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let sy = rect[1] as f32 + (y as f32 + 0.5) * rh / h as f32;
+        for x in 0..w {
+            let sx = rect[0] as f32 + (x as f32 + 0.5) * rw / w as f32;
+            let mi = monitor_index_for(&rects, sx.floor() as i32, sy.floor() as i32).unwrap_or(0);
+            let c = layers[mi].bilinear(sx, sy);
+            out.push([
+                c[0].clamp(0.0, 255.0).round() as u8,
+                c[1].clamp(0.0, 255.0).round() as u8,
+                c[2].clamp(0.0, 255.0).round() as u8,
+            ]);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +484,18 @@ mod tests {
         let solid = [Layer { solid: Some(0x0030_2010), ..layer([0, 0, 40, 40], 4, 1, 1, &[0, 0, 0, 255]) }];
         assert_eq!(sample_rect(&solid, [0, 0, 10, 10], 8), vec![[0x10, 0x20, 0x30]]);
         assert_eq!(sample_rect(&[], [0, 0, 10, 10], 8), vec![[128; 3]]);
+    }
+
+    #[test]
+    fn sample_grid_tracks_gradients_and_solid_fast_path() {
+        let px = flat_px(2, 1, |x, _| if x == 0 { 20 } else { 220 });
+        let l = [layer([0, 0, 8, 4], 4, 2, 1, &px)];
+        let grid = sample_grid(&l, [0, 0, 8, 4], 4, 2);
+        assert_eq!(grid.len(), 8);
+        assert!(grid[0][0] < grid[3][0], "left darker than right: {grid:?}");
+        assert_eq!(grid[0], grid[4], "rows match on horizontal gradient");
+        let solid = [Layer { solid: Some(0x0030_2010), ..layer([0, 0, 40, 40], 4, 1, 1, &[0, 0, 0, 255]) }];
+        assert_eq!(sample_grid(&solid, [0, 0, 10, 10], 4, 4), vec![[0x10, 0x20, 0x30]]);
     }
 
     /// Expand a layer to the full canvas by its own bilinear read (the "full-size computation").

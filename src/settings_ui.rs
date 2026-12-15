@@ -41,7 +41,7 @@ pub mod kit;
 pub(super) mod look_pages;
 mod rules_dialog;
 mod rules_page;
-mod settings_merge;
+pub(crate) mod settings_merge;
 pub(super) mod sample_corral;
 mod style_menus;
 mod uia;

@@ -35,6 +35,8 @@ pub enum GroupContent {
     Items { items: Vec<String> },
     /// Folder portal: shows the contents of a folder.
     Portal { path: String },
+    /// Sticky note / checklist card stored inline as plain UTF-8 lines (`- [ ] ` / `- [x] `).
+    Notes { #[serde(default)] text: String },
 }
 
 /// Where a Corral stood before it was moved to stay reachable, so it can go back when the display returns.
@@ -107,6 +109,44 @@ impl Group {
         self.monitor = home.monitor;
         self.rect = Rect::new(home.x, home.y, home.x + width, home.y + height);
         true
+    }
+
+    pub fn is_pinned(&self, parsing_name: &str) -> bool {
+        self.pinned_items.iter().any(|p| p.eq_ignore_ascii_case(parsing_name))
+    }
+
+    /// Toggle pin-to-top status for `parsing_name`; returns `true` when now pinned.
+    pub fn toggle_pin(&mut self, parsing_name: &str) -> bool {
+        if let Some(pos) = self.pinned_items.iter().position(|p| p.eq_ignore_ascii_case(parsing_name)) {
+            self.pinned_items.remove(pos);
+            false
+        } else {
+            self.pinned_items.push(parsing_name.to_string());
+            true
+        }
+    }
+
+    /// Update a pinned entry after an in-place rename, preserving its pin rank.
+    pub fn rename_pin(&mut self, old: &str, new: &str) -> bool {
+        let Some(pos) = self.pinned_items.iter().position(|p| p.eq_ignore_ascii_case(old)) else {
+            return false;
+        };
+        if self.pinned_items.iter().enumerate().any(|(i, p)| i != pos && p.eq_ignore_ascii_case(new)) {
+            self.pinned_items.remove(pos);
+        } else {
+            self.pinned_items[pos] = new.to_string();
+        }
+        true
+    }
+
+    /// Drop any pinned entries that no longer belong to this Corral's item list.
+    pub fn prune_orphan_pins(&mut self) -> bool {
+        let GroupContent::Items { items } = &self.content else {
+            return false;
+        };
+        let before = self.pinned_items.len();
+        self.pinned_items.retain(|p| items.iter().any(|i| i.eq_ignore_ascii_case(p)));
+        self.pinned_items.len() != before
     }
 }
 
@@ -182,6 +222,15 @@ pub struct Group {
     /// as `None`/are clamped, old layouts without the field are unchanged.
     #[serde(default, deserialize_with = "lenient_zoom", skip_serializing_if = "Option::is_none")]
     pub icon_zoom: Option<u16>,
+    /// Smart Folder Gate filter: read-only type/recency filter; absent when unfiltered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_filter: Option<crate::gate_filter::GateFilter>,
+    /// Optional preset titlebar glyph key (e.g. `"star"`, `"code"`, `"inbox"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_glyph: Option<String>,
+    /// Parsing names pinned to the top slots of this Corral or Gate regardless of sort order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_items: Vec<String>,
     /// An offset stored by an older build under `scroll`: read so that it is not carried as an unknown
     /// key, never written (scrollbar-spec 1).
     #[serde(default, rename = "scroll", skip_serializing)]
@@ -542,7 +591,7 @@ impl Layout {
                 .iter()
                 .filter_map(|g| match &g.content {
                     GroupContent::Items { items } => Some(items.clone()),
-                    GroupContent::Portal { .. } => None,
+                    GroupContent::Portal { .. } | GroupContent::Notes { .. } => None,
                 })
                 .flatten()
                 .collect();
@@ -572,10 +621,19 @@ impl Layout {
     }
 
     /// Insert `item` into group `id` at `index` (clamped), removing it from everywhere else.
+    /// Keeps `item`'s pin status if it was already pinned inside `id`, and clears any stale pin
+    /// from other groups it left.
     pub fn insert_item(&mut self, item: &str, id: u64, index: usize) {
-        self.assign_item(item, None);
         self.loose.remove(&item.to_lowercase());
         self.icon_pages.remove(&item.to_lowercase());
+        for group in &mut self.groups {
+            if let GroupContent::Items { items } = &mut group.content {
+                items.retain(|i| !i.eq_ignore_ascii_case(item));
+            }
+            if group.id != id {
+                group.pinned_items.retain(|p| !p.eq_ignore_ascii_case(item));
+            }
+        }
         if let Some(group) = self.group_mut(id) {
             if let GroupContent::Items { items } = &mut group.content {
                 let at = index.min(items.len());
@@ -624,7 +682,7 @@ impl Layout {
 
     pub fn add_group(&mut self, title: String, monitor: String, rect: Rect, content: GroupContent) -> u64 {
         let id = self.allocate_id();
-        self.groups.push(Group { id, tab: None, title, monitor, rect, preferred_size_dip: None, rescued_home: None, content, roll: RollState::Expanded, dock_top: false, dock_bottom: false, scroll: 0, nav_history: Vec::new(), view_flags: 0, hide_link_overlays: false, sort_method: 0, sort_flags: 0, swipe_index: 0, all_pages: false, opacity: 255, style: GroupStyle::default(), title_side: -1, title_side_last: -1, icon_zoom: None, legacy_scroll: IgnoredKey, extra: Default::default() });
+        self.groups.push(Group { id, tab: None, title, monitor, rect, preferred_size_dip: None, rescued_home: None, content, roll: RollState::Expanded, dock_top: false, dock_bottom: false, scroll: 0, nav_history: Vec::new(), view_flags: 0, hide_link_overlays: false, sort_method: 0, sort_flags: 0, swipe_index: 0, all_pages: false, opacity: 255, style: GroupStyle::default(), title_side: -1, title_side_last: -1, icon_zoom: None, gate_filter: None, icon_glyph: None, pinned_items: Vec::new(), legacy_scroll: IgnoredKey, extra: Default::default() });
         id
     }
 
@@ -744,6 +802,9 @@ impl Layout {
         for group in &mut self.groups {
             if let GroupContent::Items { items } = &mut group.content {
                 items.retain(|i| !i.eq_ignore_ascii_case(item));
+            }
+            if Some(group.id) != target {
+                group.pinned_items.retain(|p| !p.eq_ignore_ascii_case(item));
             }
         }
         if let Some(group) = target.and_then(|id| self.group_mut(id)) {
@@ -1663,5 +1724,34 @@ mod rescued_home_tests {
         away.note_rescue(("DISPLAY1".into(), 1, 2));
         let back: Group = serde_json::from_value(serde_json::to_value(&away).unwrap()).unwrap();
         assert_eq!(back.rescued_home, away.rescued_home);
+    }
+
+    #[test]
+    fn pins_clear_on_leave_and_survive_same_corral_reorder_and_rename() {
+        let mut layout = Layout::new();
+        let a = layout.add_group("A".into(), "M1".into(), Rect::new(0, 0, 200, 200), GroupContent::Items { items: vec!["x".into(), "y".into()] });
+        let b = layout.add_group("B".into(), "M1".into(), Rect::new(220, 0, 420, 200), GroupContent::Items { items: vec![] });
+        assert!(layout.group_mut(a).unwrap().toggle_pin("x"));
+
+        // Reordering within A keeps x pinned in A.
+        layout.insert_item("x", a, 1);
+        assert!(layout.group_mut(a).unwrap().is_pinned("x"));
+
+        // Moving x to B clears its pin in A.
+        layout.assign_item("x", Some(b));
+        assert!(!layout.group_mut(a).unwrap().is_pinned("x"));
+        assert!(!layout.group_mut(b).unwrap().is_pinned("x"));
+
+        // Pinning in B, renaming in place preserves pin rank, then moving loose clears it.
+        assert!(layout.group_mut(b).unwrap().toggle_pin("x"));
+        assert!(layout.group_mut(b).unwrap().rename_pin("X", "x_new"));
+        assert!(layout.group_mut(b).unwrap().is_pinned("x_new"));
+        layout.assign_item("x_new", None);
+        assert!(!layout.group_mut(b).unwrap().is_pinned("x_new"));
+
+        // Orphan pin pruning drops pins not present in Items.
+        layout.group_mut(a).unwrap().pinned_items.push("ghost".into());
+        assert!(layout.group_mut(a).unwrap().prune_orphan_pins());
+        assert!(!layout.group_mut(a).unwrap().is_pinned("ghost"));
     }
 }

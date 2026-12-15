@@ -4,7 +4,7 @@ use super::{PageLay, Theme, scf};
 use crate::render::{Align, RectF, Rgba, Surface, TextStyle};
 use crate::settings::Settings;
 use crate::{camouflage, group_paint, tint};
-use super::sample_corral::{color_argb, color_rgb, wallpaper_palette, apply_pixels, auto_text_color, mapped_color};
+use super::sample_corral::{color_argb, color_rgb, harmonized_color, apply_pixels};
 use std::cell::RefCell;
 use std::rc::Rc;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
@@ -153,8 +153,32 @@ fn desktop_safe(hwnd: HWND, shell_pid: u32, engines: &[u32]) -> bool {
                     ))
         })
 }
-/// Only shell-owned desktop roots and windows from a verified Corral engine process.
-/// The settings process itself is never eligible. EnumWindows returns front-to-back.
+fn same_executable(process_id: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::*;
+    let Ok(mine) = std::env::current_exe() else {
+        return true;
+    };
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) else {
+            return false;
+        };
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(path.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        ok && String::from_utf16_lossy(&path[..len as usize]).eq_ignore_ascii_case(&mine.to_string_lossy())
+    }
+}
+/// Only shell-owned desktop roots and windows from a verified matching Corral engine process.
+/// When an older/other binary is hosting the desktop, skip live DWM mirroring so this settings
+/// window renders its own preview accurately. EnumWindows returns front-to-back.
 fn sources() -> Vec<(HWND, bool)> {
     let mut roots = Vec::new();
     unsafe {
@@ -166,8 +190,11 @@ fn sources() -> Vec<(HWND, bool)> {
         .iter()
         .filter(|&&h| class(h) == "CorralMessage")
         .map(|&h| pid(h))
-        .filter(|&p| p != 0)
+        .filter(|&p| p != 0 && same_executable(p))
         .collect();
+    if engines.is_empty() {
+        return Vec::new();
+    }
     let mut result: Vec<_> = roots
         .into_iter()
         .rev()
@@ -744,16 +771,25 @@ fn render(
     let title_h = m.title_h as f32;
     let strength = super::look_pages::blend_percent(settings.desktop_blend_icon_opacity) as u8;
     let chosen = if settings.desktop_tint_icons_color_source == "corral" {settings.color} else {settings.desktop_tint_icons_color};
+    let blend_style = settings.blend_style();
+    let label_alpha = if settings.desktop_blend_icons {
+        camouflage::label_alpha(blend_style, strength as f64 / 100.0)
+    } else { 255 };
     for (i,title) in ["Work","Personal"].iter().enumerate() {
         let x = pad + i as f32*(fw+gap);
         let rect = [x.round() as i32,top.round() as i32,(x+fw).round() as i32,bottom.round() as i32];
-        let palette = if settings.desktop_blend_icons && !settings.desktop_blend_uses_tint_icons_color {
-            wallpaper_palette(&sampled,rect)
-        } else {camouflage::derive_tint_palette(color_rgb(chosen))};
+        let palette = camouflage::derive_tint_palette(color_rgb(chosen));
         let alpha = group_paint::see_through_alpha(settings.transparency_factor as i64);
+        let mean = camouflage::mean_color(&camouflage::sample_rect(&sampled, rect, 32));
+        let ambient = if settings.desktop_blend_uses_tint_icons_color { color_rgb(chosen) } else { mean };
+        let rendered_color = if settings.desktop_blend_icons && settings.desktop_blend_corral_backgrounds {
+            harmonized_color(blend_style, ambient, strength, !settings.desktop_blend_uses_tint_icons_color, settings.color)
+        } else { settings.color };
         // Item labels read the body alone; the title text is decided by the painter (corral-painting-spec 4.4).
-        let text_color=if settings.text_color_auto {auto_text_color(settings,&sampled,rect,&palette,strength,settings.color,alpha)} else {settings.text_color};
-        let rendered_color=if settings.desktop_blend_icons && settings.desktop_blend_corral_backgrounds {mapped_color(&palette,strength,settings.color)}else{settings.color};
+        let text_color = if settings.text_color_auto {
+            let text = camouflage::auto_text_color(camouflage::composite_backdrop(color_rgb(rendered_color), mean, 255 - alpha));
+            camouflage::runtime::rgb_colorref([(text >> 16) as u8, (text >> 8) as u8, text as u8])
+        } else { settings.text_color };
         let outer = crate::geometry::Rect::new(rect[0],rect[1],rect[2],rect[3]);
         let strip = crate::geometry::Rect::new(outer.left,outer.top,outer.right,(outer.top+m.title_h).min(outer.bottom));
         let weight = group_paint::title_weight(None);
@@ -794,8 +830,15 @@ fn render(
             }
             Ok(())
         })?;
-        if settings.desktop_blend_icons || settings.desktop_tint_icons {
-            apply_pixels(&palette,if settings.desktop_blend_icons{strength}else{100},icons.pixels_mut());
+        if settings.desktop_blend_icons {
+            let backdrop = if settings.desktop_blend_uses_tint_icons_color {
+                vec![color_rgb(chosen)]
+            } else {
+                sampled.sample_grid([0, 0, w as i32, h as i32], w as usize, h as usize)
+            };
+            camouflage::apply_style_bytes(blend_style, icons.pixels_mut(), &backdrop, strength, !settings.desktop_blend_uses_tint_icons_color);
+        } else if settings.desktop_tint_icons {
+            apply_pixels(&palette, 100, icons.pixels_mut());
         }
         output.draw(|ctx| {
             let dest=RectF::new(0.0,0.0,w as f32,h as f32);
@@ -804,7 +847,7 @@ fn render(
             for (j,label) in ["Document","Folder"].iter().enumerate() {
                 let cx=x+fw*(j as f32+0.5)/2.0;
                 let y=top+title_h+scf(50.0,dpi);
-                ctx.draw_text(label,RectF::new(cx-fw/4.0,y,cx+fw/4.0,y+scf(30.0,dpi)),&TextStyle{family:crate::style::FONT,size_px:scf(12.0,dpi),weight:400,color:rgba(if settings.text_color_auto{text_color}else{0x00ff_ffff},255),align:Align::Center,shadow:Some((Rgba::new(0,0,0,160),1.0,1.0))})?;
+                ctx.draw_text(label,RectF::new(cx-fw/4.0,y,cx+fw/4.0,y+scf(30.0,dpi)),&TextStyle{family:crate::style::FONT,size_px:scf(12.0,dpi),weight:400,color:rgba(if settings.text_color_auto{text_color}else{0x00ff_ffff},label_alpha),align:Align::Center,shadow:Some((Rgba::new(0,0,0,((160u32 * label_alpha as u32 + 127) / 255) as u8),1.0,1.0))})?;
             }
             group_paint::paint_chrome(&mut group_paint::CtxSink(ctx), &paint)
         })?;
@@ -874,7 +917,7 @@ pub(super) fn draw_rect(
             settings.square_edges,
             settings.desktop_blend_icon_opacity,
             w,
-            (settings.desktop_blend_corral_backgrounds,settings.desktop_blend_uses_tint_icons_color,settings.desktop_tint_icons,settings.desktop_tint_icons_color,settings.desktop_tint_icons_color_source.clone(),settings.text_color_auto)
+            (settings.desktop_blend_corral_backgrounds,settings.desktop_blend_uses_tint_icons_color,settings.desktop_blend_style.clone(),settings.desktop_tint_icons,settings.desktop_tint_icons_color,settings.desktop_tint_icons_color_source.clone(),settings.text_color_auto)
         );
         if !preview
             .raster

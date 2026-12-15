@@ -38,7 +38,9 @@ impl App {
                 let (x, y) = self.origin();
                 let dpi = unsafe { GetDpiForWindow(self.parent) }.max(96);
                 let rect = Rect::new(x, y, x + w, y + h);
-                let m = Monitor { name: "PREVIEW".into(), bounds: rect, work: rect, dpi };
+                let bar_h = super::preview_desktop::bar_height_px(dpi);
+                let work = Rect::new(x, (y + bar_h).min(y + h), x + w, y + h);
+                let m = Monitor { name: "PREVIEW".into(), bounds: rect, work, dpi };
                 crate::dpi_transition::Snapshot::new(vec![
                     crate::dpi_transition::DisplaySnapshot::from_monitor(&m, true, None)])
             }
@@ -188,6 +190,9 @@ impl App {
 
     pub(super) fn shutdown(mut self) {
         self.desk_save_timer();
+        self.close_find_overlay();
+        self.close_quick_look();
+        self.finish_note_edit(true);
         super::zguard::set_active(false);
         self.peek_shutdown();
         self.taskbar_shutdown();

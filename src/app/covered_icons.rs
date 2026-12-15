@@ -7,8 +7,17 @@ use std::collections::HashSet;
 use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use super::{App, Item};
 
+/// Lower-case `(gate, name)` keys of selected items that pass `ok`.
+pub(super) fn actionable_item_keys<'a>(
+    selected: impl Iterator<Item = (Option<u64>, &'a str)>,
+    ok: impl Fn(Option<u64>, &str) -> bool,
+) -> HashSet<(Option<u64>, String)> {
+    selected.filter(|(gate, name)| ok(*gate, name)).map(|(gate, name)| (gate, name.to_lowercase())).collect()
+}
+
 /// Lower-case comparison keys of the selected items that pass `ok`. `ok` sees the original names:
 /// it compares with ASCII case rules, which a Unicode-lowercased key (`Łódź.txt`) would fail.
+#[cfg(test)]
 pub(super) fn actionable_keys<'a>(selected: impl Iterator<Item = &'a str>, ok: impl Fn(&str) -> bool) -> HashSet<String> {
     selected.filter(|n| ok(n)).map(str::to_lowercase).collect()
 }
@@ -82,6 +91,15 @@ impl App {
         }
     }
 
+    /// Gate-aware actionability: when `gate` is `Some(id)`, check that specific Gate's visibility
+    /// and body state rather than falling back to whichever Gate appears last in `gate_index`.
+    pub(super) fn item_actionable_in(&self, gate: Option<u64>, name: &str, covered: &HashSet<String>) -> bool {
+        match gate {
+            Some(id) => !self.qh_item_hidden(Some(id), name) && self.page_group_id_visible(id) && !self.body_hidden(id),
+            None => self.name_actionable_in(name, covered),
+        }
+    }
+
     /// Lower-case names of the loose icons whose cell centre is under a visible Corral or Gate.
     /// Group membership is built once, so a check costs one pass over the items.
     pub(super) fn covered_loose_set(&self) -> HashSet<String> {
@@ -90,7 +108,7 @@ impl App {
         // ASCII case, as `Layout::group_of` decides membership.
         let held: HashSet<String> = self.layout.groups.iter().filter_map(|g| match &g.content {
             GroupContent::Items { items } => Some(items),
-            GroupContent::Portal { .. } => None,
+            GroupContent::Portal { .. } | GroupContent::Notes { .. } => None,
         }).flatten().map(|n| n.to_ascii_lowercase()).collect();
         self.items.iter().filter(|i| cell_covered(self.loose_cell_rect(i), &covering)
                 && !held.contains(&i.shell.parsing_name.to_ascii_lowercase())

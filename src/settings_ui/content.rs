@@ -343,6 +343,9 @@ pub fn content(page: Page) -> PageContent {
             master: Some(Field::BlendIcons),
             sections: vec![
                 sec("Blending", vec![
+                    Row::new(RowKind::Segmented, "Style", Some("Adaptive glass colors each icon from the wallpaper behind it; Quiet fade calms icon saturation and softens opacity while keeping natural colors."))
+                        .b(Field::BlendStyle)
+                        .choices(&[("Adaptive glass", 0), ("Quiet fade", 1)]),
                     Row::new(RowKind::ValueSlider, "Blend strength", Some("How strongly icon colors follow the wallpaper.")).b(Field::BlendIconOpacity),
                     Row::new(RowKind::ValueSlider, "Wallpaper blur", Some("Smooths the colors Camouflage picks up. Same setting as Blur in Personalization.")).g(&[Gate::EnableNot(Field::BlendUsesTintColor)]),
                     Row::new(RowKind::Toggle, "Blend Corral backgrounds", Some("Also tint the Corral background, titlebar and scrollbar the same way.")).b(Field::BlendBackgrounds),
@@ -353,9 +356,9 @@ pub fn content(page: Page) -> PageContent {
                     Row::new(RowKind::Toggle, "While the desktop is active", Some("All icons show their real colors after you click the desktop, until you switch to a window.")).b(Field::BlendColorOnActive),
                 ]).when(&[Gate::Show(Field::BlendOptionsVisible)]),
                 sec("", vec![Row::new(RowKind::Expander, "How it works", None).lines(&[
-                    "Camouflage picks a dark and a light color from the wallpaper behind each Corral and redraws its icons with them.",
-                    "Choose a different Corral in Personalization to give it its own Camouflage setting.",
-                    "Point at a Corral to see its real colors when that option is on.",
+                    "Adaptive glass samples the wallpaper behind each area of a Corral so gradients and lighting flow naturally while keeping dark strokes, labels, and app colors recognizable.",
+                    "Quiet fade keeps natural icon colors calmer with gentle desaturation and soft opacity while keeping labels crisp.",
+                    "Point at a Corral or loose desktop icon to bring back its full colors when that option is on.",
                 ], false)]),
             ],
         },
@@ -1208,6 +1211,7 @@ mod tests {
         s.set(Field::BlendIcons, 1);
         let visible = [
             "## Blending",
+            "Style",
             "Blend strength",
             "Wallpaper blur",
             "Blend Corral backgrounds",

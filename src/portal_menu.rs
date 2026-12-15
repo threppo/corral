@@ -42,9 +42,28 @@ pub mod id {
     pub const ICON_SIZE_EXTRA_LARGE: u32 = 0x6143;
     pub const LAST: u32 = ICON_SIZE_EXTRA_LARGE;
 
+    /// Smart Gate filter submenu command ids (kept outside `FIRST..=LAST` so core Gate menu tests stay stable).
+    pub const FILTER_KIND_ALL: u32 = 0x6150;
+    pub const FILTER_KIND_FOLDERS: u32 = 0x6151;
+    pub const FILTER_KIND_DOCUMENTS: u32 = 0x6152;
+    pub const FILTER_KIND_IMAGES: u32 = 0x6153;
+    pub const FILTER_KIND_MEDIA: u32 = 0x6154;
+    pub const FILTER_KIND_ARCHIVES: u32 = 0x6155;
+    pub const FILTER_KIND_PROGRAMS: u32 = 0x6156;
+    pub const FILTER_RECENT_ANY: u32 = 0x6158;
+    pub const FILTER_RECENT_1D: u32 = 0x6159;
+    pub const FILTER_RECENT_7D: u32 = 0x615A;
+    pub const FILTER_RECENT_30D: u32 = 0x615B;
+    pub const FILTER_CLEAR: u32 = 0x615C;
+
     /// Whether `command` belongs to the Gate family.
     pub fn is_gate(command: u32) -> bool {
         (FIRST..=LAST).contains(&command)
+    }
+
+    /// Whether `command` belongs to the Smart Gate Filter submenu.
+    pub fn is_filter(command: u32) -> bool {
+        (FILTER_KIND_ALL..=FILTER_CLEAR).contains(&command)
     }
 }
 
@@ -145,6 +164,57 @@ pub fn column_menu(columns: &crate::view_state::DetailsColumns) -> Vec<Item> {
         Item::check(id::COLUMN_TYPE, "Type", columns.contains(ColumnKey::Type)),
         Item::check(id::COLUMN_DATE, "Date modified", columns.contains(ColumnKey::DateModified)),
         Item::separator(), Item::command(id::COLUMN_RESET, "Reset columns")]
+}
+
+/// Smart Gate Filter submenu (type + recency, read-only).
+pub fn filter_menu(filter: Option<&crate::gate_filter::GateFilter>) -> Item {
+    use crate::gate_filter::FilterKind;
+    let kind = filter.and_then(|f| f.kind);
+    let days = filter.and_then(|f| f.recent_days).filter(|d| *d > 0);
+    let active = filter.is_some_and(crate::gate_filter::GateFilter::is_active);
+    let items = vec![
+        Item::radio(id::FILTER_KIND_ALL, "All file types", kind.is_none()),
+        Item::radio(id::FILTER_KIND_FOLDERS, FilterKind::Folders.label(), kind == Some(FilterKind::Folders)),
+        Item::radio(id::FILTER_KIND_DOCUMENTS, FilterKind::Documents.label(), kind == Some(FilterKind::Documents)),
+        Item::radio(id::FILTER_KIND_IMAGES, FilterKind::Images.label(), kind == Some(FilterKind::Images)),
+        Item::radio(id::FILTER_KIND_MEDIA, FilterKind::Media.label(), kind == Some(FilterKind::Media)),
+        Item::radio(id::FILTER_KIND_ARCHIVES, FilterKind::Archives.label(), kind == Some(FilterKind::Archives)),
+        Item::radio(id::FILTER_KIND_PROGRAMS, FilterKind::Programs.label(), kind == Some(FilterKind::Programs)),
+        Item::separator(),
+        Item::radio(id::FILTER_RECENT_ANY, "Modified any time", days.is_none()),
+        Item::radio(id::FILTER_RECENT_1D, "Last 24 hours", days == Some(1)),
+        Item::radio(id::FILTER_RECENT_7D, "Last 7 days", days == Some(7)),
+        Item::radio(id::FILTER_RECENT_30D, "Last 30 days", days == Some(30)),
+        Item::separator(),
+        Item::command(id::FILTER_CLEAR, "Clear filter").disabled(!active),
+    ];
+    Item::submenu("Filter", items)
+}
+
+/// Compute the next normalized `Option<GateFilter>` for a Filter submenu command; `None` if `command`
+/// is not a Filter command.
+pub fn apply_filter_command(
+    current: Option<&crate::gate_filter::GateFilter>,
+    command: u32,
+) -> Option<Option<crate::gate_filter::GateFilter>> {
+    use crate::gate_filter::{FilterKind, GateFilter};
+    let mut next = current.cloned().unwrap_or_default();
+    match command {
+        id::FILTER_KIND_ALL => next.kind = None,
+        id::FILTER_KIND_FOLDERS => next.kind = Some(FilterKind::Folders),
+        id::FILTER_KIND_DOCUMENTS => next.kind = Some(FilterKind::Documents),
+        id::FILTER_KIND_IMAGES => next.kind = Some(FilterKind::Images),
+        id::FILTER_KIND_MEDIA => next.kind = Some(FilterKind::Media),
+        id::FILTER_KIND_ARCHIVES => next.kind = Some(FilterKind::Archives),
+        id::FILTER_KIND_PROGRAMS => next.kind = Some(FilterKind::Programs),
+        id::FILTER_RECENT_ANY => next.recent_days = None,
+        id::FILTER_RECENT_1D => next.recent_days = Some(1),
+        id::FILTER_RECENT_7D => next.recent_days = Some(7),
+        id::FILTER_RECENT_30D => next.recent_days = Some(30),
+        id::FILTER_CLEAR => next = GateFilter::default(),
+        _ => return None,
+    }
+    Some(next.normalized())
 }
 
 /// Shared by the Corral and Gate View menus; each supplies its own command namespace.
@@ -620,5 +690,27 @@ mod tests {
         assert_eq!(removal_plan(&items, &hidden()), [3, 2]);
         assert!(removal_plan(&[ShellItem::text(2, "Open")], &hidden()).is_empty());
         assert!(removal_plan(&[], &hidden()).is_empty());
+    }
+
+    #[test]
+    fn smart_gate_filter_menu_radios_and_commands_roundtrip() {
+        use crate::gate_filter::{FilterKind, GateFilter};
+        let Kind::Submenu(empty) = filter_menu(None).kind else { panic!() };
+        assert!(empty.iter().find(|i| i.id == id::FILTER_KIND_ALL).unwrap().checked);
+        assert!(empty.iter().find(|i| i.id == id::FILTER_RECENT_ANY).unwrap().checked);
+        assert!(!empty.iter().find(|i| i.id == id::FILTER_CLEAR).unwrap().enabled);
+
+        let f1 = apply_filter_command(None, id::FILTER_KIND_IMAGES).unwrap();
+        assert_eq!(f1, Some(GateFilter { kind: Some(FilterKind::Images), recent_days: None }));
+        let f2 = apply_filter_command(f1.as_ref(), id::FILTER_RECENT_7D).unwrap();
+        assert_eq!(f2, Some(GateFilter { kind: Some(FilterKind::Images), recent_days: Some(7) }));
+
+        let Kind::Submenu(active) = filter_menu(f2.as_ref()).kind else { panic!() };
+        assert!(active.iter().find(|i| i.id == id::FILTER_KIND_IMAGES).unwrap().checked);
+        assert!(active.iter().find(|i| i.id == id::FILTER_RECENT_7D).unwrap().checked);
+        assert!(active.iter().find(|i| i.id == id::FILTER_CLEAR).unwrap().enabled);
+
+        assert_eq!(apply_filter_command(f2.as_ref(), id::FILTER_CLEAR), Some(None));
+        assert_eq!(apply_filter_command(f2.as_ref(), id::OPEN_FOLDER), None);
     }
 }

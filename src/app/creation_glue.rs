@@ -307,6 +307,13 @@ impl App {
                 let title = folder_title(&path);
                 self.create_group(geometry, GroupContent::Portal { path }, title)
             }
+            ChooserChoice::Notes => {
+                self.create_group(
+                    geometry,
+                    GroupContent::Notes { text: String::new() },
+                    "Notes".to_string(),
+                )
+            }
         };
         if created.is_none() {
             return;
@@ -339,7 +346,8 @@ impl App {
     }
 
     /// Adds a Corral on the active Range and records its created size (creation-spec 4).
-    fn add_created_group(&mut self, title: String, monitor: String, rect_dip: Rect, content: GroupContent, preferred: Option<(i32, i32)>) -> u64 {
+    pub(super) fn add_created_group(&mut self, title: String, monitor: String, rect_dip: Rect, content: GroupContent, preferred: Option<(i32, i32)>) -> u64 {
+        self.push_undo_before("Create Corral");
         // a new Corral or Gate ends Clear view first (ranges-dock-clearview-spec 5.4)
         self.qh_end_hidden();
         let id = self.layout.add_group(title, monitor, rect_dip, content);

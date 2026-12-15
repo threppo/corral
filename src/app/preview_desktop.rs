@@ -1,28 +1,156 @@
-//! Preview-only handover to a separate desktop process.
+//! Preview-only dark top bar and handover to a separate desktop process.
 
 use super::*;
 use crate::dialog;
+use crate::geometry::{Rect, to_px};
+use crate::render::{Align, Ctx, RectF, Rgba, TextStyle};
+use crate::style;
 use std::cell::Cell;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
 
 pub(super) const USE_DESKTOP_ID: usize = 0x7e01;
+pub(super) const BAR_HEIGHT_DIP: i32 = 34;
+const PREVIEW_REF_W_DIP: i32 = 1280;
+const PREVIEW_REF_H_DIP: i32 = 726;
 
-pub(super) fn attach_menu(hwnd: HWND) -> windows::core::Result<()> {
+/// Apply dark title-bar chrome to the preview host window (replaces the old white native menu bar).
+pub(super) fn configure_preview_chrome(hwnd: HWND) {
+    let dark: i32 = 1;
     unsafe {
-        let menu = CreateMenu()?;
-        if let Err(error) = AppendMenuW(menu, MF_STRING, USE_DESKTOP_ID, w!("Use on my desktop"))
-            .and_then(|_| SetMenu(hwnd, menu))
-        {
-            let _ = DestroyMenu(menu);
-            let _ = DestroyWindow(hwnd);
-            return Err(error);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+pub(super) fn bar_height_px(dpi: u32) -> i32 {
+    to_px(BAR_HEIGHT_DIP, dpi)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BarGeometry {
+    pub bar: Rect,
+    pub button: Rect,
+    pub label: Rect,
+}
+
+pub(super) fn bar_geometry(width: i32, dpi: u32) -> BarGeometry {
+    let h = bar_height_px(dpi);
+    let bar = Rect::new(0, 0, width.max(0), h);
+    let pad_x = to_px(10, dpi);
+    let btn_w = to_px(156, dpi).min((width - pad_x * 2).max(0));
+    let btn_h = to_px(24, dpi).min((h - to_px(4, dpi)).max(0));
+    let btn_top = (h - btn_h) / 2;
+    let button = Rect::new((width - pad_x - btn_w).max(pad_x), btn_top, (width - pad_x).max(pad_x), btn_top + btn_h);
+    let label = Rect::new(pad_x + to_px(14, dpi), 0, (button.left - pad_x).max(pad_x), h);
+    BarGeometry { bar, button, label }
+}
+
+/// Draw the dark D2D preview top bar with the Corral amber "Use on my desktop" button.
+pub(super) fn draw_bar(ctx: &Ctx, width: i32, dpi: u32, hovered: bool) -> windows::core::Result<()> {
+    let geo = bar_geometry(width, dpi);
+    if geo.bar.width() <= 0 || geo.bar.height() <= 0 {
+        return Ok(());
+    }
+    let scale = dpi as f32 / 96.0;
+    let bar_f = RectF::new(geo.bar.left as f32, geo.bar.top as f32, geo.bar.right as f32, geo.bar.bottom as f32);
+    ctx.fill_rect(bar_f, Rgba::new(20, 22, 28, 244))?;
+    ctx.stroke_line((bar_f.left, bar_f.bottom - 0.5), (bar_f.right, bar_f.bottom - 0.5), 1.0, Rgba::new(255, 255, 255, 28))?;
+
+    // Small amber indicator dot on the left.
+    let dot_d = 7.0 * scale;
+    let dot_x = to_px(10, dpi) as f32;
+    let dot_y = (geo.bar.height() as f32 - dot_d) / 2.0;
+    ctx.fill_rounded_rect(RectF::new(dot_x, dot_y, dot_x + dot_d, dot_y + dot_d), dot_d / 2.0, Rgba::new(224, 150, 56, 255))?;
+
+    if geo.label.width() > to_px(40, dpi) {
+        let label_r = RectF::new(geo.label.left as f32, geo.label.top as f32, geo.label.right as f32, geo.label.bottom as f32);
+        let label_style = TextStyle {
+            family: style::FONT,
+            size_px: 12.0 * scale,
+            weight: 400,
+            color: Rgba::new(184, 190, 202, 235),
+            align: Align::Left,
+            shadow: None,
+        };
+        ctx.with_clip(label_r, |ctx| {
+            ctx.draw_text("Preview mode — your real desktop stays untouched", label_r, &label_style)
+        })?;
+    }
+
+    if geo.button.width() > 8 && geo.button.height() > 8 {
+        let btn_f = RectF::new(geo.button.left as f32, geo.button.top as f32, geo.button.right as f32, geo.button.bottom as f32);
+        let fill = if hovered { Rgba::new(238, 168, 76, 255) } else { Rgba::new(224, 150, 56, 255) };
+        ctx.fill_rounded_rect(btn_f, 5.0 * scale, fill)?;
+        let btn_style = TextStyle {
+            family: style::FONT,
+            size_px: 12.0 * scale,
+            weight: 600,
+            color: Rgba::new(20, 18, 16, 255),
+            align: Align::Center,
+            shadow: None,
+        };
+        ctx.draw_text("Use on my desktop", btn_f, &btn_style)?;
+    }
+    Ok(())
+}
+
+/// Decide whether handing off from preview to desktop should copy a standalone downloaded exe into
+/// `%LOCALAPPDATA%\Programs\Corral\corral.exe` so "Start with Windows" never breaks if the user
+/// cleans up their Downloads folder. Dev/Cargo builds (`\target\`) and custom-layout QA trials
+/// always stay in place (`None`).
+fn install_target_for(exe: &Path, default_layout: bool, local_app_data: Option<&Path>) -> Option<PathBuf> {
+    if !default_layout {
+        return None;
+    }
+    let lower = exe.to_string_lossy().to_ascii_lowercase();
+    if lower.contains("\\target\\") || lower.contains("/target/") {
+        return None;
+    }
+    let dir = local_app_data?.join("Programs").join("Corral");
+    let dest = dir.join("corral.exe");
+    if dest.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy()) {
+        return None;
+    }
+    Some(dest)
+}
+
+/// Copy `exe` into `%LOCALAPPDATA%\Programs\Corral\corral.exe` for a first install only, falling
+/// back to `exe` if the copy fails so handover is never blocked. An existing installed copy is never
+/// replaced: it may be newer than this download, and it may be the one Start with Windows runs.
+fn resolve_handover_exe(exe: &Path, layout: &Path) -> PathBuf {
+    let default_layout = crate::default_layout_path() == layout;
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let Some(dest) = install_target_for(exe, default_layout, local.as_deref()) else {
+        return exe.to_path_buf();
+    };
+    if dest.exists() {
+        log(&format!("preview handover: {} already exists, left untouched; starting {} in place",
+            dest.display(), exe.display()));
+        return exe.to_path_buf();
+    }
+    if let Some(parent) = dest.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return exe.to_path_buf();
         }
-        // The window owns the menu now. Attach before measuring its client area or creating layers.
-        let _ = DrawMenuBar(hwnd);
-        Ok(())
+    }
+    let tmp = dest.with_extension("exe.tmp");
+    // No rename over an existing file: a copy that appeared meanwhile is left alone too.
+    let copied = std::fs::copy(exe, &tmp).is_ok() && !dest.exists() && std::fs::rename(&tmp, &dest).is_ok();
+    if copied {
+        log(&format!("preview handover: installed standalone copy to {}", dest.display()));
+        dest
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        log(&format!("preview handover: no standalone copy installed; starting {} in place", exe.display()));
+        exe.to_path_buf()
     }
 }
 
@@ -71,14 +199,17 @@ pub(super) fn dispatch(owner: HWND) -> bool {
         let outcome = handover(running, || {
             if unavailable { return Err("Couldn't check whether Corral is already running. Please try again.".into()); }
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let command = APP.with(|cell| {
+            let paths = APP.with(|cell| {
                 let guard = cell.borrow();
                 let app = guard.as_ref().filter(|app| app.preview_host == Some(owner))?;
                 app.save();
-                Some(desktop_command(&exe, &app.opts.layout_path, &app.opts.settings_path))
+                Some((app.opts.layout_path.clone(), app.opts.settings_path.clone()))
             });
+            let (layout, settings) = paths.ok_or_else(|| "The preview has closed.".to_string())?;
+            // The file copy runs with no APP borrow held.
+            let launch_exe = resolve_handover_exe(&exe, &layout);
             // Dropping Child closes our handles; it does not terminate the detached process.
-            command.ok_or_else(|| "The preview has closed.".to_string())?
+            desktop_command(&launch_exe, &layout, &settings)
                 .spawn().map(drop).map_err(|e| e.to_string())
         });
         match outcome {
@@ -96,6 +227,31 @@ pub(super) fn dispatch(owner: HWND) -> bool {
     true
 }
 
+/// The preview area every `PREVIEW` Corral is scaled from: the default preview size, grown to cover
+/// the Corrals when the preview window was enlarged. One shared reference means one scale factor per
+/// monitor, so Corrals that did not overlap in the preview cannot overlap after the hand-off.
+fn preview_reference_dip(groups: &[model::Group]) -> (i32, i32) {
+    groups.iter().filter(|g| g.monitor.eq_ignore_ascii_case("PREVIEW"))
+        .fold((PREVIEW_REF_W_DIP, PREVIEW_REF_H_DIP), |(w, h), g| (w.max(g.rect.right), h.max(g.rect.bottom)))
+}
+
+/// Proportionally expand a `PREVIEW`-origin rectangle when adopting onto a significantly larger
+/// real monitor work area (capped at 1.5x so Corrals stay comfortable).
+fn scale_preview_rect_for_monitor(rect_dip: Rect, reference_dip: (i32, i32), target_work_dip: (i32, i32)) -> Rect {
+    let rx = target_work_dip.0 as f64 / reference_dip.0.max(1) as f64;
+    let ry = target_work_dip.1 as f64 / reference_dip.1.max(1) as f64;
+    if rx < 1.15 && ry < 1.15 {
+        return rect_dip;
+    }
+    let sx = rx.clamp(1.0, 1.5);
+    let sy = ry.clamp(1.0, 1.5);
+    let left = (rect_dip.left as f64 * sx).round() as i32;
+    let top = (rect_dip.top as f64 * sy).round() as i32;
+    let width = ((rect_dip.width().max(1)) as f64 * sx).round() as i32;
+    let height = ((rect_dip.height().max(1)) as f64 * sy).round() as i32;
+    Rect::new(left, top, left + width, top + height)
+}
+
 /// Decode just as requested_body does, then use placement_in's nearest-monitor fallback.
 fn preview_destination<'a>(group: &model::Group, live: &'a Snapshot)
     -> Option<&'a dpi_transition::DisplaySnapshot> {
@@ -104,14 +260,24 @@ fn preview_destination<'a>(group: &model::Group, live: &'a Snapshot)
     live.nearest((r.left + r.width() / 2, r.top + r.height() / 2))
 }
 
-/// PREVIEW is a synthetic workspace, never a monitor to return to. Fit and contain the
-/// whole expanded envelope on its permanent destination, retaining the preferred DIP size.
-fn adopt_preview_group(group: &model::Group, live: &Snapshot,
+/// PREVIEW is a synthetic workspace, never a monitor to return to. Re-fit for larger real monitors
+/// and contain the whole expanded envelope on its permanent destination.
+fn adopt_preview_group(group: &model::Group, reference_dip: (i32, i32), live: &Snapshot,
     d: &dpi_transition::DisplaySnapshot, minimum: (i32, i32), metrics: group_paint::Metrics,
     auto_adjust: bool) -> Option<dpi_transition::PlacementDecision> {
-    let preferred = group.preferred_size_dip.filter(|(w, h)| *w > 0 && *h > 0)
-        .unwrap_or((group.rect.width(), group.rect.height()));
-    let requested = RequestedBody::from_dips(group.rect, d)?;
+    let work_dip = (
+        crate::geometry::to_dip(d.work.width(), d.dpi).max(1),
+        crate::geometry::to_dip(d.work.height(), d.dpi).max(1),
+    );
+    let adopted_rect = scale_preview_rect_for_monitor(group.rect, reference_dip, work_dip);
+    let scaled = adopted_rect != group.rect;
+    let preferred = if scaled {
+        (adopted_rect.width(), adopted_rect.height())
+    } else {
+        group.preferred_size_dip.filter(|(w, h)| *w > 0 && *h > 0)
+            .unwrap_or((adopted_rect.width(), adopted_rect.height()))
+    };
+    let requested = RequestedBody::from_dips(adopted_rect, d)?;
     let (mut p, _) = fitted_body_placement(requested, live, d, preferred, minimum, metrics.title_h + metrics.gap)?;
     for _ in 0..4 {
         let body = p.requested.physical();
@@ -136,6 +302,7 @@ impl App {
     pub(super) fn adopt_preview_groups(&mut self) {
         if self.opts.mode != Mode::Desktop { return; }
         let Some(live) = self.display_snapshot.as_ref() else { return };
+        let reference = preview_reference_dip(&self.layout.groups);
         let placements: Vec<_> = self.layout.groups.iter()
             .filter(|g| g.monitor.eq_ignore_ascii_case("PREVIEW"))
             .filter_map(|g| {
@@ -143,9 +310,14 @@ impl App {
                 let metrics = self.group_title_metrics(g, d.dpi);
                 let requested = RequestedBody::from_dips(g.rect, d)?.physical();
                 let min = self.min_body_px(d.dpi, Some((requested.width(), requested.height())));
-                Some((g.id, adopt_preview_group(g, live, d, min, metrics, self.settings.title_edge_auto_adjust)?))
+                let decision = adopt_preview_group(g, reference, live, d, min, metrics, self.settings.title_edge_auto_adjust)?;
+                let adopted_size = (decision.rect_dip.width().max(1), decision.rect_dip.height().max(1));
+                Some((g.id, decision, adopted_size))
             }).collect();
-        for (id, p) in placements {
+        for (id, p, adopted_size) in placements {
+            if let Some(g) = self.layout.group_mut(id) {
+                g.preferred_size_dip = Some(adopted_size);
+            }
             store_body_placement(&mut self.layout, &mut self.runtime_bodies, id, p);
         }
         for g in &mut self.layout.groups {
@@ -183,6 +355,70 @@ mod tests {
     }
 
     #[test]
+    fn install_target_copies_standalone_downloads_but_never_dev_builds_or_custom_layouts() {
+        let local = Path::new(r"C:\Users\Alex\AppData\Local");
+        assert_eq!(
+            install_target_for(Path::new(r"C:\Users\Alex\Downloads\corral.exe"), true, Some(local)),
+            Some(PathBuf::from(r"C:\Users\Alex\AppData\Local\Programs\Corral\corral.exe"))
+        );
+        assert_eq!(
+            install_target_for(Path::new(r"C:\Users\Alex\Downloads\corral.exe"), false, Some(local)),
+            None,
+            "custom QA layouts must stay in place"
+        );
+        assert_eq!(
+            install_target_for(Path::new(r"C:\dev\corral\target\debug\corral.exe"), true, Some(local)),
+            None,
+            "dev builds must never overwrite installed copy"
+        );
+        assert_eq!(
+            install_target_for(Path::new(r"C:\Users\Alex\AppData\Local\Programs\Corral\corral.exe"), true, Some(local)),
+            None,
+            "already installed copy needs no copy"
+        );
+    }
+
+    #[test]
+    fn preview_rects_expand_cleanly_on_larger_monitors_without_overlapping() {
+        let a = Rect::new(24, 46, 344, 310);
+        let b = Rect::new(374, 46, 804, 310);
+        let reference = (PREVIEW_REF_W_DIP, PREVIEW_REF_H_DIP);
+        // Same-sized monitor: untouched.
+        assert_eq!(scale_preview_rect_for_monitor(a, reference, (1280, 720)), a);
+        // 2560x1400 monitor: scaled up up to 1.5x, preserving horizontal separation.
+        let a2 = scale_preview_rect_for_monitor(a, reference, (2560, 1400));
+        let b2 = scale_preview_rect_for_monitor(b, reference, (2560, 1400));
+        assert!(a2.width() > a.width() && a2.height() > a.height());
+        assert!(a2.right < b2.left, "scaled siblings must stay separated");
+    }
+
+    #[test]
+    fn a_widened_preview_scales_every_corral_alike_so_none_overlap() {
+        // Preview widened to 1900 DIP: one Corral inside the default area, one past it.
+        let mut layout = model::Layout::new();
+        let a = Rect::new(900, 46, 1300, 310);
+        let b = Rect::new(1350, 46, 1700, 310);
+        layout.add_group("A".into(), "PREVIEW".into(), a, model::GroupContent::Items { items: vec![] });
+        layout.add_group("B".into(), "PREVIEW".into(), b, model::GroupContent::Items { items: vec![] });
+        let reference = preview_reference_dip(&layout.groups);
+        assert_eq!(reference, (1700, PREVIEW_REF_H_DIP));
+        let a2 = scale_preview_rect_for_monitor(a, reference, (2560, 1400));
+        let b2 = scale_preview_rect_for_monitor(b, reference, (2560, 1400));
+        assert!(a2.width() > a.width(), "still scaled up on the larger monitor");
+        assert!(a2.right < b2.left, "same factor for both: no overlap");
+    }
+
+    #[test]
+    fn dark_preview_bar_geometry_stays_inside_width_at_all_dpis() {
+        for dpi in [96, 120, 144, 192, 240] {
+            let g = bar_geometry(to_px(1280, dpi), dpi);
+            assert_eq!(g.bar.height(), bar_height_px(dpi));
+            assert!(g.button.left >= 0 && g.button.right <= g.bar.right);
+            assert!(g.label.right <= g.button.left);
+        }
+    }
+
+    #[test]
     fn saved_preview_groups_fit_real_work_areas_and_never_return_to_preview() {
         for dpi in [96, 120, 144, 192, 240] {
             let monitor = Monitor { name: "DISPLAY".into(), dpi,
@@ -200,7 +436,7 @@ mod tests {
                         let g = &layout.groups[0];
                         let d = preview_destination(g, &live).unwrap();
                         let metrics = group_paint::metrics(dpi);
-                        let p = adopt_preview_group(g, &live, d, (to_px(100, dpi), to_px(80, dpi)), metrics, auto).unwrap();
+                        let p = adopt_preview_group(g, preview_reference_dip(&layout.groups), &live, d, (to_px(100, dpi), to_px(80, dpi)), metrics, auto).unwrap();
                         let body = p.requested.physical();
                         let below = title_below_on_screen(side, -1, auto, false, body, d.work.top, &metrics, false);
                         let envelope = group_paint::union_rect(body, group_paint::title_rect_on(body, below, &metrics), false);
@@ -215,7 +451,6 @@ mod tests {
                         assert!(!g.return_home(|name| live.find(name).is_some()));
                         assert_eq!(g.rescued_home, None);
                         assert_eq!(g.monitor, "DISPLAY");
-                        assert_eq!(g.preferred_size_dip, Some((rect.width(), rect.height())));
                         assert_eq!(g.content, saved.groups[0].content);
                         // Save/restart, then even opening a preview cannot return this group to PREVIEW.
                         let mut restarted: Layout = serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();

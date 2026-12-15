@@ -49,6 +49,7 @@ pub(super) mod corral_cmd {
     pub const ICON_SIZE_LARGE: u32 = 30;
     #[cfg(test)]
     pub const ICON_SIZE_EXTRA_LARGE: u32 = 31;
+    pub const FIND: u32 = 32;
 }
 use corral_cmd::*;
 
@@ -89,6 +90,12 @@ const CMD_TAB_SHOW: u32 = 0x400;
 /// "Tab style": `CMD_TAB_STYLE + TabsStyle` for each label (the same setting as the Settings page).
 const CMD_TAB_STYLE: u32 = 0x3f4;
 const TAB_STYLE_LABELS: [&str; 4] = ["Menu only", "Flat", "Segmented", "Rounded"];
+/// Titlebar glyph picker (`CMD_GLYPH_NONE`, `CMD_GLYPH_FIRST + idx`), item count toggle, and Look presets.
+const CMD_GLYPH_NONE: usize = 0x520;
+const CMD_GLYPH_FIRST: usize = 0x521;
+const CMD_SHOW_COUNTS: usize = 0x530;
+const CMD_PRESET_FIRST: usize = 0x540;
+const CMD_PRESET_REVERT: usize = 0x54F;
 
 /// The commands below "Show tab" as data: (command, label, enabled). A single Corral and a stale index
 /// have none; a locked desktop disables every one of them.
@@ -322,8 +329,7 @@ impl App {
             };
             if !accepted { return false }
             if never_ask {
-                self.settings.tabs_require_confirmation = false;
-                self.persist_settings();
+                self.persist_setting(|s| s.tabs_require_confirmation = false);
             }
         }
         // Nothing was touched while the dialog was open; the join is checked again against the live data.
@@ -355,12 +361,17 @@ impl App {
             log(&format!("tab edit refused: {e:?}"));
             return false;
         }
+        let before = self.layout_to_save().into_owned();
         let mut layout = std::mem::take(&mut self.layout);
         let result = layout.commit_tab_doc(doc, |next| self.write_layout_for_tabs(next));
         self.layout = layout;
         match result {
             Ok(changed) => {
-                if changed { self.record_desk_edit(); }
+                if changed {
+                    let after = self.layout_to_save().into_owned();
+                    self.undo.record("Edit tabs", before, &after);
+                    self.record_desk_edit();
+                }
                 true
             }
             Err(model::TabCommitError::Write(e)) => {
@@ -496,8 +507,7 @@ impl App {
         let Some(view) = tabs::collect(&self.layout.groups, id) else { return false };
         if view.members != members { return false }
         if let Some(style) = choice.checked_sub(BASE + CMD_TAB_STYLE as usize).filter(|s| *s < TAB_STYLE_LABELS.len()) {
-            self.settings.tabs_style = style as u32;
-            self.persist_settings();
+            self.persist_setting(|s| s.tabs_style = style as u32);
             self.refresh_all();
             return true;
         }
@@ -567,13 +577,22 @@ impl App {
     /// Remove a group from the layout ("Remove this Folder Portal": no
     /// confirmation from the menu). Files are never touched; a removed Corral's members become loose.
     pub(super) fn remove_group(&mut self, id: u64) {
+        if self.note_editor.as_ref().is_some_and(|e| e.group_id == id) {
+            self.finish_note_edit(false);
+        } else {
+            self.finish_note_edit(true);
+        }
         if self.layout.desktop_locked { return }
+        let before = self.layout_to_save().into_owned();
         self.drop_item_hover(id);
+        self.group_search.close(id);
         let view = tabs::collect(&self.layout.groups, id);
         if let Err(e) = self.layout.remove_tab_record(id, self.pages.current) {
             log(&format!("tab removal rejected: {e:?}"));
             return;
         }
+        let after = self.layout_to_save().into_owned();
+        self.undo.record("Remove Corral", before, &after);
         if let Some(view) = &view {
             if view.active == id {
                 if let Some(remaining) = view.members.iter().copied().find(|m| *m != id).and_then(|m| tabs::collect(&self.layout.groups, m)) {
@@ -630,6 +649,7 @@ impl App {
         }
         use windows::Win32::UI::WindowsAndMessaging::{CheckMenuItem, CheckMenuRadioItem, MF_CHECKED, MF_POPUP};
         const RENAME_ID: usize = BASE + RENAME as usize;
+        const FIND_ID: usize = BASE + FIND as usize;
         const CONFIGURE_ID: usize = BASE + CONFIGURE as usize;
         const REVERSE_ID: usize = BASE + REVERSE as usize;
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id).cloned() else { return };
@@ -639,6 +659,7 @@ impl App {
         let (choice, tab_members) = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let _ = AppendMenuW(menu, MF_STRING, RENAME_ID, w!("Rename Corral"));
+            let _ = AppendMenuW(menu, MF_STRING, FIND_ID, w!("Find...\tCtrl+F"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let tab_members = self.append_tabs_menu(menu, None, id);
             if let Ok(view_menu) = CreatePopupMenu() {
@@ -675,6 +696,37 @@ impl App {
                 }
                 let _ = AppendMenuW(menu, MF_POPUP, sort.0 as usize, w!("S&ort by"));
             }
+            if let Ok(glyph_menu) = CreatePopupMenu() {
+                let current_glyph = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| g.icon_glyph.as_deref());
+                let _ = AppendMenuW(glyph_menu, MF_STRING, CMD_GLYPH_NONE, w!("None"));
+                if current_glyph.is_none() {
+                    let _ = CheckMenuRadioItem(glyph_menu, CMD_GLYPH_NONE as u32, CMD_GLYPH_NONE as u32, CMD_GLYPH_NONE as u32, MF_BYCOMMAND.0);
+                }
+                let _ = AppendMenuW(glyph_menu, MF_SEPARATOR, 0, PCWSTR::null());
+                for (i, (key, label, sym)) in crate::look_presets::TITLE_GLYPHS.iter().enumerate() {
+                    let cmd = CMD_GLYPH_FIRST + i;
+                    let text = format!("{sym}  {label}");
+                    let _ = AppendMenuW(glyph_menu, MF_STRING, cmd, &HSTRING::from(text));
+                    if current_glyph.is_some_and(|g| g.eq_ignore_ascii_case(key)) {
+                        let _ = CheckMenuRadioItem(glyph_menu, cmd as u32, cmd as u32, cmd as u32, MF_BYCOMMAND.0);
+                    }
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, glyph_menu.0 as usize, w!("Title &icon"));
+            }
+            let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW_COUNTS, w!("Show item counts"));
+            if self.settings.show_item_counts {
+                CheckMenuItem(menu, CMD_SHOW_COUNTS as u32, (MF_BYCOMMAND | MF_CHECKED).0);
+            }
+            if let Ok(preset_menu) = CreatePopupMenu() {
+                for (i, preset) in crate::look_presets::LookPreset::ALL.iter().enumerate() {
+                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_FIRST + i, &HSTRING::from(preset.label()));
+                }
+                if self.previous_look_settings.is_some() {
+                    let _ = AppendMenuW(preset_menu, MF_SEPARATOR, 0, PCWSTR::null());
+                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_REVERT, w!("Revert last preset"));
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, w!("Look &presets"));
+            }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CONFIGURE_ID, w!("Configure Corral..."));
             crate::app_icon::set_menu_item_icon(menu, CONFIGURE_ID as u32, self.group_dpi(id));
@@ -692,7 +744,22 @@ impl App {
         if self.tab_menu_command(id, choice, &tab_members) { return }
         match choice {
             RENAME_ID => self.begin_naming(id),
+            FIND_ID => self.open_group_search(id),
             CONFIGURE_ID => self.open_settings_window(),
+            CMD_SHOW_COUNTS => {
+                self.persist_setting(|s| s.show_item_counts = !s.show_item_counts);
+                self.refresh_all();
+            }
+            CMD_GLYPH_NONE => self.set_group_glyph(id, None),
+            c if (CMD_GLYPH_FIRST..CMD_GLYPH_FIRST + crate::look_presets::TITLE_GLYPHS.len()).contains(&c) => {
+                let (key, _, _) = crate::look_presets::TITLE_GLYPHS[c - CMD_GLYPH_FIRST];
+                self.set_group_glyph(id, Some(key.to_string()));
+            }
+            c if (CMD_PRESET_FIRST..CMD_PRESET_FIRST + crate::look_presets::LookPreset::ALL.len()).contains(&c) => {
+                let preset = crate::look_presets::LookPreset::ALL[c - CMD_PRESET_FIRST];
+                self.apply_look_preset(preset);
+            }
+            CMD_PRESET_REVERT => self.revert_look_preset(),
             REVERSE_ID => self.set_group_sort(id, None, sorting::FLAG_REVERSE),
             c if c.checked_sub(BASE).and_then(|id| sort_method_for_command(id as u32)).is_some() => {
                 if let Some(method) = sort_method_for_command((c - BASE) as u32) {
@@ -702,6 +769,50 @@ impl App {
             c if c > BASE => self.view_command(id, (c - BASE) as u32),
             _ => {}
         }
+    }
+
+    pub(super) fn set_group_glyph(&mut self, id: u64, glyph: Option<String>) {
+        if self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| g.icon_glyph == glyph) {
+            return;
+        }
+        self.push_undo_before("change title icon");
+        if let Some(g) = self.layout.group_mut(id) {
+            g.icon_glyph = glyph;
+        }
+        self.record_desk_edit();
+        self.save();
+        self.rerender_group(id);
+    }
+
+    pub(super) fn apply_look_preset(&mut self, preset: crate::look_presets::LookPreset) {
+        self.previous_look_settings = Some(self.settings.clone());
+        self.persist_setting(|s| preset.apply(s));
+        crate::tint::set_blur(self.settings.background_blur_enabled, self.settings.background_blur_radius);
+        self.refresh_all();
+    }
+
+    pub(super) fn revert_look_preset(&mut self) {
+        let Some(prev) = self.previous_look_settings.take() else { return };
+        self.persist_setting(|s| crate::look_presets::LookPreset::restore_fields(s, &prev));
+        crate::tint::set_blur(self.settings.background_blur_enabled, self.settings.background_blur_radius);
+        self.refresh_all();
+    }
+
+    pub(super) fn toggle_pin_item(&mut self, group_id: u64, parsing_name: &str) {
+        if self.layout.desktop_locked {
+            return;
+        }
+        if !self.layout.groups.iter().any(|g| g.id == group_id && !matches!(g.content, GroupContent::Notes { .. })) {
+            return;
+        }
+        self.push_undo_before("toggle pinned item");
+        if let Some(g) = self.layout.group_mut(group_id) {
+            let pinned = g.toggle_pin(parsing_name);
+            log(&format!("group {group_id}: {} {parsing_name}", if pinned { "pinned" } else { "unpinned" }));
+        }
+        self.record_desk_edit();
+        self.save();
+        self.rerender_group(group_id);
     }
 
     /// Group whose colour was copied, if it still exists.
@@ -748,8 +859,7 @@ impl App {
                 self.set_group_opacity(id, model::OPACITY_STEPS[(c - OPACITY_FIRST) as usize]);
             }
             DISABLE_TRANSPARENCY => {
-                self.settings.show_hidden_corrals = !self.settings.show_hidden_corrals;
-                self.persist_settings();
+                self.persist_setting(|s| s.show_hidden_corrals = !s.show_hidden_corrals);
                 self.refresh_all();
             }
             TITLE_EDGE => self.toggle_title_edge(id),
@@ -761,15 +871,26 @@ impl App {
         }
     }
 
-    /// Write the settings file after a menu command changed a setting (as the sort prompt does).
-    fn persist_settings(&mut self) {
-        // An unfinished colour draft must not be published with an unrelated settings save.
-        let (_, mut stored) = self.color_overlay.stored_copy(&self.layout, &self.settings);
-        stored.quick_hide_exclusions = self.tab_base_exclusions.clone();
-        if let Err(e) = settings_store::save(&self.opts.settings_path, &stored) {
-            log(&format!("saving settings failed: {e}"));
+    /// Apply `edit` to `self.settings` and persist only the changed key(s) on top of the latest
+    /// on-disk settings file via three-way merge, so a concurrent Settings-window edit is never
+    /// overwritten. An unfinished colour draft stays out of the saved file.
+    pub(super) fn persist_setting(&mut self, edit: impl FnOnce(&mut crate::settings::Settings)) {
+        let disk_changed = self.settings_file_stamp() != self.settings_stamp;
+        let (_, mut base) = self.color_overlay.stored_copy(&self.layout, &self.settings);
+        base.quick_hide_exclusions = self.tab_base_exclusions.clone();
+        edit(&mut self.settings);
+        let (_, mut edited) = self.color_overlay.stored_copy(&self.layout, &self.settings);
+        edited.quick_hide_exclusions = self.tab_base_exclusions.clone();
+        match save_merged_settings(&self.opts.settings_path, &base, &edited) {
+            Ok(written) => {
+                // If disk already held another process's edit we haven't reloaded yet, leave the
+                // stamp stale so the next settings tick picks up those untouched keys.
+                if !disk_changed && written == edited {
+                    self.settings_stamp = self.settings_file_stamp();
+                }
+            }
+            Err(e) => log(&format!("saving settings failed: {e}")),
         }
-        self.settings_stamp = self.settings_file_stamp();
     }
 
     pub(super) fn rerender_group(&mut self, id: u64) {
@@ -790,8 +911,7 @@ impl App {
         let _ = self.layout.sync_tab_common(id);
         log(&format!("group {id}: opacity {value:#x}"));
         if self.settings.show_hidden_corrals {
-            self.settings.show_hidden_corrals = false;
-            self.persist_settings();
+            self.persist_setting(|s| s.show_hidden_corrals = false);
             self.record_desk_edit(); self.save();
             self.refresh_all();
         } else {
@@ -808,9 +928,8 @@ impl App {
         // applies only to the ordinary title-side rules.
         let below = self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| g.dock_edge().is_none() && g.title_side_last == 1);
         let was = self.settings.title_edge_auto_adjust;
-        self.settings.title_edge_auto_adjust = !was;
+        self.persist_setting(|s| s.title_edge_auto_adjust = !was);
         log(&format!("TitleEdgeAutoAdjust now {}", self.settings.title_edge_auto_adjust));
-        self.persist_settings();
         self.title_edge_changed(was);
         if below && !self.settings.title_edge_auto_adjust {
             message_box(
@@ -908,6 +1027,13 @@ impl App {
     /// Sort commands: a method is stored only when it changes; Reverse
     /// order toggles its flag (folders are always first, motion-sorting-spec 2). Then save and relayout (re-sort).
     pub(super) fn set_group_sort(&mut self, id: u64, method: Option<u32>, toggle_flags: u32) {
+        if self.layout.groups.iter().find(|g| g.id == id).is_none() { return; }
+        if let Some(m) = method {
+            if self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| g.sort_method == m) && toggle_flags == 0 {
+                return;
+            }
+        }
+        self.push_undo_before("Change sort");
         let Some(group) = self.layout.group_mut(id) else { return };
         if let Some(method) = method {
             if group.sort_method == method { return; }
@@ -981,15 +1107,13 @@ impl App {
         } else {
             let (yes, always) = show_break_sorting_prompt(self.surface_hwnd);
             if always {
-                if yes {
-                    self.settings.allow_sorting_breakup = true;
-                } else {
-                    self.settings.tips.insert("NoPromptForSortingBreakup".to_string(), 1);
-                }
-                if let Err(e) = settings_store::save(&self.opts.settings_path, &self.settings_to_save()) {
-                    log(&format!("saving the sorting answer failed: {e}"));
-                }
-                self.settings_stamp = self.settings_file_stamp();
+                self.persist_setting(|s| {
+                    if yes {
+                        s.allow_sorting_breakup = true;
+                    } else {
+                        s.tips.insert("NoPromptForSortingBreakup".to_string(), 1);
+                    }
+                });
             }
             yes
         };
@@ -1375,4 +1499,59 @@ mod u4_prompt_tests {
             }
         }
     }
+
+    #[test]
+    fn menu_settings_save_merges_with_concurrent_disk_edits() {
+        use crate::settings::{self, Settings};
+        let dir = std::env::temp_dir().join(format!("corral-menu-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        // Engine started from `base`; Settings window concurrently changed `snap_padding` on disk.
+        let base = Settings::default();
+        let mut on_disk = base.clone();
+        on_disk.snap_padding = 14;
+        settings::save(&path, &on_disk).unwrap();
+
+        // User picks Tab style = Rounded from a Corral menu.
+        let mut edited = base.clone();
+        edited.tabs_style = 3;
+        let written = super::save_merged_settings(&path, &base, &edited).unwrap();
+        assert_eq!(written.tabs_style, 3);
+        assert_eq!(written.snap_padding, 14, "unrelated concurrent Settings edit must survive");
+        assert_ne!(written, edited, "caller detects disk held untouched changes");
+
+        let reloaded = settings::load_file(&path).unwrap();
+        assert_eq!(reloaded.tabs_style, 3);
+        assert_eq!(reloaded.snap_padding, 14);
+
+        // Unreadable file falls back to `base`, never defaults.
+        std::fs::write(&path, "{not valid json").unwrap();
+        let _ = std::fs::remove_file(crate::model::backup_path(&path));
+        let mut base_custom = Settings::default();
+        base_custom.snap_padding = 9;
+        let mut edited_custom = base_custom.clone();
+        edited_custom.title_edge_auto_adjust = !base_custom.title_edge_auto_adjust;
+        let recovered = super::save_merged_settings(&path, &base_custom, &edited_custom).unwrap();
+        assert_eq!(recovered.snap_padding, 9);
+        assert_eq!(recovered.title_edge_auto_adjust, edited_custom.title_edge_auto_adjust);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Three-way merge of a menu-initiated settings edit onto the latest readable on-disk settings.
+fn save_merged_settings(
+    path: &std::path::Path,
+    base: &crate::settings::Settings,
+    edited: &crate::settings::Settings,
+) -> std::io::Result<crate::settings::Settings> {
+    let latest = settings_store::load_file(path)
+        .or_else(|| settings_store::load_file(&crate::model::backup_path(path)))
+        .unwrap_or_else(|| base.clone());
+    let merged = crate::settings_ui::settings_merge::merge(base, edited, &latest)
+        .map_err(std::io::Error::other)?;
+    settings_store::save(path, &merged)?;
+    Ok(merged)
 }

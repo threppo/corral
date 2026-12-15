@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
 use super::creation_glue::DrawEnd;
-use super::{APP, App, Drag, TabPress, TitleButton, EM_SETSEL, TIMER_HOVER_DELAY, TIMER_HOVER_POLL, TIMER_LAYOUT_SAVE, TIMER_TITLE_HOVER, TIMER_TAB_ARM, TIMER_TAB_SCROLL, TIMER_TAB_HOVER, TIMER_TAB_SAVE, log, lparam_point, tick_ms};
+use super::{APP, App, Drag, TabPress, TitleButton, TitlePress, TitlePressKind, EM_SETSEL, TIMER_HOVER_DELAY, TIMER_HOVER_POLL, TIMER_LAYOUT_SAVE, TIMER_TITLE_HOVER, TIMER_TAB_ARM, TIMER_TAB_SCROLL, TIMER_TAB_HOVER, TIMER_TAB_SAVE, log, lparam_point, tick_ms};
 
 /// Translate a title right-click into surface coordinates; the menu follows the cursor.
 fn title_context_menu_point(cursor: (i32, i32), group: Rect) -> (i32, i32) {
@@ -29,7 +29,7 @@ fn title_context_menu_point(cursor: (i32, i32), group: Rect) -> (i32, i32) {
 
 /// `MK_CONTROL` in the `wParam` of a mouse message.
 const MK_CONTROL: usize = 0x0008;
-use super::selection::{self, Modifiers, PressAction, Release};
+use super::selection::{self, ItemKey, Modifiers, PressAction, Release};
 
 /// Zone of a point on the painted Corral (grid-snapping-spec 3.1): the bands sit inside the painted
 /// rectangles, a folded Corral answers on its left and right edges only, and the anchored edge of a
@@ -223,11 +223,13 @@ impl App {
     /// A fold that only comes from `RollupOnDock` is derived from the dock state: a double-click has no
     /// persistent effect on it and opens it for now.
     pub(super) fn toggle_roll(&mut self, id: u64) {
+        self.finish_note_edit(true);
         let Some((roll, dock_edge)) = self.layout.groups.iter().find(|g| g.id == id).map(|g| (g.roll, g.dock_edge().is_some())) else { return };
         if roll == RollState::Docked && self.settings.rollup_on_dock_to_edge && self.settings.rollup_enabled {
             self.open_hot(id);
             return;
         }
+        self.push_undo_before("Toggle fold");
         let current = self.roll_openness(id);
         if let Some(group) = self.layout.group_mut(id) {
             group.roll = rollup::toggle(group.roll);
@@ -304,6 +306,40 @@ impl App {
             return Some(result); // Peek on: a press on the empty desktop ends it (swallowed)
         }
         let point = lparam_point(lparam);
+        if let Some(owner) = self.preview_host {
+            let (w, _) = super::hosting::client_size(self.parent);
+            let geo = super::preview_desktop::bar_geometry(w, self.dpi());
+            if msg == WM_SETCURSOR {
+                let mut cursor = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut cursor);
+                    let _ = ScreenToClient(self.surface_hwnd, &mut cursor);
+                }
+                if geo.button.contains(cursor.x, cursor.y) {
+                    unsafe { SetCursor(LoadCursorW(None, IDC_HAND).unwrap_or_default()); }
+                    return Some(LRESULT(1));
+                }
+            }
+            if matches!(msg, WM_MOUSEMOVE | 0x02a3 /* WM_MOUSELEAVE */) {
+                let hot = msg == WM_MOUSEMOVE && geo.button.contains(point.0, point.1);
+                if hot != self.preview_bar_hover {
+                    self.preview_bar_hover = hot;
+                    self.render_surface();
+                }
+                if hot {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{TRACKMOUSEEVENT, TrackMouseEvent, TME_LEAVE};
+                    let mut track = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE, hwndTrack: self.surface_hwnd, dwHoverTime: 0 };
+                    unsafe { let _ = TrackMouseEvent(&mut track); }
+                }
+            }
+            if geo.bar.contains(point.0, point.1) && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP) {
+                if msg == WM_LBUTTONDOWN && geo.button.contains(point.0, point.1) {
+                    unsafe { let _ = PostMessageW(owner, WM_COMMAND, WPARAM(super::preview_desktop::USE_DESKTOP_ID), LPARAM(0)); }
+                }
+                return Some(LRESULT(0));
+            }
+        }
         match msg {
             WM_LBUTTONDOWN => {
                 if self.draw_cancel_for_press(DrawButton::Left) { return Some(LRESULT(0)); } // a second button ends a live draw
@@ -313,7 +349,7 @@ impl App {
                 match self.item_at_surface(point) {
                     Some(index) => {
                         let name = self.items[index].shell.parsing_name.clone();
-                        self.press_item(&name, mods);
+                        self.press_item(None, &name, None, mods);
                         let screen = self.to_screen(point);
                         let pos = self.items[index].pos;
                         // capture first: taking it from another window sends that window
@@ -356,7 +392,7 @@ impl App {
                 if let Some(index) = self.item_at_surface(point) {
                     let name = self.items[index].shell.parsing_name.clone();
                     let pos = self.items[index].pos;
-                    self.begin_right_item(name, self.surface_hwnd, self.to_screen(point), (point.0 - pos.0, point.1 - pos.1));
+                    self.begin_right_item(None, name, self.surface_hwnd, self.to_screen(point), (point.0 - pos.0, point.1 - pos.1));
                 } else {
                     self.draw_begin(DrawButton::Right, point, wparam);
                 }
@@ -385,7 +421,7 @@ impl App {
                 if let Some(_start) = self.right_start.take() {
                     if let Some(index) = self.item_at_surface(point) {
                         let name = self.items[index].shell.parsing_name.clone();
-                        self.select_for_menu(&name);
+                        self.select_for_menu(None, &name);
                         let names = self.menu_names(&name);
                         self.show_item_menu(self.surface_hwnd, names, point);
                     } else {
@@ -422,7 +458,32 @@ impl App {
                         self.drag = Drag::Band { start, current: point };
                         self.update_marquee_selection(start, point);
                     }
-                    _ => {}
+                    _ => {
+                        if self.settings.desktop_blend_icons && self.settings.desktop_blend_color_on_mouseover {
+                            let hot = self.item_at_surface(point)
+                                .map(|i| self.items[i].shell.parsing_name.clone());
+                            if hot != self.loose_hover {
+                                self.loose_hover = hot;
+                                if self.loose_hover.is_some() {
+                                    use windows::Win32::UI::Input::KeyboardAndMouse::{TRACKMOUSEEVENT, TrackMouseEvent, TME_LEAVE};
+                                    let mut track = TRACKMOUSEEVENT {
+                                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                                        dwFlags: TME_LEAVE,
+                                        hwndTrack: self.surface_hwnd,
+                                        dwHoverTime: 0,
+                                    };
+                                    unsafe { let _ = TrackMouseEvent(&mut track); }
+                                }
+                                self.render_surface();
+                            }
+                        }
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            0x02a3 /* WM_MOUSELEAVE */ => {
+                if self.loose_hover.take().is_some() && self.settings.desktop_blend_icons {
+                    self.render_surface();
                 }
                 Some(LRESULT(0))
             }
@@ -497,33 +558,39 @@ impl App {
 
     // ---- selection (rules in `selection.rs`) -------------------------------------------------
 
-    /// Lower-case names of the selected items, for before/after comparisons.
-    pub(super) fn selected_keys(&self) -> Vec<String> {
-        self.items.iter().filter(|i| i.selected).map(|i| i.shell.parsing_name.to_lowercase()).collect()
+    /// `Some(id)` when `home` is a Folder Gate (whose items have `Item::gate == Some(id)`), else `None`
+    /// for desktop/Corral items.
+    pub(super) fn gate_of_group(&self, home: Option<u64>) -> Option<u64> {
+        home.filter(|id| self.portals.contains_key(id))
     }
 
-    fn clear_selection(&mut self) {
+    /// `(gate, lower-case name)` keys of the selected items, for before/after comparisons.
+    pub(super) fn selected_keys(&self) -> Vec<(Option<u64>, String)> {
+        self.items.iter().filter(|i| i.selected).map(|i| (i.gate, i.shell.parsing_name.to_lowercase())).collect()
+    }
+
+    pub(super) fn clear_selection(&mut self) {
         for item in &mut self.items {
             item.selected = false;
         }
     }
 
-    fn set_selected(&mut self, name: &str, on: bool) {
-        let covered = if on { self.covered_loose_set() } else { Default::default() };
-        self.set_selected_in(name, on, &covered);
+    pub(super) fn set_selected(&mut self, gate: Option<u64>, name: &str, on: bool) {
+        let covered = if on && gate.is_none() { self.covered_loose_set() } else { Default::default() };
+        self.set_selected_in(gate, name, on, &covered);
     }
 
-    fn set_selected_in(&mut self, name: &str, on: bool, covered: &std::collections::HashSet<String>) {
-        if on && !self.name_actionable_in(name, covered) {
+    fn set_selected_in(&mut self, gate: Option<u64>, name: &str, on: bool, covered: &std::collections::HashSet<String>) {
+        if on && !self.item_actionable_in(gate, name, covered) {
             return;
         }
-        if let Some(item) = self.items.iter_mut().find(|i| i.shell.parsing_name.eq_ignore_ascii_case(name)) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.gate == gate && i.shell.parsing_name.eq_ignore_ascii_case(name)) {
             item.selected = on;
         }
     }
 
-    fn is_selected(&self, name: &str) -> bool {
-        self.items.iter().any(|i| i.selected && i.shell.parsing_name.eq_ignore_ascii_case(name))
+    fn is_selected(&self, gate: Option<u64>, name: &str) -> bool {
+        self.items.iter().any(|i| i.selected && i.gate == gate && i.shell.parsing_name.eq_ignore_ascii_case(name))
     }
 
     /// Item names of one container in display order: a group's members, or the loose icons in
@@ -557,11 +624,11 @@ impl App {
     /// group shows its body, so its members count (see `body_hidden`). Covered loose icons are
     /// excluded even if selected before a Corral moved over them.
     pub(super) fn selected_in_display_order(&self) -> Vec<String> {
-        // Eligibility is judged on the original names (ASCII-case lookups), then keyed for comparison.
+        // Eligibility is judged per (gate, original name) so two Gates on one folder never leak selection.
         let covered = self.covered_loose_set();
-        let keys = super::covered_icons::actionable_keys(
-            self.items.iter().filter(|i| i.selected).map(|i| i.shell.parsing_name.as_str()),
-            |n| self.name_actionable_in(n, &covered));
+        let keys = super::covered_icons::actionable_item_keys(
+            self.items.iter().filter(|i| i.selected).map(|i| (i.gate, i.shell.parsing_name.as_str())),
+            |gate, n| self.item_actionable_in(gate, n, &covered));
         let mut order = Vec::new();
         let homes = self
             .layout
@@ -571,16 +638,17 @@ impl App {
             .map(|g| Some(g.id))
             .chain(std::iter::once(None));
         for home in homes {
+            let gate = self.gate_of_group(home);
             order.extend(
                 self.container_order(home)
                     .into_iter()
-                    .filter(|n| keys.contains(&n.to_lowercase()))
+                    .filter(|n| keys.contains(&(gate, n.to_lowercase())))
                     // a loose icon saved off every monitor (older layouts, external drops) is invisible:
                     // never let Delete/Enter/menus/drags act on it
                     .filter(|n| home.is_some() || self.loose_on_screen(n)),
             );
         }
-        // Two Gates on one folder both list a selected path: act on each file once.
+        // Two Gates on one folder can both have the same path explicitly selected: act on each file once.
         let mut seen = std::collections::HashSet::new();
         order.retain(|n| seen.insert(n.to_lowercase()));
         order
@@ -617,44 +685,52 @@ impl App {
     }
 
     /// Right-press on an item: an unselected item becomes the only selection, a selected one keeps it.
-    fn select_for_menu(&mut self, name: &str) {
-        if self.is_selected(name) {
+    fn select_for_menu(&mut self, gate: Option<u64>, name: &str) {
+        if self.is_selected(gate, name) {
             return;
         }
         let before = self.selected_keys();
         self.clear_selection();
-        self.set_selected(name, true);
-        self.selection.anchor = Some(name.to_string());
-        self.selection.focus = Some(name.to_string());
-        self.repaint_selection(&before, false, None);
+        self.set_selected(gate, name, true);
+        let key = ItemKey::new(gate, name);
+        self.selection.anchor = Some(key.clone());
+        self.selection.focus = Some(key);
+        self.repaint_selection(&before, false, gate);
     }
 
     /// Left press on item `name` (selection part): Explorer list-view rules, see `selection::plan_press`.
-    fn press_item(&mut self, name: &str, mods: Modifiers) {
-        let (action, release) = selection::plan_press(mods, self.is_selected(name));
-        self.selection.release = release.map(|r| (r, name.to_string()));
+    fn press_item(&mut self, gate: Option<u64>, name: &str, home: Option<u64>, mods: Modifiers) {
+        let (action, release) = selection::plan_press(mods, self.is_selected(gate, name));
+        let key = ItemKey::new(gate, name);
+        self.selection.release = release.map(|r| (r, key.clone()));
         let single = |app: &mut App, keep_others: bool| {
             if !keep_others {
                 app.clear_selection();
             }
-            app.set_selected(name, true);
-            app.selection.anchor = Some(name.to_string());
+            app.set_selected(gate, name, true);
+            app.selection.anchor = Some(ItemKey::new(gate, name));
         };
         match action {
             PressAction::Replace => single(self, false),
             PressAction::Add => single(self, true),
-            PressAction::Keep => self.selection.anchor = Some(name.to_string()),
+            PressAction::Keep => self.selection.anchor = Some(key.clone()),
             PressAction::Range { add } => {
-                let order = self.container_order(self.group_of(name));
-                let span = self.selection.anchor.as_deref().and_then(|anchor| selection::range(&order, anchor, name)).map(<[String]>::to_vec);
+                let order = self.container_order(home);
+                let span = self
+                    .selection
+                    .anchor
+                    .as_ref()
+                    .filter(|anchor| anchor.gate == gate)
+                    .and_then(|anchor| selection::range(&order, &anchor.name, name))
+                    .map(<[String]>::to_vec);
                 match span {
                     Some(span) => {
                         if !add {
                             self.clear_selection();
                         }
-                        let covered = self.covered_loose_set();
+                        let covered = if gate.is_none() { self.covered_loose_set() } else { Default::default() };
                         for member in &span {
-                            self.set_selected_in(member, true, &covered);
+                            self.set_selected_in(gate, member, true, &covered);
                         }
                     }
                     // no anchor in this container: the clicked item starts a new range
@@ -662,39 +738,40 @@ impl App {
                 }
             }
         }
-        self.selection.focus = Some(name.to_string());
+        self.selection.focus = Some(key);
     }
 
     /// Button released on an item without a drag: the deferred part of the press (a plain click on
     /// a selected item selects only it; Ctrl+click on a selected item deselects it).
     pub(super) fn apply_release(&mut self) {
-        let Some((release, name)) = self.selection.release.take() else { return };
+        let Some((release, key)) = self.selection.release.take() else { return };
         let before = self.selected_keys();
         match release {
             Release::CollapseToPressed => {
                 self.clear_selection();
-                self.set_selected(&name, true);
-                self.selection.anchor = Some(name.clone());
-                self.selection.focus = Some(name);
+                self.set_selected(key.gate, &key.name, true);
+                self.selection.anchor = Some(key.clone());
+                self.selection.focus = Some(key);
             }
-            Release::DeselectPressed => self.set_selected(&name, false),
+            Release::DeselectPressed => self.set_selected(key.gate, &key.name, false),
         }
         self.repaint_selection(&before, false, None);
     }
 
     /// Repaint what a selection change touched: the surface when a loose icon changed (or
     /// `force_surface`), every group with a changed member, and `extra_group`.
-    pub(super) fn repaint_selection(&mut self, before: &[String], force_surface: bool, extra_group: Option<u64>) {
+    pub(super) fn repaint_selection(&mut self, before: &[(Option<u64>, String)], force_surface: bool, extra_group: Option<u64>) {
         let after = self.selected_keys();
         if before.len() != after.len() || before.iter().any(|k| !after.contains(k)) {
             // QA evidence for posted-input trials (opt-in log)
-            let short: Vec<&str> = after.iter().map(|n| n.rsplit(['\\', '/']).next().unwrap_or(n)).collect();
+            let short: Vec<&str> = after.iter().map(|(_, n)| n.rsplit(['\\', '/']).next().unwrap_or(n)).collect();
             log(&format!("selection: {} item(s) {short:?}", after.len()));
         }
         let mut surface = force_surface;
         let mut groups: Vec<u64> = extra_group.into_iter().collect();
-        for key in before.iter().filter(|k| !after.contains(k)).chain(after.iter().filter(|k| !before.contains(k))) {
-            match self.group_of(key) {
+        for (gate, key) in before.iter().filter(|k| !after.contains(k)).chain(after.iter().filter(|k| !before.contains(k))) {
+            let group = gate.or_else(|| self.group_of(key));
+            match group {
                 Some(id) if !groups.contains(&id) => groups.push(id),
                 Some(_) => {}
                 None => surface = true,
@@ -714,7 +791,7 @@ impl App {
     fn select_all(&mut self) {
         let before = self.selected_keys();
         let covered = self.covered_loose_set();
-        let actionable: Vec<bool> = self.items.iter().map(|i| self.name_actionable_in(&i.shell.parsing_name, &covered)).collect();
+        let actionable: Vec<bool> = self.items.iter().map(|i| self.item_actionable_in(i.gate, &i.shell.parsing_name, &covered)).collect();
         for (item, actionable) in self.items.iter_mut().zip(actionable) {
             item.selected = actionable;
         }
@@ -731,7 +808,8 @@ impl App {
             return;
         }
         if self.naming.is_some() || self.renaming.is_some() || !matches!(self.drag, Drag::None)
-            || self.ole_drag.is_some() || self.tab_press.is_some() || self.header_press.is_some()
+            || self.ole_drag.is_some() || self.tab_press.is_some() || self.title_press.is_some()
+            || self.header_press.is_some()
             || self.draw_active() || !unsafe { GetCapture() }.is_invalid()
             || super::ACTIVE_MENU.with(|menu| menu.borrow().is_some())
             || [VK_LWIN, VK_RWIN].into_iter().any(key_down) {
@@ -744,24 +822,27 @@ impl App {
             self.type_ahead.clear();
             return;
         }
+        let gate = self.gate_of_group(Some(id));
         let order = self.container_order(Some(id));
         let display_names: std::collections::HashMap<&str, &str> = self.items.iter()
+            .filter(|i| i.gate == gate)
             .map(|i| (i.shell.parsing_name.as_str(), i.shell.display_name.as_str())).collect();
         let candidates: Vec<(usize, &str)> = order.iter().enumerate()
-            .filter(|(_, name)| !self.qh_name_hidden(name) && self.page_name_visible(name))
+            .filter(|(_, name)| !self.qh_item_hidden(gate, name) && self.page_item_visible(gate, name))
             .filter_map(|(slot, name)| display_names.get(name.as_str()).map(|&display| (slot, display)))
             .collect();
-        let focus = self.selection.focus.as_deref().and_then(|name|
-            candidates.iter().position(|(slot, _)| order[*slot].eq_ignore_ascii_case(name)));
+        let focus = self.selection.focus.as_ref().filter(|f| f.gate == gate).and_then(|f|
+            candidates.iter().position(|(slot, _)| order[*slot].eq_ignore_ascii_case(&f.name)));
         let names: Vec<&str> = candidates.iter().map(|(_, name)| *name).collect();
         let Some(found) = self.type_ahead.input_utf16(unit, tick_ms(), &names, focus) else { return };
         let slot = candidates[found].0;
         let name = &order[slot];
         let before = self.selected_keys();
         self.clear_selection();
-        self.set_selected(name, true);
-        self.selection.anchor = Some(name.clone());
-        self.selection.focus = Some(name.clone());
+        self.set_selected(gate, name, true);
+        let key = ItemKey::new(gate, name.clone());
+        self.selection.anchor = Some(key.clone());
+        self.selection.focus = Some(key);
         self.scroll_item_into_view(id, slot);
         self.repaint_selection(&before, false, Some(id));
     }
@@ -788,12 +869,55 @@ impl App {
     /// Ctrl+C / Ctrl+X copy / cut the selection, Ctrl+V pastes into the desktop (into Corral `target`
     /// when the key reached a Corral, like Paste from its body menu).
     pub(super) fn handle_selection_key(&mut self, vk: u16, target: Option<u64>) -> Option<LRESULT> {
-        use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RMENU, VK_SPACE};
         // AltGr reports as Ctrl + right Alt: on Polish layouts AltGr+A, C, X type letters, they are no shortcuts.
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 && unsafe { GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_RMENU.0 as i32) } >= 0;
+        // Use `key_down` (GetKeyState || GetAsyncKeyState) so modifiers held before focus landed still register.
+        let ctrl = key_down(VK_CONTROL) && !key_down(VK_RMENU);
+        let shift = key_down(VK_SHIFT);
+        // Inline search inside a Corral or Gate owns keyboard input while focused.
+        if let Some(id) = target {
+            if let Some(result) = self.group_search_keydown(id, vk) {
+                return Some(result);
+            }
+            if ctrl && !shift && vk == b'F' as u16 {
+                self.open_group_search(id);
+                return Some(LRESULT(0));
+            }
+        }
+        // Global Find Anything: Ctrl+Shift+F anywhere, or Ctrl+F on the desktop surface.
+        if ctrl && vk == b'F' as u16 && (shift || target.is_none()) {
+            self.open_find_overlay(None);
+            return Some(LRESULT(0));
+        }
+        // Layout Undo / Redo: Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes (layout references only).
+        if ctrl && !shift && vk == b'Z' as u16 {
+            self.undo_layout();
+            return Some(LRESULT(0));
+        }
+        if ctrl && (vk == b'Y' as u16 || (shift && vk == b'Z' as u16)) {
+            self.redo_layout();
+            return Some(LRESULT(0));
+        }
+        // Ctrl+P pins/unpins the focused or selected item to the top of its Corral or Gate.
+        if ctrl && !shift && vk == b'P' as u16 {
+            if let Some(id) = target {
+                let gate = self.gate_of_group(Some(id));
+                let picked = self.selection.focus.as_ref()
+                    .filter(|f| f.gate == gate)
+                    .map(|f| f.name.clone())
+                    .or_else(|| self.items.iter().find(|i| i.selected && i.gate == gate).map(|i| i.shell.parsing_name.clone()));
+                if let Some(name) = picked {
+                    self.toggle_pin_item(id, &name);
+                    return Some(LRESULT(0));
+                }
+            }
+        }
         // Space inside an active query belongs to WM_CHAR. Its usual List/Details selection
         // action would otherwise change the selection even when the extended query has no match.
         if target.is_some() && !ctrl && vk == VK_SPACE.0 && self.type_ahead.active(tick_ms()) {
+            return Some(LRESULT(0));
+        }
+        if !ctrl && !shift && !key_down(VK_MENU) && vk == VK_SPACE.0 && self.toggle_quick_look(target) {
             return Some(LRESULT(0));
         }
         if let Some(id) = target.filter(|id| self.group_view(*id) != crate::view_state::View::Icons) {
@@ -802,9 +926,11 @@ impl App {
                 let g = self.layout.groups.iter().find(|g| g.id == id)?;
                 let geo = self.group_geometry(g);
                 let grid = self.group_grid(id, geo.dpi, geo.full_body, g.scroll);
+                let gate = self.gate_of_group(Some(id));
                 let order = self.container_order(Some(id));
                 if order.is_empty() { return Some(LRESULT(0)); }
-                let focus = self.selection.focus.as_deref().and_then(|name| order.iter().position(|n| n.eq_ignore_ascii_case(name)));
+                let focus = self.selection.focus.as_ref().filter(|f| f.gate == gate)
+                    .and_then(|f| order.iter().position(|n| n.eq_ignore_ascii_case(&f.name)));
                 let at = focus.unwrap_or(0);
                 use super::metrics::Nav;
                 let nav = if vk == VK_HOME.0 { Nav::First } else if vk == VK_END.0 { Nav::Last }
@@ -814,19 +940,23 @@ impl App {
                 let before = self.selected_keys();
                 let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
                 if vk == VK_SPACE.0 && ctrl {
-                    self.set_selected(&order[slot], !self.is_selected(&order[slot]));
+                    self.set_selected(gate, &order[slot], !self.is_selected(gate, &order[slot]));
                 } else if shift {
-                    if self.selection.anchor.is_none() { self.selection.anchor = Some(order[at].clone()); }
-                    let span = self.selection.anchor.as_deref().and_then(|anchor| selection::range(&order, anchor, &order[slot])).unwrap_or(&order[slot..=slot]).to_vec();
+                    if self.selection.anchor.as_ref().is_none_or(|a| a.gate != gate) {
+                        self.selection.anchor = Some(ItemKey::new(gate, order[at].clone()));
+                    }
+                    let span = self.selection.anchor.as_ref().filter(|a| a.gate == gate)
+                        .and_then(|anchor| selection::range(&order, &anchor.name, &order[slot]))
+                        .unwrap_or(&order[slot..=slot]).to_vec();
                     if !ctrl { self.clear_selection(); }
-                    let covered = self.covered_loose_set();
-                    for name in span { self.set_selected_in(&name, true, &covered); }
+                    let covered = if gate.is_none() { self.covered_loose_set() } else { Default::default() };
+                    for name in span { self.set_selected_in(gate, &name, true, &covered); }
                 } else if !ctrl {
                     self.clear_selection();
-                    self.set_selected(&order[slot], true);
-                    self.selection.anchor = Some(order[slot].clone());
+                    self.set_selected(gate, &order[slot], true);
+                    self.selection.anchor = Some(ItemKey::new(gate, order[slot].clone()));
                 }
-                self.selection.focus = Some(order[slot].clone());
+                self.selection.focus = Some(ItemKey::new(gate, order[slot].clone()));
                 self.scroll_item_into_view(id, slot);
                 self.repaint_selection(&before, false, Some(id));
                 return Some(LRESULT(0));
@@ -850,17 +980,25 @@ impl App {
                 self.invoke_verb(&selected, "delete");
             }
             k if k == VK_F2.0 => {
-                let gate = target.filter(|id| self.portals.contains_key(id));
-                if let Some(name) = self.selection.focus.clone().filter(|n| self.items.iter().any(|i| i.selected && i.gate == gate && i.shell.parsing_name.eq_ignore_ascii_case(n))
-                    && self.name_actionable(n)
-                    && gate.is_none_or(|id| !self.body_hidden(id))) {
+                let gate = self.gate_of_group(target);
+                let covered = if gate.is_none() { self.covered_loose_set() } else { Default::default() };
+                if let Some(name) = self.selection.focus.as_ref()
+                    .filter(|f| f.gate == gate)
+                    .map(|f| f.name.clone())
+                    .filter(|n| self.items.iter().any(|i| i.selected && i.gate == gate && i.shell.parsing_name.eq_ignore_ascii_case(n))
+                        && self.item_actionable_in(gate, n, &covered)
+                        && gate.is_none_or(|id| !self.body_hidden(id))) {
                     self.begin_rename(name, gate);
                 }
             }
             k if k == VK_ESCAPE.0 => {
-                let before = self.selected_keys();
-                self.clear_selection();
-                self.repaint_selection(&before, false, None);
+                if let Some(id) = target.filter(|id| self.group_search.is_open(*id)) {
+                    self.close_group_search(id);
+                } else {
+                    let before = self.selected_keys();
+                    self.clear_selection();
+                    self.repaint_selection(&before, false, None);
+                }
             }
             k if k == b'A' as u16 && ctrl => self.select_all(),
             _ => return None,
@@ -885,14 +1023,14 @@ impl App {
     /// Marks `band_base` plus the items of `hits` (indices into `items`) as selected.
     fn select_band(&mut self, hits: &[usize]) {
         let covered = self.covered_loose_set();
-        let actionable: Vec<bool> = self.items.iter().map(|i| self.name_actionable_in(&i.shell.parsing_name, &covered)).collect();
+        let actionable: Vec<bool> = self.items.iter().map(|i| self.item_actionable_in(i.gate, &i.shell.parsing_name, &covered)).collect();
         self.select_band_in(hits, &actionable);
     }
 
     fn select_band_in(&mut self, hits: &[usize], actionable: &[bool]) {
         let base = std::mem::take(&mut self.selection.band_base);
         for (k, item) in self.items.iter_mut().enumerate() {
-            item.selected = actionable[k] && (hits.contains(&k) || base.contains(&item.shell.parsing_name.to_lowercase()));
+            item.selected = actionable[k] && (hits.contains(&k) || base.contains(&(item.gate, item.shell.parsing_name.to_lowercase())));
         }
         self.selection.band_base = base;
     }
@@ -903,12 +1041,12 @@ impl App {
         let band = Rect::from_points(start.0, start.1, current.0, current.1);
         let (cw, ch) = self.loose_cell();
         let covered = self.covered_loose_set();
-        let actionable: Vec<bool> = self.items.iter().map(|i| self.name_actionable_in(&i.shell.parsing_name, &covered)).collect();
+        let actionable: Vec<bool> = self.items.iter().map(|i| self.item_actionable_in(i.gate, &i.shell.parsing_name, &covered)).collect();
         let cells: Vec<(usize, Rect)> = self
             .items
             .iter()
             .enumerate()
-            .filter(|(k, i)| self.group_of(&i.shell.parsing_name).is_none() && actionable[*k])
+            .filter(|(k, i)| i.gate.is_none() && self.group_of(&i.shell.parsing_name).is_none() && actionable[*k])
             .map(|(k, i)| (k, Rect::new(i.pos.0, i.pos.1, i.pos.0 + cw, i.pos.1 + ch)))
             .collect();
         let hits = selection::band_hits(band, &cells);
@@ -942,13 +1080,13 @@ impl App {
         self.selection.release = None;
     }
 
-    fn begin_right_item(&mut self, name: String, owner: HWND, screen: (i32, i32), grab: (i32, i32)) {
+    fn begin_right_item(&mut self, gate: Option<u64>, name: String, owner: HWND, screen: (i32, i32), grab: (i32, i32)) {
         let before = self.selected_keys();
-        self.select_for_menu(&name);
+        self.select_for_menu(gate, &name);
         unsafe { SetCapture(owner); self.peek_set_focus(owner); }
         self.pages.drag_names.clear();
         self.drag = Drag::Item { name, start: screen, current: screen, grab, active: false, owner };
-        self.repaint_selection(&before, true, None);
+        self.repaint_selection(&before, gate.is_none(), gate);
     }
 
     // ---- bands inside a group body ----------------------------------------------------------
@@ -980,7 +1118,7 @@ impl App {
             .iter()
             .enumerate()
             .filter_map(|(slot, member)| {
-                let k = self.items.iter().position(|i| i.shell.parsing_name.eq_ignore_ascii_case(&member.shell.parsing_name))?;
+                let k = self.items.iter().position(|i| i.gate == member.gate && i.shell.parsing_name.eq_ignore_ascii_case(&member.shell.parsing_name))?;
                 let r = grid.slot_rect(slot);
                 if grid.view == crate::view_state::View::Details {
                     if r.overlap_area(&grid.body) == 0 { return None; }
@@ -1076,6 +1214,10 @@ impl App {
             let len = unsafe { GetWindowTextW(edit, &mut buffer) };
             // Enter / click-away commits the text as typed, even empty.
             let text = String::from_utf16_lossy(&buffer[..len.max(0) as usize]);
+            let changed = self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| g.title != text);
+            if changed {
+                self.push_undo_before("Rename Corral");
+            }
             if let Some(group) = self.layout.group_mut(id) {
                 group.title = text;
             }
@@ -1111,45 +1253,80 @@ impl App {
             s.segment.hit_test(point, s.buttons, s.up_enabled).map(|part| (s.member, part)))
     }
 
-    /// A segment button captures its member id, never the selected window's id. Releasing
-    /// elsewhere cancels, as do capture loss and Esc; no title drag or tab switch is started.
-    fn segment_button_input(&mut self, index: usize, msg: u32, point: (i32, i32), keys: usize) -> bool {
-        let hit = self.segment_hit(index, point);
-        if self.groups[index].segment_press.is_some() {
-            let lost_press = msg == WM_MOUSEMOVE && keys & MK_LBUTTON == 0 && std::env::var_os("CORRAL_QA_POSTED_INPUT").is_none();
-            let escape = (msg == WM_KEYDOWN && keys == VK_ESCAPE.0 as usize)
-                || (msg == WM_MOUSEMOVE && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0);
-            if matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE) || lost_press || escape {
-                self.groups[index].segment_press = None;
+    /// Start one captured title-strip press (menu, close, Gate glyph or segment button).
+    /// Any previous title press is cancelled first so two presses can never coexist.
+    fn begin_title_press(&mut self, index: usize, kind: TitlePressKind) {
+        self.cancel_title_press();
+        let (owner, hwnd) = (self.groups[index].id, self.groups[index].hwnd);
+        self.title_press = Some(TitlePress { owner, kind });
+        unsafe { SetCapture(hwnd); }
+        self.render_group(index);
+    }
+
+    /// Cancel any armed title/glyph/segment press and release mouse capture only if that window
+    /// still owns it. Safe to call during tab switches, Range switches, DPI changes and restores.
+    pub(super) fn cancel_title_press(&mut self) {
+        let Some(press) = self.title_press.take() else { return };
+        if let Some(index) = self.groups.iter().position(|g| g.id == press.owner) {
+            let hwnd = self.groups[index].hwnd;
+            let captured = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() };
+            if should_release_capture(captured.0 as isize, hwnd.0 as isize) {
                 unsafe { let _ = ReleaseCapture(); }
-                self.render_group(index);
-                return true;
             }
-            if msg == WM_LBUTTONUP {
-                let press = self.groups[index].segment_press.take();
-                unsafe { let _ = ReleaseCapture(); }
-                self.render_group(index);
-                if let Some((member, part)) = press.filter(|p| Some(*p) == hit) {
-                    match part {
-                        SegmentPart::Menu => {
-                            let rect = self.groups[index].rect;
-                            self.show_group_menu(member, self.to_screen((point.0 + rect.left, point.1 + rect.top)));
-                        }
-                        SegmentPart::Close => self.confirm_remove_group(member),
-                        SegmentPart::Up => self.portal_up_click(member),
-                        SegmentPart::Title => {}
-                    }
-                }
-                return true;
-            }
-            if msg == WM_MOUSEMOVE { return true }
+            self.render_group(index);
         }
-        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) && matches!(self.drag, Drag::None) {
-            if let Some(hit) = hit.filter(|(_, part)| *part != SegmentPart::Title) {
+    }
+
+    /// Unified handler for captured title-bar presses (segment buttons, menu/close buttons, and
+    /// the Gate glyph's second click). Holds the mouse until release/cancel and acts only when
+    /// released on the exact button it started on.
+    fn handle_title_press(&mut self, index: usize, msg: u32, point: (i32, i32), keys: usize) -> bool {
+        let id = self.groups[index].id;
+        let hit = self.segment_hit(index, point);
+        if let Some(press) = self.title_press.filter(|p| p.owner == id) {
+            let end = press_end_now(msg, keys);
+            if end == PressEnd::No { return msg == WM_MOUSEMOVE; }
+            self.title_press = None;
+            let hwnd = self.groups[index].hwnd;
+            let captured = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() };
+            if should_release_capture(captured.0 as isize, hwnd.0 as isize) {
+                unsafe { let _ = ReleaseCapture(); }
+            }
+            self.render_group(index);
+            if end == PressEnd::Release {
+                let gw = &self.groups[index];
+                let rect = gw.rect;
+                match press.kind {
+                    TitlePressKind::Menu if gw.menu_glyph.contains(point.0, point.1) => {
+                        self.show_group_menu(id, self.to_screen((point.0 + rect.left, point.1 + rect.top)));
+                    }
+                    TitlePressKind::Close if gw.close_glyph.contains(point.0, point.1) => {
+                        self.confirm_remove_group(id);
+                    }
+                    TitlePressKind::GateGlyph if gw.glyph.contains(point.0, point.1) => {
+                        let glyph_rect = gw.glyph;
+                        let (left, top) = self.to_screen((glyph_rect.left + rect.left, glyph_rect.top + rect.top));
+                        self.portal_glyph_click(id, Rect::new(left, top, left + glyph_rect.width(), top + glyph_rect.height()));
+                    }
+                    TitlePressKind::Segment { member, part } if hit == Some((member, part)) => {
+                        match part {
+                            SegmentPart::Menu => {
+                                self.show_group_menu(member, self.to_screen((point.0 + rect.left, point.1 + rect.top)));
+                            }
+                            SegmentPart::Close => self.confirm_remove_group(member),
+                            SegmentPart::Up => self.portal_up_click(member),
+                            SegmentPart::Title => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return true;
+        }
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) && matches!(self.drag, Drag::None) && self.title_press.is_none() {
+            if let Some((member, part)) = hit.filter(|(_, part)| *part != SegmentPart::Title) {
                 self.clear_tab_hover();
-                self.groups[index].segment_press = Some(hit);
-                unsafe { SetCapture(self.groups[index].hwnd); }
-                self.render_group(index);
+                self.begin_title_press(index, TitlePressKind::Segment { member, part });
                 return true;
             }
         }
@@ -1194,7 +1371,6 @@ impl App {
 
     pub(super) fn arm_tab_save(&mut self) {
         self.record_desk_edit();
-        self.tab_save_pending = true;
         unsafe { SetTimer(self.message_window, TIMER_TAB_SAVE, 2000, None); }
     }
 
@@ -1215,6 +1391,7 @@ impl App {
 
     /// Switching preserves the live portal object and all private member state (tabs-spec 4).
     pub(super) fn select_tab(&mut self, member: u64) {
+        self.finish_note_edit(true);
         if self.pages.moving() { return }
         let Some(view) = tabs::collect(&self.layout.groups, member) else { return };
         if member == view.active || view.members.len() < 2 { return }
@@ -1234,6 +1411,9 @@ impl App {
     /// Transient roll/title references follow the visible representation, not hidden HWNDs.
     pub(super) fn transfer_tab_runtime(&mut self, old: u64, new: u64) {
         if old == new { return }
+        if self.title_press.is_some_and(|p| p.owner == old) {
+            self.cancel_title_press();
+        }
         // The set changes HWND on selection; its segment fades follow it so a click or
         // spring switch does not blink the controls beneath a stationary pointer.
         let segment_state = self.groups.iter_mut().find(|g| g.id == old).map(|g|
@@ -1241,7 +1421,6 @@ impl App {
         if let (Some((hot, hover)), Some(g)) = (segment_state, self.groups.iter_mut().find(|g| g.id == new)) {
             g.segment_hot = hot;
             g.segment_hover = hover;
-            g.segment_press = None;
         }
         for slot in [&mut self.hot_group, &mut self.pending_hover, &mut self.roll_hover_suppressed, &mut self.title_hot] {
             if *slot == Some(old) { *slot = Some(new); }
@@ -1389,6 +1568,8 @@ impl App {
                 } else { client.1 - drag_body.top }), dpi: geo.dpi,
             size_dip };
         if let Some(r) = requested_at_press { self.apply_body_placement(id, r); }
+        self.finish_note_edit(true);
+        self.drag_undo_layout = Some(self.layout_to_save().into_owned());
         self.drag = Drag::MoveGroup { id, grab, moved: false, undock_below: drag_below };
         // No pixels are rebuilt at the press: the interaction surface (Camouflage overlay, portal
         // ghost) is published by the first step that really moves the Corral.
@@ -1691,6 +1872,7 @@ impl App {
         // Every press raises the hit group to the top of the z-order first.
         let index = if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONDBLCLK) { self.raise_group(index) } else { index };
         let id = self.groups[index].id;
+        if self.group_search_mouse(index, msg, point) { return Some(LRESULT(1)); }
         if self.header_input(index, msg, wparam.0, point) { return Some(LRESULT(1)); }
         if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK) && matches!(self.drag, Drag::None)
             && self.portals.get(&id).is_some_and(|v| v.error.is_some()) {
@@ -1753,7 +1935,15 @@ impl App {
             }
             return Some(LRESULT(0));
         }
-        if self.segment_button_input(index, msg, point, wparam.0) { return Some(LRESULT(0)); }
+        if self.handle_title_press(index, msg, point, wparam.0) { return Some(LRESULT(0)); }
+        if msg == WM_LBUTTONDOWN && !on_title && !self.edge_zone(index, point).is_edge() {
+            if self.note_editor_open() {
+                self.finish_note_edit(true);
+            }
+            if self.click_note_body(id, point) {
+                return Some(LRESULT(0));
+            }
+        }
         match msg {
             // Corral windows never hold keyboard focus, so Esc reaches them only as its key state: also
             // check it on every move of the drag.
@@ -1809,7 +1999,8 @@ impl App {
                     let screen = self.to_screen((point.0 + rect.left, point.1 + rect.top));
                     let body = self.groups[index].body;
                     let grab = self.grab_in_slot(id, body, point);
-                    self.begin_right_item(name, self.groups[index].hwnd, screen, grab);
+                    let gate = self.gate_of_group(Some(id));
+                    self.begin_right_item(gate, name, self.groups[index].hwnd, screen, grab);
                 }
                 Some(LRESULT(0))
             }
@@ -1833,7 +2024,8 @@ impl App {
                 let mods = Modifiers::from_mouse_keys(wparam.0);
                 if let Some(name) = self.item_in_group(index, point) {
                     let before = self.selected_keys();
-                    self.press_item(&name, mods);
+                    let gate = self.gate_of_group(Some(id));
+                    self.press_item(gate, &name, Some(id), mods);
                     let rect = self.groups[index].rect;
                     let screen = self.to_screen((point.0 + rect.left, point.1 + rect.top));
                     let hwnd = self.groups[index].hwnd;
@@ -1853,26 +2045,11 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN if self.groups[index].menu_glyph.contains(point.0, point.1) => {
-                self.control_press = Some((id, false));
-                self.render_group(index);
+                self.begin_title_press(index, TitlePressKind::Menu);
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN if self.groups[index].close_glyph.contains(point.0, point.1) => {
-                self.control_press = Some((id, true));
-                self.render_group(index);
-                Some(LRESULT(0))
-            }
-            WM_LBUTTONUP if self.control_press.is_some() => {
-                let pressed = self.control_press.take();
-                self.render_group(index);
-                let gw = &self.groups[index];
-                let rect = gw.rect;
-                let screen = self.to_screen((point.0 + rect.left, point.1 + rect.top));
-                match pressed {
-                    Some((pid, false)) if pid == id && gw.menu_glyph.contains(point.0, point.1) => self.show_group_menu(id, screen),
-                    Some((pid, true)) if pid == id && gw.close_glyph.contains(point.0, point.1) => self.confirm_remove_group(id),
-                    _ => {}
-                }
+                self.begin_title_press(index, TitlePressKind::Close);
                 Some(LRESULT(0))
             }
             // Right-click on the portal glyph = the glyph menu (title hit
@@ -1900,16 +2077,6 @@ impl App {
             WM_LBUTTONDOWN if self.groups[index].glyph.contains(point.0, point.1) => {
                 self.begin_tab_title(index, point, wparam.0);
                 if let Some(press) = &mut self.tab_press { press.gated = true; press.portal_glyph = true; }
-                Some(LRESULT(0))
-            }
-            WM_LBUTTONUP if self.glyph_press.is_some() => {
-                let pressed = self.glyph_press.take();
-                if pressed == Some(id) && self.groups[index].glyph.contains(point.0, point.1) {
-                    let glyph = self.groups[index].glyph;
-                    let rect = self.groups[index].rect;
-                    let (left, top) = self.to_screen((glyph.left + rect.left, glyph.top + rect.top));
-                    self.portal_glyph_click(id, Rect::new(left, top, left + glyph.width(), top + glyph.height()));
-                }
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN if on_title => {
@@ -2016,10 +2183,37 @@ impl App {
                 if let Some(name) = self.item_in_group(index, point) {
                     let hwnd = self.groups[index].hwnd;
                     let rect = self.groups[index].rect;
-                    self.select_for_menu(&name);
+                    let gate = self.gate_of_group(Some(id));
+                    self.select_for_menu(gate, &name);
                     let names = self.menu_names(&name);
                     self.show_item_menu(hwnd, names, (point.0 + rect.left, point.1 + rect.top));
                 } else if !on_title {
+                    let note_text = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| {
+                        match &g.content {
+                            crate::model::GroupContent::Notes { text } => Some(text.clone()),
+                            _ => None,
+                        }
+                    });
+                    if let Some(note_text) = note_text {
+                        let rect = self.groups[index].rect;
+                        let screen = self.to_screen((point.0 + rect.left, point.1 + rect.top));
+                        let picked = unsafe {
+                            let Ok(menu) = CreatePopupMenu() else { return Some(LRESULT(0)) };
+                            let _ = AppendMenuW(menu, MF_STRING, 1, w!("Edit note…"));
+                            let _ = AppendMenuW(menu, MF_STRING, 2, w!("Add checklist item"));
+                            let _ = AppendMenuW(menu, MF_STRING, 3, w!("Copy note text"));
+                            let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.0, screen.1, 0, self.groups[index].hwnd, None);
+                            let _ = DestroyMenu(menu);
+                            cmd.0
+                        };
+                        match picked {
+                            1 => self.start_note_edit(id),
+                            2 => self.add_note_checklist_item(id),
+                            3 => super::notes::copy_text_to_clipboard(&note_text),
+                            _ => {}
+                        }
+                        return Some(LRESULT(0));
+                    }
                     // Empty space in a Corral body: the desktop's background menu, as on the bare desktop
                     // (observed 2026-10-15: Windows' own desktop menu).
                     let rect = self.groups[index].rect;
@@ -2039,6 +2233,27 @@ impl App {
                     self.finish_rename(true);
                     return Some(LRESULT(0));
                 }
+                if let Some((text, dpi, body_h, scroll)) = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| {
+                    match &g.content {
+                        crate::model::GroupContent::Notes { text } => {
+                            let geo = self.group_geometry(g);
+                            Some((text.clone(), geo.dpi, geo.body.height(), g.scroll))
+                        }
+                        _ => None,
+                    }
+                }) {
+                    let content_h = super::notes::content_height_px(&text, dpi);
+                    let max_scroll = crate::geometry::to_dip((content_h - body_h).max(0), dpi);
+                    let step = if delta > 0 { -22 } else { 22 };
+                    let next = (scroll + step).clamp(0, max_scroll);
+                    if next != scroll {
+                        if let Some(g) = self.layout.groups.iter_mut().find(|g| g.id == id) {
+                            g.scroll = next;
+                        }
+                        self.rerender_group(id);
+                    }
+                    return Some(LRESULT(0));
+                }
                 if wparam.0 & MK_CONTROL != 0 || key_down(VK_CONTROL) {
                     return self.zoom_group_icons(index, delta).then_some(LRESULT(0));
                 }
@@ -2046,12 +2261,18 @@ impl App {
             }
             // A quick second click on the glyph is another glyph click, not a roll toggle.
             WM_LBUTTONDBLCLK if self.groups[index].glyph.contains(point.0, point.1) => {
-                self.glyph_press = Some(id);
+                self.begin_title_press(index, TitlePressKind::GateGlyph);
                 Some(LRESULT(0))
             }
             WM_LBUTTONDBLCLK => {
                 if on_title && self.settings.rollup_enabled && self.settings.rollup_double_click_to_toggle {
                     self.toggle_roll(id);
+                } else if self.layout.groups.iter().any(|g| g.id == id && matches!(g.content, crate::model::GroupContent::Notes { .. }))
+                    && self.groups[index].body.contains(point.0, point.1)
+                {
+                    if !self.note_hit_checkbox(id, point) {
+                        self.start_note_edit(id);
+                    }
                 } else if let Some(name) = self.item_in_group(index, point) {
                     if !self.gate_open(&name, Some(id)) { let _ = shell::open_item(&name); }
                 } else if self.portals.contains_key(&id) && self.groups[index].body.contains(point.0, point.1) {
@@ -2247,6 +2468,7 @@ impl App {
     /// Press on an edge or corner: remember the pointer and the body at the press (every step is
     /// computed from these two) and capture.
     fn begin_resize(&mut self, index: usize, point: (i32, i32), zone: EdgeZone) {
+        self.finish_note_edit(true);
         if self.profile_pending.is_some() { return; }
         let id = self.groups[index].id;
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id) else { return };
@@ -2259,6 +2481,7 @@ impl App {
         let (ox, oy) = self.origin();
         let start = geo.full_body.offset(ox, oy);
         log(&format!("resize begin id={id} zone={:#x} pointer={pointer:?} start={start:?}", zone.bits()));
+        self.drag_undo_layout = Some(self.layout_to_save().into_owned());
         self.drag = Drag::ResizeGroup { id, zone, pointer, start, moved: false };
         self.snap_lock = snap::SnapLock::default();
         self.snap_guides.clear();
@@ -2598,6 +2821,12 @@ impl App {
             self.render_group(i);
         }
         self.record_drag_edit(changed);
+        if let Some(before) = self.drag_undo_layout.take() {
+            if changed {
+                let after = self.layout_to_save().into_owned();
+                self.undo.record("Move or resize Corral", before, &after);
+            }
+        }
         self.save();
         self.arrange_loose();
         self.render_surface();
@@ -2841,6 +3070,79 @@ impl motion::TimerApi for WinTimers {
     }
     fn kill(&mut self, id: usize) {
         unsafe { let _ = KillTimer(self.0, id); }
+    }
+}
+
+/// How a message ends a press on a title button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressEnd {
+    No,
+    /// Capture loss, Esc, or a move with the button already up: nothing happens.
+    Cancel,
+    /// The button came up: the press acts if the pointer is still on its button.
+    Release,
+}
+
+/// `posted_input`: QA scripts post messages without a real button, so a button-less move means nothing.
+fn press_end(msg: u32, keys: usize, escape_held: bool, posted_input: bool) -> PressEnd {
+    let lost = msg == WM_MOUSEMOVE && keys & MK_LBUTTON == 0 && !posted_input;
+    let escape = (msg == WM_KEYDOWN && keys == VK_ESCAPE.0 as usize) || (msg == WM_MOUSEMOVE && escape_held);
+    if matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE) || lost || escape {
+        PressEnd::Cancel
+    } else if msg == WM_LBUTTONUP {
+        PressEnd::Release
+    } else {
+        PressEnd::No
+    }
+}
+
+fn press_end_now(msg: u32, keys: usize) -> PressEnd {
+    let escape_held = msg == WM_MOUSEMOVE && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
+    press_end(msg, keys, escape_held, std::env::var_os("CORRAL_QA_POSTED_INPUT").is_some())
+}
+
+/// Only release mouse capture when it is still owned by the window whose press is ending, so
+/// cancelling a stale press never steals capture from another active gesture.
+fn should_release_capture(captured_hwnd: isize, owner_hwnd: isize) -> bool {
+    captured_hwnd != 0 && captured_hwnd == owner_hwnd
+}
+
+#[cfg(test)]
+mod press_end_tests {
+    use super::*;
+
+    #[test]
+    fn a_press_that_loses_the_mouse_is_cancelled_not_left_armed() {
+        for msg in [WM_CAPTURECHANGED, WM_CANCELMODE] {
+            assert_eq!(press_end(msg, 0, false, false), PressEnd::Cancel);
+        }
+        assert_eq!(press_end(WM_MOUSEMOVE, 0, false, false), PressEnd::Cancel, "the button came up where we could not see it");
+    }
+
+    #[test]
+    fn escape_cancels_by_key_or_by_its_state_during_a_move() {
+        assert_eq!(press_end(WM_KEYDOWN, VK_ESCAPE.0 as usize, false, false), PressEnd::Cancel);
+        assert_eq!(press_end(WM_MOUSEMOVE, MK_LBUTTON, true, false), PressEnd::Cancel);
+        assert_eq!(press_end(WM_KEYDOWN, 0x41, false, false), PressEnd::No);
+    }
+
+    #[test]
+    fn only_the_button_coming_up_releases_and_a_held_move_continues() {
+        assert_eq!(press_end(WM_LBUTTONUP, 0, false, false), PressEnd::Release);
+        assert_eq!(press_end(WM_MOUSEMOVE, MK_LBUTTON, false, false), PressEnd::No);
+    }
+
+    #[test]
+    fn posted_qa_input_has_no_real_button_to_lose() {
+        assert_eq!(press_end(WM_MOUSEMOVE, 0, false, true), PressEnd::No);
+    }
+
+    #[test]
+    fn capture_is_only_released_when_owned_by_the_cancelled_window() {
+        assert!(should_release_capture(0x1234, 0x1234));
+        assert!(!should_release_capture(0, 0x1234));
+        assert!(!should_release_capture(0x5678, 0x1234));
+        assert!(!should_release_capture(0, 0));
     }
 }
 

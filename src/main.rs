@@ -12,7 +12,9 @@ mod desktop_view;
 mod dialog;
 mod dpi_transition;
 mod dragdrop;
+mod gate_filter;
 mod gate_host;
+mod look_presets;
 mod geometry;
 mod glyphs;
 mod group_paint;
@@ -36,6 +38,9 @@ mod item_facts;
 mod round_up_time;
 mod rollup;
 mod scrollbar;
+#[cfg(test)]
+mod schema_compat;
+mod search;
 mod settings;
 mod settings_ui;
 mod sort_prompt;
@@ -51,6 +56,7 @@ mod style;
 mod tabs;
 mod tint;
 mod camouflage;
+mod undo;
 mod view_state;
 mod watchdog;
 
@@ -230,7 +236,7 @@ fn parse_options(args: &[String]) -> app::Options {
     options
 }
 
-fn default_layout_path() -> std::path::PathBuf {
+pub(crate) fn default_layout_path() -> std::path::PathBuf {
     let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("Corral").join("layout.json")
 }

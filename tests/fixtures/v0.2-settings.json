@@ -1,0 +1,20 @@
+{
+  "TransparencyFactor": 35,
+  "TitleBarDarkness": 2,
+  "SquareEdges": false,
+  "TabsStyle": 3,
+  "TabsRequireConfirmation": false,
+  "SnapEnabled": true,
+  "SnapPadding": 6,
+  "SnapToDiscreteSizes": false,
+  "SwipeEnabled": true,
+  "RollupEnabled": true,
+  "RollupOnDock": true,
+  "TitleEdgeAutoAdjust": true,
+  "BackgroundBlurEnabled": true,
+  "BackgroundBlurRadius": 60,
+  "DesktopBlendCorralBackgrounds": true,
+  "CreateCorralWithMouseMode": 0,
+  "ShowHiddenCorrals": false,
+  "LayoutPreserve": 1
+}

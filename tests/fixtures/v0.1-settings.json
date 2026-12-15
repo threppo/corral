@@ -1,0 +1,14 @@
+{
+  "TransparencyFactor": 40,
+  "TitleBarDarkness": 1,
+  "SquareEdges": false,
+  "TabsStyle": 1,
+  "SnapEnabled": true,
+  "SnapPadding": 8,
+  "SwipeEnabled": true,
+  "RollupEnabled": true,
+  "RollupOnDock": true,
+  "QuickHideActive": false,
+  "UseTitlebarControlsOnAllTabs": false,
+  "TabsDimNonSelectedTabOnMouseover": 5
+}

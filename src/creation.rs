@@ -253,12 +253,14 @@ pub fn body_to_dip(body: Rect, work: Rect, dpi: u32) -> Rect {
 pub enum ChooserChoice {
     Corral,
     FolderGate,
+    Notes,
 }
 
-/// The two items, in order, as menu text with the mnemonic marked (C and F).
-pub const CHOOSER_ITEMS: [(ChooserChoice, &str); 2] = [
+/// The chooser items, in order, as menu text with mnemonics marked (C, F, N).
+pub const CHOOSER_ITEMS: [(ChooserChoice, &str); 3] = [
     (ChooserChoice::Corral, "&Create Corral here"),
     (ChooserChoice::FolderGate, "Create &Folder Gate here"),
+    (ChooserChoice::Notes, "Create &Note Corral here"),
 ];
 
 /// Distance of the chooser from the release point (creation-spec 3).
@@ -807,10 +809,11 @@ mod tests {
     }
 
     #[test]
-    fn the_chooser_has_two_items_and_flips_at_the_work_area_edges() {
-        assert_eq!(CHOOSER_ITEMS.len(), 2);
+    fn the_chooser_has_three_items_and_flips_at_the_work_area_edges() {
+        assert_eq!(CHOOSER_ITEMS.len(), 3);
         assert_eq!(CHOOSER_ITEMS[0], (ChooserChoice::Corral, "&Create Corral here"));
         assert_eq!(CHOOSER_ITEMS[1], (ChooserChoice::FolderGate, "Create &Folder Gate here"));
+        assert_eq!(CHOOSER_ITEMS[2], (ChooserChoice::Notes, "Create &Note Corral here"));
         for dpi in DPIS {
             let work = Rect::new(-1920, -100, 0, 980);
             let off = dip_to_px(CHOOSER_OFFSET_DIP, dpi);

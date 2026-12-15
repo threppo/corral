@@ -33,7 +33,14 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
 - **Sort on first run**: Corral offers once to put your icons into Programs, Files and Folders
   Corrals and add a Gate for your Downloads folder. Say no and it stays out of the way.
 - **Corrals**: movable, resizable containers that hold desktop items.
-- **Folder Gates**: a corral that shows a folder and lets you browse it without opening a window.
+- **Folder Gates**: a corral that shows a folder and lets you browse it without opening a window, with
+  optional read-only **Filter** presets (by file type and/or last 24 hours, 7 days, or 30 days).
+- **Live search & Find Anything**: press `Ctrl+F` (or choose **Find…**) inside any Corral or Gate to
+  filter it live in place. Press `Ctrl+Alt+F` anywhere on Windows — or start typing while Glance is
+  open — to search across every Corral, Gate, Range, and loose desktop icon, then press `Enter` to
+  open or `Tab` to jump straight to it.
+- **Layout Undo / Redo**: press `Ctrl+Z` / `Ctrl+Y` to undo or redo arrangement changes (moves,
+  resizes, folds, tabs, filters, icon placement, and Round-up sorts) without ever touching files on disk.
 - **Views**: every Corral and Gate shows its items as Icons, List or Details (sortable, resizable
   columns: Name, Size, Type, Date modified).
 - **Tabs**: stack several Corrals and Gates in one place and switch between them. Flat, Segmented
@@ -142,12 +149,8 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
-- With two Folder Gates on the same folder, selecting an item highlights it in both.
-- The **Use on my desktop** bar at the top of the preview is a plain white Windows menu bar, on an
-  otherwise dark window.
-- Corrals sorted in the preview keep the preview's size on the real desktop, so on a large screen
-  they start out smaller than they need to be. Resize them, or sort on the real desktop instead.
 - The release `corral.exe` is not code-signed, so Windows SmartScreen may warn before the first run.
+- UI Automation currently covers the Settings window; desktop Corrals and Gates are not yet exposed to screen readers.
 
 ## Settings and layouts
 

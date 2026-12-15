@@ -188,7 +188,12 @@ impl App {
             );
             return 0;
         }
+        let before = self.layout_to_save().into_owned();
         let moved = round_up::apply_plan(&mut self.layout, &reviewed);
+        if moved > 0 {
+            let after = self.layout_to_save().into_owned();
+            self.undo.record("Round-up sort", before, &after);
+        }
         for entry in &reviewed.entries {
             if !matches!(entry.status, PlanStatus::Unchecked(_) | PlanStatus::Manual) {
                 self.round_up_tracking.judged(&entry.item);
