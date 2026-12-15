@@ -25,7 +25,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run integration tests and wording guard
-        run: cargo test --tests --target x86_64-pc-windows-gnu
+        # Not --tests: that also runs every unit test, including the ones the next step skips.
+        run: cargo test --test '*' --target x86_64-pc-windows-gnu
 
       - name: Run unit tests (headless-safe subset)
         run: >
