@@ -153,7 +153,8 @@ and the agents logged it.
 
 ## Not covered
 
-- No continuous integration; every result above was produced on one Windows 11 machine.
+- Every result above was produced on one Windows 11 machine. Since 15 December 2026 GitHub Actions also
+  builds each push and runs the tests, except those for drag and drop, Windows shell menus and the desktop view.
 - Windows 10 has not been tested, although the code targets it.
 - Touch and pen input have never been tested.
 - The UI tests rely on test tooling kept in the private repository; the public repository contains

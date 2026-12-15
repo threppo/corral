@@ -2,8 +2,8 @@
 
 **A desktop icon organizer for Windows, built as a personal project with AI coding agents.**
 
-**Status: alpha.** The features below work and have been tested live on Windows 11, but expect
-rough edges; see [Known issues](#known-issues). Download: [v0.2.1-alpha](https://github.com/threppo/corral/releases/tag/v0.2.1-alpha).
+**Status: alpha.** Corral runs daily on one Windows 11 PC, but expect rough edges, most of all in the
+features new in v0.3; see [Known issues](#known-issues). Download: [v0.3.0-alpha](https://github.com/threppo/corral/releases/tag/v0.3.0-alpha).
 
 ![Demo: a messy desktop sorted in one click, drawing a Corral and dragging icons in, Round-up filing a new photo, browsing a Folder Gate, folding, Clear view](assets/screenshots/corral-demo.gif)
 
@@ -38,7 +38,15 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
 - **Live search & Find Anything**: press `Ctrl+F` (or choose **Find…**) inside any Corral or Gate to
   filter it live in place. Press `Ctrl+Alt+F` anywhere on Windows — or start typing while Glance is
   open — to search across every Corral, Gate, Range, and loose desktop icon, then press `Enter` to
-  open or `Tab` to jump straight to it.
+  open or `Tab` to jump straight to it. Type `>` first to run a command instead, such as starting a
+  note, applying a Look preset or opening Settings.
+- **Quick Look**: select an item and press `Space` to preview it without opening it. Images, text
+  files and folders show their contents; other files show their details.
+- **Notes**: a Corral for text and checklists. Tick tasks with a click, add one with **+ Add task**,
+  and press `Enter` while editing a checklist to start the next. Create a note with **New Note
+  Corral** in the desktop or notification-area menu.
+- **Pin to top**: press `Ctrl+P` on an item to keep it first in its Corral or Gate, however the
+  rest is sorted.
 - **Layout Undo / Redo**: press `Ctrl+Z` / `Ctrl+Y` to undo or redo arrangement changes (moves,
   resizes, folds, tabs, filters, icon placement, and Round-up sorts) without ever touching files on disk.
 - **Views**: every Corral and Gate shows its items as Icons, List or Details (sortable, resizable
@@ -47,7 +55,12 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
   and Rounded give each tab its own full-width title bar with its own menu, close and Up buttons;
   Menu only lists the tabs from an arrow on the title. Single Corrals follow the same style, so
   they match. Pick a style in Settings or from a tab set's menu under Tabs > Tab style.
-- **Camouflage**: icons take on the colours of the wallpaper behind them, for a quieter desktop.
+- **Look presets**: change the whole look in one click with Frosted Dark, Clear Minimal, Adaptive
+  Glass, Quiet Fade or High Legibility, and revert if you don't like it.
+- **Title icons and item counts**: give a Corral a small symbol next to its name, and show how many
+  items or tasks each one holds.
+- **Camouflage**: icons blend into the wallpaper, for a quieter desktop. **Adaptive glass** tints them
+  with the colours behind them; **Quiet fade** keeps their own colours but softer.
 - **Round-up**: rules that send new desktop items to the right corral, with a preview before sorting.
 - **Saved desk setups**: corral placements remembered per monitor setup and restored when it returns.
   Without them, a Corral moved to fit a smaller screen goes back when the bigger one returns.
@@ -135,7 +148,7 @@ environment variable, and otherwise uses `cargo` from your `PATH`.
 
 ## Running
 
-Download `corral.exe` from the [v0.2.1-alpha release](https://github.com/threppo/corral/releases/tag/v0.2.1-alpha)
+Download `corral.exe` from the [v0.3.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.3.0-alpha)
 and run it. There is nothing to install.
 
 1. It opens in a preview window showing your own desktop items, and your real desktop stays as it
@@ -149,6 +162,12 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
+- Search, Gate filters, Undo, Quick Look, Notes, pinned items, Look presets and the Camouflage styles are
+  new in v0.3. They have automated tests but have not had a full live test pass yet.
+- **Revert last preset** is remembered separately by the Settings window and by the desktop menus, so
+  revert a Look preset from the same place you applied it.
+- Versions before v0.3 can't read a layout that contains a Note. Keep a copy of the `Corral` settings
+  folder if you might go back.
 - The release `corral.exe` is not code-signed, so Windows SmartScreen may warn before the first run.
 - UI Automation currently covers the Settings window; desktop Corrals and Gates are not yet exposed to screen readers.
 
