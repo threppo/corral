@@ -207,6 +207,7 @@ impl App {
         }
         self.title_hover.retain(|id, level| *level > 0.0 || Some(*id) == hot);
         for id in changed {
+            if self.fold_paints(id) { continue; }
             if let Some(i) = self.groups.iter().position(|g| g.id == id) {
                 self.render_group(i);
             }

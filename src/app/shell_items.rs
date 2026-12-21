@@ -84,13 +84,13 @@ fn clipboard_has_files() -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct RasterKey {
+pub(super) struct RasterKey {
     dpi: u32,
-    icon: crate::icon_overlay::CacheKey,
+    pub(super) icon: crate::icon_overlay::CacheKey,
 }
 
 impl RasterKey {
-    fn new(name: &str, dpi: u32, size: u32, policy: crate::icon_overlay::Policy) -> Self {
+    pub(super) fn new(name: &str, dpi: u32, size: u32, policy: crate::icon_overlay::Policy) -> Self {
         Self { dpi, icon: crate::icon_overlay::CacheKey::new(name, size, policy) }
     }
 }
@@ -98,14 +98,34 @@ impl RasterKey {
 /// UI-thread cache of owned pixel buffers, scoped to Corral's surface.
 /// No HWND/COM/image-list resource is retained. A failed request is cached too,
 /// so a repaint/drag cannot retry a failing Shell extension on every frame.
+/// Painting never waits for the Shell: it draws what is here, and `icon_loader` fetches the rest.
 struct RasterCache<T> {
     owner: isize,
-    entries: HashMap<RasterKey, Option<Rc<T>>>,
+    entries: HashMap<RasterKey, Entry<T>>,
     demand_fingerprint: Option<u64>,
+    /// Counts the desktop re-reads. An entry from an earlier one is still drawn while it is fetched again.
+    epoch: u64,
+    pending: HashMap<RasterKey, Pending>,
+    /// Pictures of another size or arrow choice, by item name, drawn until the wanted one arrives.
+    stand_ins: HashMap<String, Rc<T>>,
+}
+
+struct Entry<T> {
+    picture: Option<Rc<T>>,
+    epoch: u64,
+}
+
+/// A request on its way. `groups` painted without the picture and are painted again when it arrives.
+#[derive(Default)]
+struct Pending {
+    urgent: bool,
+    groups: Vec<u64>,
 }
 
 impl<T> RasterCache<T> {
-    fn new() -> Self { Self { owner: 0, entries: HashMap::new(), demand_fingerprint: None } }
+    fn new() -> Self {
+        Self { owner: 0, entries: HashMap::new(), demand_fingerprint: None, epoch: 0, pending: HashMap::new(), stand_ins: HashMap::new() }
+    }
 
     fn demand_current(&self, owner: isize, fingerprint: u64) -> bool {
         self.owner == owner && self.demand_fingerprint == Some(fingerprint)
@@ -113,13 +133,68 @@ impl<T> RasterCache<T> {
 
     fn retain(&mut self, owner: isize, wanted: &HashSet<RasterKey>) {
         if self.owner != owner { self.reset(owner); }
-        self.entries.retain(|key, _| wanted.contains(key));
+        let missing: HashSet<&str> = wanted.iter().filter(|key| !self.entries.contains_key(key)).map(|key| key.icon.name.as_str()).collect();
+        self.stand_ins.retain(|name, _| missing.contains(name.as_str()));
+        let stand_ins = &mut self.stand_ins;
+        self.entries.retain(|key, entry| {
+            let keep = wanted.contains(key);
+            if !keep && missing.contains(key.icon.name.as_str()) {
+                if let Some(picture) = entry.picture.take() { stand_ins.insert(key.icon.name.clone(), picture); }
+            }
+            keep
+        });
+        self.pending.retain(|key, _| wanted.contains(key));
     }
 
     fn reset(&mut self, owner: isize) {
         self.owner = owner;
         self.entries.clear();
+        self.stand_ins.clear();
+        self.expire(owner);
+    }
+
+    /// The items were read again: every picture may have changed, but stays on screen until its new one is here.
+    fn expire(&mut self, owner: isize) {
+        if self.owner != owner { self.reset(owner); return; }
+        self.epoch += 1;
+        self.pending.clear();
         self.demand_fingerprint = None;
+    }
+
+    /// The picture to draw now for `group`, and whether to fetch it.
+    fn paint(&mut self, key: &RasterKey, group: u64) -> (Option<Rc<T>>, bool) {
+        let entry = self.entries.get(key);
+        if let Some(entry) = entry.filter(|e| e.epoch == self.epoch) { return (entry.picture.clone(), false); }
+        let shown = match entry {
+            Some(entry) => entry.picture.clone(),
+            None => self.stand_ins.get(&key.icon.name).cloned(),
+        };
+        let pending = self.pending.entry(key.clone()).or_default();
+        if !pending.groups.contains(&group) { pending.groups.push(group); }
+        (shown, !std::mem::replace(&mut pending.urgent, true))
+    }
+
+    /// Whether to fetch `key` before it is first painted.
+    fn fetch_ahead(&mut self, key: &RasterKey) -> bool {
+        if self.entries.contains_key(key) || self.pending.contains_key(key) { return false; }
+        self.pending.insert(key.clone(), Pending::default());
+        true
+    }
+
+    /// Store an answer; the groups to paint again. An answer nobody waits for any more is dropped.
+    fn arrived(&mut self, key: RasterKey, epoch: u64, picture: Option<Rc<T>>, same: impl Fn(&T, &T) -> bool) -> Vec<u64> {
+        if epoch != self.epoch { return Vec::new(); }
+        let Some(pending) = self.pending.remove(&key) else { return Vec::new() };
+        let old = self.entries.remove(&key).and_then(|e| e.picture);
+        let changed = match (&old, &picture) {
+            (_, None) => false,
+            (Some(old), Some(new)) => !same(old, new),
+            (None, Some(_)) => true,
+        };
+        // A failed refresh keeps the last good picture.
+        self.entries.insert(key, Entry { picture: picture.or(old), epoch });
+        if self.pending.is_empty() { self.stand_ins.clear(); }
+        if changed { pending.groups } else { Vec::new() }
     }
 }
 
@@ -159,13 +234,14 @@ thread_local! {
     static GROUP_RASTERS: RefCell<RasterCache<shell::IconBitmap>> = RefCell::new(RasterCache::new());
 }
 
-fn cached_group_raster(key: RasterKey, request: impl FnOnce() -> Option<shell::IconBitmap>) -> Option<Rc<shell::IconBitmap>> {
-    let cached = GROUP_RASTERS.with(|cache| cache.borrow().entries.get(&key).cloned());
-    if let Some(bitmap) = cached { return bitmap; }
-    // Do not hold a RefCell borrow across Shell COM calls (which may pump messages).
-    let bitmap = request().map(Rc::new);
-    GROUP_RASTERS.with(|cache| { cache.borrow_mut().entries.insert(key, bitmap.clone()); });
-    bitmap
+/// Icons of each Corral or Gate fetched before they are first painted, so that an unfold, a tab or another Range
+/// has them ready. A limit, because a Gate can show a folder with many thousands of files.
+const FETCH_AHEAD: usize = 120;
+/// Applies icons whose message came while the application was busy (an open menu).
+pub(super) const TIMER_ICONS: usize = 0x5401;
+
+fn same_pixels(a: &shell::IconBitmap, b: &shell::IconBitmap) -> bool {
+    (a.width, a.height) == (b.width, b.height) && a.bgra_premultiplied == b.bgra_premultiplied
 }
 
 impl App {
@@ -253,7 +329,8 @@ impl App {
         self.load_details();
         for id in gates { self.gate_items(id, desktop.clone()); }
         self.index_gate_items();
-        GROUP_RASTERS.with(|cache| cache.borrow_mut().reset(self.surface_hwnd.0 as isize));
+        GROUP_RASTERS.with(|cache| cache.borrow_mut().expire(self.surface_hwnd.0 as isize));
+        super::icon_loader::keep_jobs(|_| false);
         self.refresh_icon_metrics();
         let present = |key: &Option<super::selection::ItemKey>| {
             key.as_ref().is_some_and(|k| self.items.iter().any(|i| k.matches(i.gate, &i.shell.parsing_name)))
@@ -289,6 +366,7 @@ impl App {
     /// Demand includes inactive tabs/Ranges and current Gate listings.
     /// Dropping the last member/group at a DPI releases those buffers.
     /// This never enumerates the Shell or runs rules/file-transfer operations.
+    /// Icons nothing has painted yet are fetched in the background, the first ones of each group.
     pub(super) fn retain_group_icon_rasters(&self) {
         let owner = self.surface_hwnd.0 as isize;
         let fingerprint = raster_demand_fingerprint(self.layout.groups.iter().map(|group| {
@@ -296,24 +374,59 @@ impl App {
             (group.id, dpi, self.group_icon_px_of(group.id, dpi), self.icon_policy_of(group.id), &group.content)
         }), self.items.iter().map(|item| (item.shell.parsing_name.as_str(), item.gate)));
         if GROUP_RASTERS.with(|cache| cache.borrow().demand_current(owner, fingerprint)) { return; }
-        let wanted: HashSet<_> = self.layout.groups.iter().flat_map(|group| {
+        let mut wanted = HashSet::new();
+        let mut ahead = Vec::new();
+        for group in &self.layout.groups {
             let policy = self.icon_policy_of(group.id);
             let dpi = self.group_metrics_dpi(group.id);
             let size = self.group_icon_px_of(group.id, dpi);
-            self.group_members(group).into_iter().map(move |item| RasterKey::new(&item.shell.parsing_name, dpi, size, policy))
-        }).collect();
-        GROUP_RASTERS.with(|cache| {
+            for (slot, item) in self.group_members(group).into_iter().enumerate() {
+                let key = RasterKey::new(&item.shell.parsing_name, dpi, size, policy);
+                if slot < FETCH_AHEAD { ahead.push((key.clone(), item)); }
+                wanted.insert(key);
+            }
+        }
+        super::icon_loader::keep_jobs(|key| wanted.contains(key));
+        let epoch = GROUP_RASTERS.with(|cache| {
             let mut cache = cache.borrow_mut();
             cache.retain(owner, &wanted);
             cache.demand_fingerprint = Some(fingerprint);
+            ahead.retain(|(key, _)| cache.fetch_ahead(key));
+            cache.epoch
         });
+        for (key, item) in ahead {
+            super::icon_loader::request(self.message_window, super::icon_loader::Job { key, item: item.shell.clone(), epoch }, false);
+        }
     }
 
+    /// Icons fetched in the background are here: keep them and paint the groups that miss them.
+    pub(super) fn icons_ready(&mut self) {
+        unsafe { let _ = KillTimer(self.message_window, TIMER_ICONS); }
+        let mut groups: Vec<u64> = GROUP_RASTERS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            super::icon_loader::take().into_iter()
+                .flat_map(|done| cache.arrived(done.key, done.epoch, done.bitmap.map(Rc::new), same_pixels)).collect()
+        });
+        groups.sort_unstable();
+        groups.dedup();
+        for id in groups {
+            if self.fold_paints(id) { continue; }
+            if let Some(index) = self.groups.iter().position(|g| g.id == id) { self.render_group(index); }
+        }
+    }
+
+    /// The cached icon, or none yet: a missing or outdated one is fetched in the background and painted later.
     pub(super) fn group_icon_bitmap(&self, item: &Item, dpi: u32, group_id: u64) -> Option<Rc<shell::IconBitmap>> {
         let size = self.group_icon_px_of(group_id, dpi);
         let policy = self.icon_policy_of(group_id);
         let key = RasterKey::new(&item.shell.parsing_name, dpi, size, policy);
-        cached_group_raster(key, || shell::icon_for_policy(&item.shell, size, policy).ok())
+        let (picture, fetch, epoch) = GROUP_RASTERS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let (picture, fetch) = cache.paint(&key, group_id);
+            (picture, fetch, cache.epoch)
+        });
+        if fetch { super::icon_loader::request(self.message_window, super::icon_loader::Job { key, item: item.shell.clone(), epoch }, true); }
+        picture
     }
 
     /// Show a shell item menu; "rename" is not delegated to the shell (Corral renders items).
@@ -1105,7 +1218,7 @@ mod raster_tests {
         let dropped = Rc::new(Cell::new(0));
         let mut cache = RasterCache::new();
         cache.owner = 1;
-        for dpi in [96, 144, 240] { cache.entries.insert(key(dpi), Some(Rc::new(Pixels(dropped.clone())))); }
+        for dpi in [96, 144, 240] { cache.entries.insert(key(dpi), Entry { picture: Some(Rc::new(Pixels(dropped.clone()))), epoch: 0 }); }
         // Two groups demanding the same DPI/item collapse to one key.
         cache.retain(1, &[key(96), key(240), key(240)].into_iter().collect());
         assert_eq!((cache.entries.len(), dropped.get()), (2, 1));
@@ -1116,35 +1229,71 @@ mod raster_tests {
     }
 
     #[test]
-    fn mixed_dpi_raster_repaint_reuses_pixels_and_caches_failures_until_reload() {
-        GROUP_RASTERS.with(|cache| cache.borrow_mut().reset(1));
-        let calls = Cell::new(0);
-        let request = || {
-            calls.set(calls.get() + 1);
-            Some(shell::IconBitmap { width: 32, height: 32, bgra_premultiplied: vec![0; 32 * 32 * 4], cache_key: None })
-        };
-        let first = cached_group_raster(key(96), request).unwrap();
-        for _ in 0..100 { assert!(Rc::ptr_eq(&first, &cached_group_raster(key(96), request).unwrap())); }
-        assert_eq!(calls.get(), 1);
-        let failure = || { calls.set(calls.get() + 1); None };
-        assert!(cached_group_raster(key(240), failure).is_none());
-        assert!(cached_group_raster(key(240), failure).is_none());
-        assert_eq!(calls.get(), 2);
-        GROUP_RASTERS.with(|cache| cache.borrow_mut().reset(1));
-        assert!(cached_group_raster(key(240), failure).is_none());
-        assert_eq!(calls.get(), 3);
-        GROUP_RASTERS.with(|cache| cache.borrow_mut().reset(0));
+    fn painting_asks_once_and_a_failed_icon_waits_for_the_next_reload() {
+        let mut cache = RasterCache::<u32>::new();
+        let same = |a: &u32, b: &u32| a == b;
+        cache.reset(1);
+        // Two groups paint the same missing icon: one request, both painted again.
+        assert_eq!(cache.paint(&key(96), 1), (None, true));
+        for _ in 0..100 { assert_eq!(cache.paint(&key(96), 2), (None, false)); }
+        assert_eq!(cache.arrived(key(96), cache.epoch, Some(Rc::new(5)), same), [1, 2]);
+        assert_eq!(cache.paint(&key(96), 1), (Some(Rc::new(5)), false));
+        assert_eq!(cache.paint(&key(240), 1), (None, true));
+        assert!(cache.arrived(key(240), cache.epoch, None, same).is_empty());
+        assert_eq!(cache.paint(&key(240), 1), (None, false));
+        cache.expire(1);
+        assert_eq!(cache.paint(&key(240), 1), (None, true));
+    }
+
+    #[test]
+    fn a_reload_keeps_the_old_icon_on_screen_and_repaints_only_a_changed_one() {
+        let mut cache = RasterCache::<u32>::new();
+        let same = |a: &u32, b: &u32| a == b;
+        cache.reset(1);
+        let first = cache.epoch;
+        cache.paint(&key(96), 1);
+        cache.arrived(key(96), first, Some(Rc::new(5)), same);
+        for (answer, repaint, shown) in [(Some(5), vec![], 5), (Some(6), vec![1], 6), (None, vec![], 6)] {
+            cache.expire(1);
+            assert!(!cache.fetch_ahead(&key(96)), "an old picture is only refreshed when it is painted");
+            let (picture, fetch) = cache.paint(&key(96), 1);
+            assert!(picture.is_some() && fetch);
+            // An answer from before the reload is dropped.
+            assert!(cache.arrived(key(96), first, Some(Rc::new(99)), same).is_empty());
+            assert_eq!(cache.arrived(key(96), cache.epoch, answer.map(Rc::new), same), repaint);
+            assert_eq!(cache.paint(&key(96), 1), (Some(Rc::new(shown)), false));
+        }
+    }
+
+    #[test]
+    fn an_icon_fetched_ahead_is_asked_for_again_when_painted_and_dropped_when_unwanted() {
+        let mut cache = RasterCache::<u32>::new();
+        let same = |a: &u32, b: &u32| a == b;
+        cache.reset(1);
+        assert!(cache.fetch_ahead(&key(96)) && !cache.fetch_ahead(&key(96)));
+        // Painted before it arrived: once more, now ahead of the others.
+        assert_eq!(cache.paint(&key(96), 3), (None, true));
+        assert_eq!(cache.paint(&key(96), 3), (None, false));
+        assert_eq!(cache.arrived(key(96), cache.epoch, Some(Rc::new(1)), same), [3]);
+        assert!(cache.fetch_ahead(&key(240)));
+        cache.retain(1, &[key(96)].into_iter().collect());
+        assert!(cache.arrived(key(240), cache.epoch, Some(Rc::new(2)), same).is_empty());
+        assert!(!cache.entries.contains_key(&key(240)));
     }
 
     #[test]
     fn mixed_dpi_raster_new_app_or_changed_size_policy_discards_old_identities() {
         let mut cache = RasterCache::<()>::new();
         cache.owner = 1;
-        cache.entries.insert(key(96), Some(Rc::new(())));
+        cache.entries.insert(key(96), Entry { picture: Some(Rc::new(())), epoch: 0 });
         let changed = RasterKey::new("QA.lnk", 96, 48, crate::icon_overlay::Policy(0));
-        cache.retain(1, &[changed].into_iter().collect());
+        cache.retain(1, &[changed.clone()].into_iter().collect());
         assert!(cache.entries.is_empty());
-        cache.entries.insert(key(96), None);
+        // The old size is drawn until the new one is here, then forgotten.
+        assert_eq!(cache.paint(&changed, 7), (Some(Rc::new(())), true));
+        assert_eq!(cache.arrived(changed.clone(), cache.epoch, Some(Rc::new(())), |_, _| true), [7]);
+        assert!(cache.stand_ins.is_empty() && !cache.paint(&changed, 7).1);
+        cache.entries.insert(key(96), Entry { picture: None, epoch: 0 });
         cache.retain(2, &[key(96)].into_iter().collect());
         assert_eq!(cache.owner, 2);
         assert!(cache.entries.is_empty());

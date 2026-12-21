@@ -408,7 +408,8 @@ impl App {
     fn draw_group_cell_fx(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), dpi: u32, group_id: u64, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         let bitmap = self.group_icon_bitmap(item, dpi, group_id);
         let icon = self.group_icon_px_of(group_id, dpi) as f32;
-        self.draw_cell_raster(ctx, item, x, y, cell, dpi, icon, bitmap.as_deref(), fx)?;
+        // Until the right size is here, a Corral item is drawn from the picture the desktop loaded.
+        self.draw_cell_raster(ctx, item, x, y, cell, dpi, icon, bitmap.as_deref().or(item.icon.as_ref()), fx)?;
         if self.layout.groups.iter().find(|g| g.id == group_id).is_some_and(|g| g.is_pinned(&item.shell.parsing_name)) {
             let left = x + (cell.0 as f32 - icon) / 2.0;
             let top = y + 4.0 * dpi as f32 / 96.0;
@@ -489,7 +490,8 @@ impl App {
 
     pub(super) fn draw_list_slot(&self, ctx: &crate::render::Ctx, item: &Item, slot: super::metrics::Slot, dpi: u32, group_id: u64, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         let rect = |r: Rect| RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
-        if let Some(bitmap) = self.group_icon_bitmap(item, dpi, group_id) {
+        let bitmap = self.group_icon_bitmap(item, dpi, group_id);
+        if let Some(bitmap) = bitmap.as_deref().or(item.icon.as_ref()) {
             match fx.filter(|f| f.effects.icons > 0.0) {
                 Some(f) => {
                     let cx = (slot.icon.left + slot.icon.right) as f32 * 0.5;
@@ -536,14 +538,28 @@ impl App {
         ctx.draw_label(&item.shell.display_name,label_rect,&text_style,lines).map(|_| ())
     }
 
+    /// Where the Corral is; its open size while it folds or unfolds.
+    fn fold_area(&self, id: u64, geo: &GroupGeometry) -> Rect {
+        let (now, full) = (geo.union, geo.full_body);
+        if !self.fold_paints(id) { return now; }
+        Rect::new(now.left.min(full.left), now.top.min(full.top), now.right.max(full.right), now.bottom.max(full.bottom))
+    }
+
+    /// A running fold paints this Corral on every frame, the last one included: other animations and finished
+    /// background work leave the painting to it, or each frame would be painted twice.
+    pub(super) fn fold_paints(&self, id: u64) -> bool { self.roll_tween.contains_key(&id) }
+
     /// Resolve per Corral from camouflage-spec 5.3, before any pixel source is drawn.
     pub(super) fn group_effects(&self, group: &model::Group) -> camouflage::Effects {
         let geo=self.group_geometry(group);
         let origin=self.to_screen((geo.union.left,geo.union.top));
         let mut pointer=POINT::default();
+        // A running fold samples the open size throughout: another size on every frame would sample the wallpaper,
+        // recolour the icons and ask for one more paint each time.
+        let area=self.fold_area(group.id,&geo).offset(origin.0-geo.union.left,origin.1-geo.union.top);
         let hovered=unsafe {GetCursorPos(&mut pointer)}.is_ok() && pointer.x>=origin.0 && pointer.x<origin.0+geo.union.width() && pointer.y>=origin.1 && pointer.y<origin.1+geo.union.height();
         camouflage::resolve(&self.settings,group,camouflage::sampling_region(
-            [origin.0,origin.1,origin.0+geo.union.width(),origin.1+geo.union.height()],
+            [area.left,area.top,area.right,area.bottom],
             &self.monitors.iter().map(|m|[m.bounds.left,m.bounds.top,m.bounds.right,m.bounds.bottom]).collect::<Vec<_>>()),
             hovered,
             self.drag.interaction(group.id)!=Interaction::Rest||self.preview_camouflage_moving,
@@ -950,7 +966,8 @@ impl App {
         // Camouflage: body, strip and scrollbar colours were mapped above; icons reuse the Corral's
         // frozen/settled 4x4 wallpaper grid by relative position so drag, resize, and scroll stay cached.
         let origin = self.to_screen((union.left, union.top));
-        let cell_fx = Some(CellFx { effects: fx, origin, group_size: Some((w, h)), backdrop: None });
+        let sampled = self.fold_area(group.id, &geo);
+        let cell_fx = Some(CellFx { effects: fx, origin, group_size: Some((sampled.width().max(1), sampled.height().max(1))), backdrop: None });
         let mut result = surface.draw(|ctx| {
             ctx.clear(Rgba::TRANSPARENT);
             group_paint::paint_fills(&mut group_paint::CtxSink(ctx), &paint)

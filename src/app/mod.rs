@@ -8,6 +8,7 @@ mod covered_icons;
 mod group_menu;
 mod group_search;
 mod hosting;
+mod icon_loader;
 mod input;
 mod item_drag;
 mod layout_startup;
@@ -1074,6 +1075,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         portals::defer_gate_message(hwnd, msg, lparam);
         return LRESULT(0);
     }
+    // The same for finished icons, which wait in the loader: a timer on this window tries again.
+    if handled.is_none() && msg == icon_loader::WM_ICONS_READY && APP.with(|cell| cell.try_borrow_mut().is_err()) {
+        unsafe { let _ = SetTimer(hwnd, shell_items::TIMER_ICONS, 50, None); }
+        return LRESULT(0);
+    }
     style_glue::post_pending(true);
     run_pending_ole_drag();
     match handled {
@@ -1791,7 +1797,11 @@ impl App {
 
         if msg==crate::camouflage::runtime::WM_READY && hwnd==self.message_window {
             // camouflage-spec 4: lparam names the one Corral whose palette or fade moved; 0 = all.
-            match lparam.0 as u64 { 0 => self.rerender_camouflage(), id => self.rerender_group(id) }
+            match lparam.0 as u64 { 0 => self.rerender_camouflage(), id if self.fold_paints(id) => {} id => self.rerender_group(id) }
+            return Some(LRESULT(0));
+        }
+        if hwnd == self.message_window && (msg == icon_loader::WM_ICONS_READY || msg == WM_TIMER && wparam.0 == shell_items::TIMER_ICONS) {
+            self.icons_ready();
             return Some(LRESULT(0));
         }
         if msg == quick_look::WM_READY && hwnd == self.message_window {
@@ -2171,7 +2181,8 @@ impl App {
                 for id in ids {
                     if crate::camouflage::runtime::is_loose_fade_id(id) {
                         surface_dirty = true;
-                    } else {
+                    } else if !self.fold_paints(id) && !self.title_hover.get(&id).is_some_and(|level| *level > 0.0 && *level < 250.0) {
+                        // A title fading in or out paints its own frames too.
                         self.rerender_group(id);
                     }
                 }
