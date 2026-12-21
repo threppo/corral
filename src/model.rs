@@ -356,6 +356,13 @@ pub struct GroupStyle {
 }
 
 impl Group {
+    /// Put the Corral on one Range, also when it was shown on all of them. False = it was there already.
+    pub fn move_to_range(&mut self, number: i32) -> bool {
+        if !self.all_pages && self.swipe_index == number { return false; }
+        self.all_pages = false;
+        self.swipe_index = number;
+        true
+    }
     pub fn dock_edge(&self) -> Option<crate::rollup::DockEdge> {
         if self.dock_top { Some(crate::rollup::DockEdge::Top) }
         else if self.dock_bottom { Some(crate::rollup::DockEdge::Bottom) }
@@ -478,6 +485,9 @@ pub struct Layout {
     /// Lower-case parsing names; the current page is runtime-only and never belongs in a layout.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub icon_pages: std::collections::BTreeMap<String, i32>,
+    /// Names of Ranges (named-ranges-spec 2). Part of the arrangement: undo restores them with the numbers.
+    #[serde(default, deserialize_with = "crate::range_names::lenient", skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<crate::range_names::NamedRange>,
     /// Folder Gate preferences (folder-gate-views-spec 7), shared by folder key.
     #[serde(default, skip_serializing_if = "crate::view_state::ViewStates::is_empty")]
     pub view_states: crate::view_state::ViewStates,
@@ -527,6 +537,7 @@ impl Layout {
             groups: Vec::new(),
             loose: Default::default(),
             icon_pages: Default::default(),
+            ranges: Default::default(),
             view_states: Default::default(),
             view_unparsed: Default::default(),
             seen: Default::default(),
@@ -650,6 +661,17 @@ impl Layout {
 
     pub fn loose_position(&self, item: &str) -> Option<&LoosePosition> {
         self.loose.get(&item.to_lowercase())
+    }
+
+    pub fn range_name(&self, number: i32) -> Option<&str> { crate::range_names::name_of(&self.ranges, number) }
+    /// The Range's name, or "Range 2" when it has none.
+    pub fn range_label(&self, number: i32) -> String { crate::range_names::label(&self.ranges, number) }
+
+    /// Ranges the stored layout uses. The desktop can show one more: a Range just added and still empty.
+    pub fn range_count(&self) -> i32 {
+        self.groups.iter().filter(|g| !g.all_pages).map(|g| g.swipe_index)
+            .chain(self.icon_pages.values().copied()).chain(self.ranges.iter().map(|r| r.number))
+            .max().map_or(1, |m| m.saturating_add(1).max(1))
     }
 
     /// Loose icon page. Grouped icons follow their group's `swipe_index` instead.

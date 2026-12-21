@@ -675,6 +675,7 @@ impl App {
                 append_entries(view_menu, &view_menu_entries(&view));
                 let _ = AppendMenuW(menu, MF_POPUP, view_menu.0 as usize, w!("&View"));
             }
+            self.append_move_to_range_menu(menu, id);
             if !matches!(group.content, GroupContent::Notes { .. }) {
                 if let Ok(sort) = CreatePopupMenu() {
                     let _ = AppendMenuW(sort, MF_STRING, BASE + SORT_NONE as usize, w!("None"));
@@ -714,7 +715,7 @@ impl App {
         log(&format!("group {id}: title menu choice {choice:#x}"));
         if self.column_command(id, choice as u32) { return; }
         if self.tab_menu_command(id, choice, &tab_members) { return }
-        if self.handle_look_and_title_command(id, choice) { return }
+        if self.handle_look_and_title_command(id, choice) || self.move_to_range_command(id, choice) { return }
         match choice {
             RENAME_ID => self.begin_naming(id),
             FIND_ID => self.open_group_search(id),

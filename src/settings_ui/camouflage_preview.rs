@@ -813,11 +813,17 @@ fn render(
             group_paint::paint_fills(&mut group_paint::CtxSink(ctx), &paint)
         })?;
 
-        if tint::blur_gate(settings.background_blur_enabled,settings.background_blur_radius).is_some() && paint.high_contrast.is_none() {
+        let blur = tint::blur_gate(settings.background_blur_enabled,settings.background_blur_radius).is_some();
+        let finish = settings.finish();
+        if (blur || finish != crate::finish::Finish::Flat) && paint.high_contrast.is_none() {
             let mut mask=Surface::new(w,h)?;
             let radius = paint.radius();
             mask.draw(|ctx| {ctx.clear(Rgba::TRANSPARENT);ctx.fill_corner_shape(RectF::new(x,top,x+fw,bottom),[radius;4],Rgba::new(255,255,255,255))})?;
-            tint::composite_backdrop_from(body.pixels_mut(),mask.pixels(),w as usize,h as usize,(0,0),255,1.0,&sampled);
+            let shapes = group_paint::finish_shapes(&paint);
+            if blur { tint::composite_backdrop_from(body.pixels_mut(),mask.pixels(),w as usize,h as usize,(0,0),255,finish.lens(&shapes, dpi, paint.text_rgb()).as_ref(),&sampled); }
+            finish.paint_light(body.pixels_mut(), mask.pixels(), w as usize, h as usize, &crate::finish::Light {
+                shapes: &shapes, dpi, fade: 255, accents: crate::finish::accents(&camouflage::coarse_grid_4x4(&camouflage::sample_rect(&sampled, rect, 32))), ink: paint.text_rgb(),
+            });
         }
         let mut icons=Surface::new(w,h)?;
         icons.draw(|ctx| {
@@ -917,7 +923,7 @@ pub(super) fn draw_rect(
             settings.square_edges,
             settings.desktop_blend_icon_opacity,
             w,
-            (settings.desktop_blend_corral_backgrounds,settings.desktop_blend_uses_tint_icons_color,settings.desktop_blend_style.clone(),settings.desktop_tint_icons,settings.desktop_tint_icons_color,settings.desktop_tint_icons_color_source.clone(),settings.text_color_auto)
+            (settings.desktop_blend_corral_backgrounds,settings.desktop_blend_uses_tint_icons_color,settings.desktop_blend_style.clone(),settings.surface_finish.clone(),settings.desktop_tint_icons,settings.desktop_tint_icons_color,settings.desktop_tint_icons_color_source.clone(),settings.text_color_auto)
         );
         if !preview
             .raster

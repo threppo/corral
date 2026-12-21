@@ -83,6 +83,7 @@ pub(super) fn receive(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     if lparam.0 == 0 { return LRESULT(0); }
     let data = unsafe { std::ptr::read_unaligned(lparam.0 as *const COPYDATASTRUCT) };
     if data.dwData == style_request::RELOAD_MAGIC { return receive_reload(hwnd, &data); }
+    if data.dwData == style_request::RANGE_KEYS_MAGIC { return receive_range_keys(hwnd, &data); }
     if data.dwData != style_request::LIVE_MAGIC { return LRESULT(0); }
     if data.cbData == 0 || data.cbData as usize > style_request::LIVE_MAX_BYTES || data.lpData.is_null() { return LRESULT(2); }
     let bytes = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
@@ -100,6 +101,14 @@ pub(super) fn receive(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     });
     post_pending(true);
     result
+}
+/// Which Range shortcuts another program holds: bit 0 = answered, the mask above it.
+fn receive_range_keys(hwnd: HWND, data: &windows::Win32::System::DataExchange::COPYDATASTRUCT) -> LRESULT {
+    if data.cbData == 0 || data.cbData as usize > style_request::RELOAD_MAX_BYTES * 4 || data.lpData.is_null() { return LRESULT(0); }
+    let bytes = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
+    let Ok(r) = style_request::ReloadRequest::decode(style_request::RELOAD_MAGIC, bytes) else { return LRESULT(0) };
+    let mine = INBOX.with(|cell| { let i = cell.borrow(); i.hwnd == hwnd.0 as isize && style_request::same_layout(&r.layout_path, &i.path) });
+    if mine { LRESULT((super::range_keys::blocked() as isize) << 1 | 1) } else { LRESULT(0) }
 }
 fn receive_reload(hwnd: HWND, data: &windows::Win32::System::DataExchange::COPYDATASTRUCT) -> LRESULT {
     if data.cbData == 0 || data.cbData as usize > style_request::RELOAD_MAX_BYTES * 4 || data.lpData.is_null() { return LRESULT(2); }

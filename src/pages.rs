@@ -755,10 +755,10 @@ pub fn lift_negatives(numbers: &[i32]) -> Option<i32> {
 
 /// Ranges to delete from the numbers of everything that lives on a Range: unpinned Corrals, loose icons of the
 /// desktop, and the stored rows of icons that are not listed right now (hand-over, partial reads, hidden
-/// files). Stored rows keep their Range alive.
-pub fn removals(count: i32, current: i32, groups: &[i32], icons_present: &[i32], icons_stored: &[i32]) -> Vec<i32> {
+/// files). Stored rows keep their Range alive, and so does a name (`named`, named-ranges-spec 2).
+pub fn removals(count: i32, current: i32, groups: &[i32], icons_present: &[i32], icons_stored: &[i32], named: &[i32]) -> Vec<i32> {
     let numbers = groups.iter().chain(icons_present).chain(icons_stored).copied();
-    plan_prune(&occupancy(count, numbers), current, &[])
+    plan_prune(&occupancy(count, numbers), current, named)
 }
 
 // ---- the transition (motion-sorting-spec 5) ------------------------------------------------------
@@ -1511,10 +1511,11 @@ mod tests {
     #[test]
     fn a_stored_row_of_an_absent_item_keeps_its_range_and_blocks_pruning() {
         // Corral on 0, listed icon on 0, and a stored row (item not in the list right now) on 2
-        assert_eq!(removals(3, 0, &[0], &[0], &[2]), [1]);
-        assert_eq!(removals(3, 0, &[0], &[0], &[]), [2, 1]);
+        assert_eq!(removals(3, 0, &[0], &[0], &[2], &[]), [1]);
+        assert_eq!(removals(3, 0, &[0], &[0], &[], &[]), [2, 1]);
+        assert_eq!(removals(3, 0, &[0], &[0], &[], &[2]), [1], "a named Range stays while empty");
         // renumbering never has to touch that row: Range 2 was not removed
-        assert!(!removals(3, 0, &[0], &[0], &[2]).contains(&2));
+        assert!(!removals(3, 0, &[0], &[0], &[2], &[]).contains(&2));
     }
 
     #[test]

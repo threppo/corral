@@ -33,6 +33,8 @@ const MENU_FIND: u32 = 0x9009;
 const MENU_NEW_NOTE: u32 = 0x900A;
 const MENU_PRESET_FIRST: u32 = 0x9010;
 const MENU_PRESET_REVERT: u32 = 0x901F;
+/// Ranges submenu (`range_menu.rs`), `RANGE_COMMANDS` ids.
+const MENU_RANGES_FIRST: u32 = 0x9020;
 
 pub(super) const GATE_NEW_RENAME_TIMER: usize = 0x4780_0000;
 const GATE_NEW_RENAME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -626,6 +628,7 @@ impl App {
                 }
                 let _ = AppendMenuW(hmenu, MF_POPUP, preset_menu.0 as usize, w!("Look presets"));
             }
+            self.append_ranges_menu(hmenu, MENU_RANGES_FIRST as usize);
             let _ = AppendMenuW(hmenu, MF_STRING, MENU_CONFIGURE as usize, w!("Configure Corral"));
             crate::app_icon::set_menu_item_icon(hmenu, MENU_CONFIGURE as u32, windows::Win32::UI::HiDpi::GetDpiForWindow(owner));
             let _ = AppendMenuW(hmenu, MF_STRING, MENU_EXIT as usize, w!("Exit Corral"));
@@ -641,6 +644,9 @@ impl App {
                 self.apply_look_preset(preset);
             }
             Some(MENU_PRESET_REVERT) => self.revert_look_preset(),
+            Some(c) if (MENU_RANGES_FIRST..MENU_RANGES_FIRST + super::range_menu::RANGE_COMMANDS as u32).contains(&c) => {
+                self.ranges_menu_command((c - MENU_RANGES_FIRST) as usize, owner);
+            }
             Some(MENU_CONFIGURE) => self.open_settings_window(),
             Some(MENU_EXIT) => unsafe { PostQuitMessage(0) },
             Some(id) => {

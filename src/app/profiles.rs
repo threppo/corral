@@ -376,11 +376,18 @@ impl App {
         let Some(request)=self.settings.desk_setup_request.take()else{return};
         let recent=now_ms().max(0) as u64;
         let valid=crate::desk_setup::normalized_path(std::path::Path::new(&request.layout_path))==crate::desk_setup::normalized_path(&self.opts.layout_path)
-            && recent.abs_diff(request.nonce)<=90_000 && self.profiles_enabled() && self.profile_pending.is_none()
+            && recent.abs_diff(request.nonce)<=90_000 && self.profile_pending.is_none()
+            && (self.profiles_enabled() || matches!(request.action,Action::EditRange{..}))
             && self.settings.desk_setup_result.as_ref().is_none_or(|r|r.nonce!=request.nonce);
         let mut changed=false;
+        let mut refused="This request could not be applied. The active setup cannot be forgotten; try again after monitor changes settle.".to_string();
+        if matches!(request.action,Action::EditRange{..}) {refused="Corral could not change this Range right now. Please try again.".into();}
         let ok=if !valid {false}else{match request.action {
             Action::Forget{id}=>{changed=self.layout.desk_setups.forget(&id);changed},
+            Action::EditRange{number,label,edit}=>match self.apply_range_edit(number,&label,edit) {
+                Ok(())=>{changed=true;true}
+                Err(why)=>{refused=why;false}
+            },
             Action::SwapMonitors=>{
                 let ms=&self.layout.desk_setups.runtime.current;
                 let mut rank:Vec<_>=ms.iter().collect();rank.sort_by_key(|m|m.offset_px);
@@ -391,9 +398,10 @@ impl App {
                 }
             }
         }};
-        self.settings.desk_setup_result=Some(RequestResult{nonce:request.nonce,ok,message:if ok{String::new()}else{"This request could not be applied. The active setup cannot be forgotten; try again after monitor changes settle.".into()}});
+        // the layout first: Settings reads it again as soon as it sees the answer
+        if changed{if self.layout.desk_setups.runtime.edit_pending{self.desk_save_timer();}else{self.save();}if self.profiles_enabled(){self.publish_desk_view();}}
+        self.settings.desk_setup_result=Some(RequestResult{nonce:request.nonce,ok,message:if ok{String::new()}else{refused}});
         if let Err(e)=crate::settings::save(&self.opts.settings_path,&self.settings_to_save()){log(&format!("desk setup response: {e}"));}
-        if changed{if self.layout.desk_setups.runtime.edit_pending{self.desk_save_timer();}else{self.save();}self.publish_desk_view();}
     }
 }
 

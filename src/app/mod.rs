@@ -23,6 +23,9 @@ mod pages_glue;
 mod peek;
 mod portals;
 mod preview_desktop;
+mod range_dots;
+mod range_keys;
+mod range_menu;
 mod profiles;
 mod quick_hide_glue;
 mod round_up_glue;
@@ -64,6 +67,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, RegisterHotKey};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
+pub(crate) use self::range_menu::name_spec as range_name_spec;
 use self::hosting::{client_size, create_layer, register_desktop_notifications};
 use self::item_drag::{OleDrag, OleDragRequest};
 
@@ -1019,6 +1023,10 @@ fn dip_to_px_i32(dip: i32, dpi: u32) -> i32 {
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == first_run::WM_SORTED || (msg == WM_TIMER && wparam.0 == first_run::RESULT_TIMER) {
         first_run::complete(hwnd);
+        return LRESULT(0);
+    }
+    if msg == range_menu::WM_NAME_RANGE {
+        range_menu::dispatch(wparam.0 != 0, HWND(lparam.0 as *mut _));
         return LRESULT(0);
     }
     if msg == WM_FIRST_RUN {
@@ -2082,6 +2090,7 @@ impl App {
                 self.profile_poll_displays();
                 self.sync_desktop_active();
                 self.color_overlay_housekeeping();
+                self.sync_range_keys();
                 if self.settings_file_stamp() != self.settings_stamp {
                     self.reload_settings();
                     self.consume_rules_requests();
@@ -2200,6 +2209,7 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            WM_HOTKEY if self.range_key(wparam.0 as i32) => Some(LRESULT(0)),
             WM_QUERYENDSESSION => Some(LRESULT(1)),
             WM_ENDSESSION => {
                 if should_flush_on_end_session(wparam.0) {
@@ -2249,6 +2259,7 @@ impl App {
         self.peek_configure();
         self.taskbar_configure();
         self.corral_off_changed(off_was);
+        self.sync_range_keys();
         // colour-state-spec 6: a settings reload cancels the draft. The freshly loaded settings hold
         // the stored look already; the Corral part of the draft is taken off the layout.
         self.color_overlay.cancel_for_reload(&mut self.layout);
@@ -2326,7 +2337,11 @@ impl App {
         self.group_search.clear_all();
         self.drag_undo_layout = None;
         self.color_overlay.forget();
+        self.page_finish_motion();
+        let shown = self.layout.range_name(self.pages.current).map(str::to_string);
         self.layout = crate::undo::merge_restored(&self.layout, restored);
+        self.pages_after_history(shown.as_deref());
+        self.sync_range_keys();
         self.runtime_bodies.clear();
         self.rebuild_runtime_bodies();
         self.clamp_profile_titles();
@@ -2338,6 +2353,11 @@ impl App {
     }
 
     pub(super) fn open_settings_window(&self) {
+        self.open_settings_page(None);
+    }
+
+    /// Settings on `page` (a nav label). A window that is already open only comes forward.
+    pub(super) fn open_settings_page(&self, page: Option<&str>) {
         // One settings window per layout: several would each save their whole snapshot over the others.
         if crate::settings::style_request::send_raise(&self.opts.layout_path) == crate::settings::style_request::LiveOutcome::Applied {
             return;
@@ -2350,6 +2370,7 @@ impl App {
                 .arg(&self.opts.settings_path)
                 .arg("--layout")
                 .arg(&self.opts.layout_path)
+                .args(page.map(|p| ["--page", p]).into_iter().flatten())
                 .spawn();
         }
     }

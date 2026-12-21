@@ -1,0 +1,326 @@
+//! Names and shortcuts of Ranges (named-ranges-spec 2, 4). Only named Ranges have an entry; the entries live in the layout, so
+//! undo and backups carry them together with the Range numbers they belong to.
+
+use crate::peek_keys::{self, Combo, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, Stored};
+use serde::{Deserialize, Deserializer, Serialize};
+
+pub const MAX_NAME_CHARS: usize = 32;
+/// Entries above this number are treated as broken: Range lists are sized by the highest number in use.
+const MAX_NUMBER: i32 = 63;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedRange {
+    pub number: i32,
+    pub name: String,
+    /// Stored like the Glance shortcuts: modifiers << 16 | key.
+    #[serde(default, deserialize_with = "lenient_shortcut", skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<u32>,
+    /// Keys of a later build (apps) are carried through a load and save.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameError {
+    TooLong,
+    Taken,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShortcutError {
+    /// Only a named Range can have a shortcut.
+    NoName,
+    Invalid,
+    /// What uses it already.
+    Taken(String),
+}
+
+const CTRL_ALT: u32 = ((MOD_CTRL | MOD_ALT) as u32) << 16;
+const SHIFT: u32 = (MOD_SHIFT as u32) << 16;
+/// Offered in Settings: Ctrl + Alt + 1 to 8, then the same with Shift. No letters: Ctrl + Alt is AltGr, which
+/// types letters on many keyboards.
+pub const SHORTCUTS: [u32; 16] = {
+    let mut all = [0; 16];
+    let mut i = 0;
+    while i < 8 {
+        all[i] = CTRL_ALT | (0x31 + i as u32);
+        all[i + 8] = CTRL_ALT | SHIFT | (0x31 + i as u32);
+        i += 1;
+    }
+    all
+};
+const FIND: Combo = Combo { mods: MOD_CTRL | MOD_ALT, key: 'F' as u32 };
+const QUIT: Combo = Combo { mods: MOD_CTRL | MOD_ALT | MOD_SHIFT, key: 'Q' as u32 };
+
+/// The key combination of a stored shortcut, if it is one Corral accepts.
+pub fn combo(stored: u32) -> Option<Combo> {
+    match peek_keys::decode_stored(stored) {
+        Stored::Combo(c) => Some(c),
+        _ => None,
+    }
+}
+
+/// "Ctrl + Alt + 1"
+pub fn shortcut_label(c: Combo) -> String {
+    let mut parts: Vec<String> = [(MOD_WIN, "Win"), (MOD_CTRL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift")]
+        .iter().filter(|(bit, _)| c.mods & bit != 0).map(|(_, name)| name.to_string()).collect();
+    parts.push(match c.key {
+        0x20 => "Space".into(),
+        0x70..=0x7B => format!("F{}", c.key - 0x6F),
+        0x30..=0x39 | 0x41..=0x5A => char::from(c.key as u8).to_string(),
+        _ => "Tilde".into(),
+    });
+    parts.join(" + ")
+}
+
+/// Corral's own fixed shortcut on `c`.
+fn reserved(c: Combo) -> Option<&'static str> {
+    if c == FIND { Some("Find anything") } else if c == QUIT { Some("Quit Corral") } else { None }
+}
+
+/// Give the named Range `number` a shortcut, or take it away. `Ok(false)` = nothing changed.
+pub fn set_shortcut(ranges: &mut [NamedRange], number: i32, shortcut: Option<u32>, glance: &peek_keys::Config) -> Result<bool, ShortcutError> {
+    let Some(at) = ranges.iter().position(|r| r.number == number) else { return Err(ShortcutError::NoName) };
+    if ranges[at].shortcut == shortcut { return Ok(false); }
+    if let Some(stored) = shortcut {
+        let c = combo(stored).ok_or(ShortcutError::Invalid)?;
+        let taken = reserved(c).map(str::to_string)
+            .or_else(|| (glance.enabled && (glance.toggle == Some(c) || glance.hold == Some(c))).then(|| "Glance".into()))
+            .or_else(|| ranges.iter().find(|r| r.number != number && r.shortcut == Some(stored)).map(|r| r.name.clone()));
+        if let Some(by) = taken { return Err(ShortcutError::Taken(by)); }
+    }
+    ranges[at].shortcut = shortcut;
+    Ok(true)
+}
+
+/// A shortcut Corral does not accept is dropped; the Range keeps its name.
+fn lenient_shortcut<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_u64().and_then(|v| u32::try_from(v).ok()).filter(|v| combo(*v).is_some_and(|c| reserved(c).is_none())))
+}
+
+/// The name as it is stored: one line, no surrounding or repeated spaces. Empty = no name.
+pub fn clean(name: &str) -> String {
+    name.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+pub fn name_of(ranges: &[NamedRange], number: i32) -> Option<&str> {
+    ranges.iter().find(|r| r.number == number).map(|r| r.name.as_str())
+}
+
+/// What the user reads: the name, or "Range 2" for the Range with number 1.
+pub fn label(ranges: &[NamedRange], number: i32) -> String {
+    name_of(ranges, number).map_or_else(|| format!("Range {}", number.saturating_add(1)), str::to_string)
+}
+
+/// The Range whose label without a name would read `name`.
+fn generic(name: &str) -> Option<i32> {
+    (0..=MAX_NUMBER).find(|n| same(&format!("Range {}", n + 1), name))
+}
+
+/// Name Range `number`, or remove its name when `name` is empty or the Range's own generic label (which would
+/// be wrong as soon as another Range is deleted). Other generic labels are taken: a Range called "Range 3"
+/// could stand next to the real third one. `Ok(false)` = nothing changed.
+pub fn set_name(ranges: &mut Vec<NamedRange>, number: i32, name: &str) -> Result<bool, NameError> {
+    let mut name = clean(name);
+    if name.chars().count() > MAX_NAME_CHARS { return Err(NameError::TooLong); }
+    match generic(&name) {
+        Some(n) if n == number => name.clear(),
+        Some(_) => return Err(NameError::Taken),
+        None => {}
+    }
+    if ranges.iter().any(|r| r.number != number && same(&r.name, &name)) { return Err(NameError::Taken); }
+    if name_of(ranges, number).unwrap_or_default() == name { return Ok(false); }
+    if name.is_empty() {
+        ranges.retain(|r| r.number != number);
+    } else if let Some(range) = ranges.iter_mut().find(|r| r.number == number) {
+        range.name = name;
+    } else {
+        ranges.push(NamedRange { number, name, ..Default::default() });
+        ranges.sort_by_key(|r| r.number);
+    }
+    Ok(true)
+}
+
+/// The Ranges in `removed` were deleted: the entries follow their Ranges, like Corrals and loose icons do.
+pub fn renumber(ranges: &mut Vec<NamedRange>, removed: &[i32]) {
+    ranges.retain(|r| !removed.contains(&r.number));
+    for r in ranges { r.number = crate::pages::renumber(r.number, removed); }
+}
+
+/// Broken entries are skipped and never stop a layout from loading; of two entries with one number or
+/// name the first wins, and likewise of two equal shortcuts.
+pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<NamedRange>, D::Error> {
+    let mut out: Vec<NamedRange> = Vec::new();
+    if let serde_json::Value::Array(entries) = serde_json::Value::deserialize(d)? {
+        for entry in entries {
+            let Ok(mut range) = serde_json::from_value::<NamedRange>(entry) else { continue };
+            range.name = clean(&range.name);
+            let valid = (0..=MAX_NUMBER).contains(&range.number)
+                && !range.name.is_empty()
+                && range.name.chars().count() <= MAX_NAME_CHARS
+                && !out.iter().any(|r| r.number == range.number || same(&r.name, &range.name));
+            if !valid { continue; }
+            if out.iter().any(|r| r.shortcut == range.shortcut) { range.shortcut = None; }
+            out.push(range);
+        }
+    }
+    out.sort_by_key(|r| r.number);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Layout;
+
+    fn ranges(list: &[(i32, &str)]) -> Vec<NamedRange> {
+        list.iter().map(|(number, name)| NamedRange { number: *number, name: (*name).into(), ..Default::default() }).collect()
+    }
+
+    fn layout_with(ranges: &str) -> Layout {
+        serde_json::from_str(&format!(r#"{{"version":1,"next_id":1,"groups":[],"ranges":{ranges}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn labels_use_the_name_or_the_one_based_number() {
+        let r = ranges(&[(1, "Gaming")]);
+        assert_eq!((label(&r, 0).as_str(), label(&r, 1).as_str(), label(&r, 2).as_str()), ("Range 1", "Gaming", "Range 3"));
+    }
+
+    #[test]
+    fn naming_renaming_and_clearing() {
+        let mut r = Vec::new();
+        assert_eq!(set_name(&mut r, 2, "  Late \t night\n"), Ok(true));
+        assert_eq!(r, ranges(&[(2, "Late night")]));
+        assert_eq!(set_name(&mut r, 2, "Late night"), Ok(false));
+        assert_eq!(set_name(&mut r, 0, "Work"), Ok(true));
+        assert_eq!(set_name(&mut r, 2, "late NIGHT"), Ok(true), "a Range may change its own capitals");
+        assert_eq!(r, ranges(&[(0, "Work"), (2, "late NIGHT")]));
+        assert_eq!(set_name(&mut r, 2, " "), Ok(true));
+        assert_eq!(set_name(&mut r, 2, ""), Ok(false));
+        assert_eq!(r, ranges(&[(0, "Work")]));
+    }
+
+    #[test]
+    fn names_are_unique_and_limited() {
+        let mut r = ranges(&[(0, "Łódź")]);
+        assert_eq!(set_name(&mut r, 1, "łódź"), Err(NameError::Taken));
+        assert_eq!(set_name(&mut r, 1, "range 3"), Err(NameError::Taken), "the label of another Range");
+        assert_eq!(set_name(&mut r, 2, &"🙂".repeat(32)), Ok(true));
+        assert_eq!(set_name(&mut r, 3, &"x".repeat(33)), Err(NameError::TooLong));
+        assert_eq!(r.len(), 2, "a refused name changes nothing");
+    }
+
+    #[test]
+    fn typing_the_generic_label_clears_the_name() {
+        let mut r = ranges(&[(1, "Gaming")]);
+        assert_eq!(set_name(&mut r, 1, "range 2"), Ok(true));
+        assert!(r.is_empty());
+        assert_eq!(set_name(&mut r, 1, "Range 2"), Ok(false));
+    }
+
+    #[test]
+    fn no_accepted_or_stored_name_is_lost_by_renumbering_and_a_reload() {
+        for name in ["Range 2", "Range 03", "Gaming"] {
+            let mut layout = Layout::new();
+            layout.ranges = ranges(&[(1, name)]);
+            renumber(&mut layout.ranges, &[0]);
+            let back: Layout = serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
+            assert_eq!(back.ranges, ranges(&[(0, name)]));
+        }
+    }
+
+    #[test]
+    fn names_follow_their_ranges_when_others_are_deleted() {
+        let mut r = ranges(&[(0, "Work"), (2, "Gaming"), (3, "Music")]);
+        renumber(&mut r, &[1]);
+        assert_eq!(r, ranges(&[(0, "Work"), (1, "Gaming"), (2, "Music")]));
+    }
+
+    #[test]
+    fn old_layouts_have_no_names_and_an_unnamed_layout_writes_no_key() {
+        let old: Layout = serde_json::from_str(r#"{"version":1,"next_id":1,"groups":[]}"#).unwrap();
+        assert!(old.ranges.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("ranges"));
+    }
+
+    #[test]
+    fn broken_entries_are_skipped_and_the_layout_still_loads() {
+        for whole in ["null", "7", r#"{"a":1}"#, "[]"] {
+            assert!(layout_with(whole).ranges.is_empty(), "{whole}");
+        }
+        let layout = layout_with(r#"[3, {"number":"x","name":"A"}, {"name":"B"}, {"number":-1,"name":"C"}, {"number":2000000000,"name":"D"},
+            {"number":4,"name":"  "}, {"number":2,"name":"Gaming"}, {"number":2,"name":"Second"}, {"number":1,"name":"GAMING"}, {"number":0,"name":"Work"}]"#);
+        assert_eq!(layout.ranges, ranges(&[(0, "Work"), (2, "Gaming")]));
+    }
+
+    #[test]
+    fn keys_of_a_later_build_survive_a_rename_and_a_round_trip() {
+        let mut layout = layout_with(r#"[{"number":1,"name":"Gaming","apps":["game.exe"]}]"#);
+        set_name(&mut layout.ranges, 1, "Games").unwrap();
+        let back: Layout = serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(back.ranges, layout.ranges);
+        assert_eq!(back.ranges[0].extra["apps"], serde_json::json!(["game.exe"]));
+        assert_eq!(back.ranges[0].name, "Games");
+    }
+
+    const NO_GLANCE: peek_keys::Config = peek_keys::Config { enabled: false, toggle: None, hold: None };
+
+    #[test]
+    fn offered_shortcuts_are_all_accepted_and_readable() {
+        assert!(SHORTCUTS.iter().all(|s| combo(*s).is_some_and(|c| reserved(c).is_none())));
+        assert_eq!(shortcut_label(combo(SHORTCUTS[0]).unwrap()), "Ctrl + Alt + 1");
+        assert_eq!(shortcut_label(combo(SHORTCUTS[15]).unwrap()), "Ctrl + Alt + Shift + 8");
+        assert_eq!(shortcut_label(Combo { mods: MOD_WIN, key: 0x7B }), "Win + F12");
+    }
+
+    #[test]
+    fn a_shortcut_needs_a_name_and_goes_with_it() {
+        let mut r = ranges(&[(1, "Gaming")]);
+        assert_eq!(set_shortcut(&mut r, 0, Some(SHORTCUTS[0]), &NO_GLANCE), Err(ShortcutError::NoName));
+        assert_eq!(set_shortcut(&mut r, 1, Some(SHORTCUTS[0]), &NO_GLANCE), Ok(true));
+        assert_eq!(set_shortcut(&mut r, 1, Some(SHORTCUTS[0]), &NO_GLANCE), Ok(false));
+        set_name(&mut r, 1, "Games").unwrap();
+        assert_eq!(r[0].shortcut, Some(SHORTCUTS[0]), "a rename keeps it");
+        set_name(&mut r, 1, "").unwrap();
+        set_name(&mut r, 1, "Games").unwrap();
+        assert_eq!(r[0].shortcut, None);
+    }
+
+    #[test]
+    fn clashing_shortcuts_are_refused() {
+        let mut r = ranges(&[(0, "Work"), (1, "Gaming")]);
+        set_shortcut(&mut r, 0, Some(SHORTCUTS[0]), &NO_GLANCE).unwrap();
+        let taken = |by: &str| Err(ShortcutError::Taken(by.into()));
+        assert_eq!(set_shortcut(&mut r, 1, Some(SHORTCUTS[0]), &NO_GLANCE), taken("Work"));
+        assert_eq!(set_shortcut(&mut r, 1, Some(peek_keys::encode(FIND)), &NO_GLANCE), taken("Find anything"));
+        assert_eq!(set_shortcut(&mut r, 1, Some(peek_keys::encode(QUIT)), &NO_GLANCE), taken("Quit Corral"));
+        let glance = peek_keys::Config { enabled: true, toggle: Some(peek_keys::DEFAULT_TOGGLE), hold: Some(peek_keys::DEFAULT_HOLD) };
+        for c in [peek_keys::DEFAULT_TOGGLE, peek_keys::DEFAULT_HOLD] {
+            assert_eq!(set_shortcut(&mut r, 1, Some(peek_keys::encode(c)), &glance), taken("Glance"));
+        }
+        for bad in [7, 0x41, u32::from(MOD_ALT) << 16 | 0x31] {
+            assert_eq!(set_shortcut(&mut r, 1, Some(bad), &NO_GLANCE), Err(ShortcutError::Invalid));
+        }
+        assert_eq!(r[1].shortcut, None);
+        assert_eq!(set_shortcut(&mut r, 0, None, &NO_GLANCE), Ok(true));
+        assert_eq!(set_shortcut(&mut r, 1, Some(SHORTCUTS[0]), &NO_GLANCE), Ok(true));
+    }
+
+    #[test]
+    fn a_bad_or_second_equal_shortcut_is_dropped_but_the_name_stays() {
+        let (good, find) = (SHORTCUTS[2], peek_keys::encode(FIND));
+        let layout = layout_with(&format!(r#"[{{"number":0,"name":"A","shortcut":{good}}}, {{"number":1,"name":"B","shortcut":{good}}},
+            {{"number":2,"name":"C","shortcut":"x"}}, {{"number":3,"name":"D","shortcut":7}}, {{"number":4,"name":"E","shortcut":{find}}},
+            {{"number":5,"name":"F","shortcut":null}}]"#));
+        assert_eq!(layout.ranges.iter().map(|r| r.name.as_str()).collect::<String>(), "ABCDEF");
+        assert_eq!(layout.ranges.iter().filter_map(|r| r.shortcut).collect::<Vec<_>>(), [good]);
+        let back: Layout = serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(back.ranges, layout.ranges);
+    }
+}

@@ -422,6 +422,10 @@ impl App {
         let c = camouflage::colorref_rgb(f.effects.label);
         let a = f.effects.label_alpha;
         text.color = Rgba::new(c[0], c[1], c[2], a);
+        // Dark labels get a light halo: a black shadow only smudges them.
+        if let Some((sc, _, _)) = text.shadow.as_mut().filter(|_| !group_paint::prefers_dark_backdrop(c)) {
+            *sc = Rgba::new(255, 255, 255, 130);
+        }
         if a < 255 {
             if let Some((mut sc, sx, sy)) = text.shadow {
                 sc.a = ((sc.a as u32 * a as u32 + 127) / 255) as u8;
@@ -951,7 +955,8 @@ impl App {
             ctx.clear(Rgba::TRANSPARENT);
             group_paint::paint_fills(&mut group_paint::CtxSink(ctx), &paint)
         });
-        if result.is_ok() && tint::blur_enabled() && high_contrast.is_none() {
+        let finish = self.settings.finish();
+        if result.is_ok() && (tint::blur_enabled() || finish != crate::finish::Finish::Flat) && high_contrast.is_none() {
             // wallpaper-blur-spec 8: the backdrop is the blurred wallpaper picture Windows reports,
             // never a copy of the composed desktop with its icons and windows.
             if self.blur_mask.is_none() {
@@ -964,7 +969,10 @@ impl App {
                         group_paint::paint_mask(&mut group_paint::CtxSink(ctx), &paint)
                     });
                     if drawn.is_ok() {
-                        tint::composite_blurred_backdrop(surface.pixels_mut(), mask.pixels(), w as usize, h as usize, origin, fade, 1.0);
+                        let shapes = group_paint::finish_shapes(&paint);
+                        tint::composite_blurred_backdrop(surface.pixels_mut(), mask.pixels(), w as usize, h as usize, origin, fade, finish.lens(&shapes, geo.dpi, paint.text_rgb()).as_ref());
+                        finish.paint_light(surface.pixels_mut(), mask.pixels(), w as usize, h as usize,
+                            &crate::finish::Light { shapes: &shapes, dpi: geo.dpi, fade, accents: crate::finish::accents(&fx.grid), ink: paint.text_rgb() });
                     }
                 }
             }

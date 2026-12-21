@@ -729,6 +729,7 @@ impl App {
         self.close_quick_look();
         self.finish_note_edit(true);
         let Some(mode) = self.peek.mode else { return };
+        self.dots_hide(); // placed topmost while Glance was on
         log(&format!("peek: EXIT ({mode:?}) cause {cause:?}"));
         if let Some(keys) = &self.peek.keys {
             keys.set_peek_visible(false);

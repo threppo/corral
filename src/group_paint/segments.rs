@@ -120,6 +120,16 @@ pub fn paint_mask(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
     Ok(())
 }
 
+/// The shapes a surface finish lights: the same geometry as [`paint_mask`].
+pub fn finish_shapes(p: &PaintInputs) -> Vec<crate::finish::Shape> {
+    use crate::finish::Shape;
+    if !has_segments(p) { return vec![Shape { rect: p.outer, radii: [p.radius(); 4], shown: 1.0, title: p.folded }] }
+    let mut out: Vec<Shape> = segment_body(p).map(|rect| Shape { rect, radii: body_radii(p), shown: 1.0, title: false }).into_iter().collect();
+    out.extend(p.tabs.as_ref().unwrap().tabs.iter().map(|tab| Shape { rect: tab.hit, radii: bar_radii(p), title: true,
+        shown: p.reveal.clamp(0.0, 1.0) as f32 * if tab.active { 1.0 } else if tab.hovered { 0.8 } else { 0.55 } }));
+    out
+}
+
 /// Composite straight-alpha paint layers without adding an opaque backing in the gaps.
 fn composite(top: Rgba, under: Rgba) -> Rgba {
     let ta = top.a as u32;

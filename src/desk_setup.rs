@@ -80,7 +80,11 @@ pub struct Decision { pub case:Case, pub base:Option<usize>, pub pairs:Vec<(usiz
 pub struct Request { pub nonce:u64, pub layout_path:String, pub action:Action }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag="type",rename_all="snake_case")]
-pub enum Action { Forget{id:String}, SwapMonitors }
+pub enum Action { Forget{id:String}, SwapMonitors, EditRange{number:i32,label:String,edit:RangeEdit} }
+/// named-ranges-spec 3: what Settings changes about a Range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum RangeEdit { Name(String), Shortcut(Option<u32>) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestResult { pub nonce:u64, pub ok:bool, pub message:String }
 

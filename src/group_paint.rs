@@ -289,6 +289,11 @@ pub fn prefers_light_text(rgb: Rgb) -> bool {
     auto_text(rgb) == [0xff; 3]
 }
 
+/// Light ink, meant for dark backdrops.
+pub fn prefers_dark_backdrop(ink: Rgb) -> bool {
+    !prefers_light_text(ink)
+}
+
 /// `color` composited by `alpha` over `under`, per encoded channel.
 pub fn over(color: Rgb, alpha: u8, under: Rgb) -> Rgb {
     std::array::from_fn(|i| ((color[i] as u32 * alpha as u32 + under[i] as u32 * (255 - alpha as u32) + 127) / 255) as u8)

@@ -45,6 +45,8 @@ pub enum Gate {
     /// desk-setups-spec 6: available only for remembered monitor setups.
     DeskSetups,
     MultiMonitor,
+    /// Shown while the Range with this number exists.
+    Range(u8),
     /// Row is enabled only while the field is on.
     Enable(Field),
     /// Row is enabled only while the field is off.
@@ -175,6 +177,8 @@ impl Row {
     pub fn description(self) -> Option<String> {
         if self.text == "This desk setup" {
             Some(super::desk_setups::status())
+        } else if let Some(number) = super::ranges::number_of(self.text) {
+            Some(super::ranges::description(number))
         } else if self.button_text == Some("Open folder") {
             crate::settings::default_path()
                 .parent()
@@ -287,6 +291,16 @@ pub struct PageContent {
     pub master: Option<Field>,
 }
 
+static RANGE_GATES: [[Gate; 2]; super::ranges::TITLES.len()] = {
+    let mut gates = [[Gate::Range(0), Gate::Enable(Field::SwipeEnabled)]; super::ranges::TITLES.len()];
+    let mut n = 0;
+    while n < gates.len() {
+        gates[n][0] = Gate::Range(n as u8);
+        n += 1;
+    }
+    gates
+};
+
 pub const TILES_ROW: Row = Row::new(RowKind::Tiles, "", None);
 
 const CORRAL_ON_DESC: &str = "Your Corrals, Gates and shortcuts are active. Turn Corral off to show the plain desktop.";
@@ -368,7 +382,8 @@ pub fn content(page: Page) -> PageContent {
             master: None,
             sections: vec![
                 sec("Background", vec![
-                    Row::new(RowKind::Navigate, "Look presets", Some("Apply a curated glass, minimal, or high-legibility look in one click.")),
+                    Row::new(RowKind::Navigate, "Look presets", Some("Apply a complete look in one click: glass, frost, glow, or plain and clear.")),
+                    Row::new(RowKind::Dropdown, "Surface", Some("What Corrals are made of.")).b(Field::SurfaceFinish),
                     Row::new(RowKind::Color, "Color", Some("Behind the icons and the titlebar.")),
                     Row::new(RowKind::ValueSlider, "See-through", Some("How much of the wallpaper shows through.")),
                     Row::new(RowKind::ValueSlider, "Blur", Some("Softens the wallpaper behind Corrals. Also used by Camouflage.")),
@@ -516,6 +531,7 @@ pub fn content(page: Page) -> PageContent {
                     "Pull the left or right edge of the desktop sideways to move to the next Range.",
                     "To add a Range or carry an item over, drag it to the screen edge and hold it there for a moment.",
                     "With the keyboard: click the desktop, then press Alt + Left or Alt + Right.",
+                    "Give a Range a name and it can have its own shortcut, which works from any app.",
                 ], false)]),
                 sec("Switch Ranges by", vec![
                     Row::new(RowKind::CheckRow, "Pulling a screen edge", None).b(Field::SwipeDragEdge).g(&[Gate::Enable(Field::SwipeEnabled)]),
@@ -528,6 +544,9 @@ pub fn content(page: Page) -> PageContent {
                     Row::new(RowKind::Segmented, "Animation", Some("How the desktop moves when you change Range.")).b(Field::SwipeAnimate).secondary(Field::SwipeBounce).choices(ANIMATION_CHOICES).g(&[Gate::Enable(Field::SwipeEnabled)]),
                     Row::new(RowKind::Toggle, "Show hidden icons when you change Range", Some("Brings back icons hidden by Clear view.")).b(Field::SwipeShowIcons).g(&[Gate::Enable(Field::SwipeEnabled)]),
                 ]),
+                sec("Your Ranges", (0..super::ranges::TITLES.len())
+                    .map(|n| Row::new(RowKind::ButtonRow, super::ranges::TITLES[n], None).button(super::ranges::EDIT, false).g(&RANGE_GATES[n]))
+                    .collect()),
             ],
         },
         Page::Rules => PageContent {
@@ -659,6 +678,8 @@ pub fn combo_choices_for_build(field: Field, current: i64, build: u32) -> Vec<(S
             ("Icon blend strength: 90%", 229),
             ("Icon blend strength: 100%", 255),
         ]),
+        // The order of `finish::Finish::ALL`.
+        Field::SurfaceFinish => list(&[("Plain", 0), ("Glass", 1), ("Frosted", 2), ("Fine outline", 3), ("Fading", 4), ("Glowing edge", 5)]),
         Field::CreateCorralMode => list(&[
             ("Either button", 0),
             ("Left button", 1),
@@ -1156,6 +1177,12 @@ mod tests {
             for row in c.sections[1].rows.iter().chain(&c.sections[2].rows) {
                 assert_eq!(enabled(Page::Pages, &s, row.text), on == 1);
             }
+        }
+        let ranges = &c.sections[3];
+        assert_eq!(ranges.rows.len(), crate::pages::MAX_RANGES as usize);
+        for (n, row) in ranges.rows.iter().enumerate() {
+            assert_eq!(super::super::ranges::number_of(row.text), Some(n as i32));
+            assert_eq!(row.gates, &[Gate::Range(n as u8), Gate::Enable(Field::SwipeEnabled)]);
         }
         s.swipe_animation_style = 0;
         assert!(

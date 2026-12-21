@@ -170,6 +170,39 @@ mod tests {
     }
 
     #[test]
+    fn range_names_are_undone_in_step_with_the_numbers_they_belong_to() {
+        use crate::range_names::{renumber, set_name};
+        let mut stack = UndoStack::new(10);
+        let mut live = layout_titled("Launchers");
+        live.groups[0].swipe_index = 2;
+        set_name(&mut live.ranges, 2, "Gaming").unwrap();
+        let start = live.clone();
+
+        // Move the Corral away, then the emptied Range 1 goes and Gaming becomes Range 1, then rename it.
+        stack.push_before("Move to Range", live.clone());
+        live.groups[0].swipe_index = 0;
+        renumber(&mut live.ranges, &[1]);
+        stack.push_before("Edit Range", live.clone());
+        let moved = live.clone();
+        set_name(&mut live.ranges, 1, "Games").unwrap();
+        let renamed = live.clone();
+
+        let (_, step) = stack.undo(live.clone()).unwrap();
+        live = merge_restored(&live, step);
+        assert_eq!((live.range_name(1), live.groups[0].swipe_index), (Some("Gaming"), 0), "the name goes back first");
+        assert_eq!(live, moved);
+        let (_, step) = stack.undo(live.clone()).unwrap();
+        live = merge_restored(&live, step);
+        assert_eq!((live.range_name(2), live.range_name(1), live.groups[0].swipe_index), (Some("Gaming"), None, 2));
+        assert_eq!(live, start);
+        for _ in 0..2 {
+            let (_, step) = stack.redo(live.clone()).unwrap();
+            live = merge_restored(&live, step);
+        }
+        assert_eq!(live, renamed);
+    }
+
+    #[test]
     fn capacity_caps_history_without_losing_newest_steps() {
         let mut stack = UndoStack::new(3);
         let layouts: Vec<Layout> = (0..6).map(|i| layout_titled(&format!("G{i}"))).collect();

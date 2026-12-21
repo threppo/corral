@@ -116,7 +116,7 @@ fn lab_to_linear(c: [f32; 3]) -> [f32; 3] {
 
 /// Fast loop-free gamut mapping in linear light toward the achromatic lightness point `L^3`.
 #[inline]
-fn lab_to_rgb_gamut(c: [f32; 3]) -> Rgb {
+pub(crate) fn lab_to_rgb_gamut(c: [f32; 3]) -> Rgb {
     let lin = lab_to_linear(c);
     if (0.0..=1.0).contains(&lin[0]) && (0.0..=1.0).contains(&lin[1]) && (0.0..=1.0).contains(&lin[2]) {
         return [encode(lin[0]), encode(lin[1]), encode(lin[2])];
@@ -140,7 +140,7 @@ fn lab_to_rgb_gamut(c: [f32; 3]) -> Rgb {
     ]
 }
 
-fn rgb_to_lab(c: Rgb) -> [f32; 3] { linear_to_lab(c.map(decode)) }
+pub(crate) fn rgb_to_lab(c: Rgb) -> [f32; 3] { linear_to_lab(c.map(decode)) }
 fn lab_to_rgb(c: [f32; 3]) -> Rgb { lab_to_linear(c).map(encode) }
 fn mean(labs: &[[f32; 3]]) -> [f32; 3] {
     if labs.is_empty() { return rgb_to_lab([128; 3]); }

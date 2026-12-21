@@ -175,14 +175,15 @@ pub fn backdrop_source() -> Backdrop {
 // ---- drawing ---------------------------------------------------------------------------------------
 
 /// Draw the frosted backdrop under an already painted Corral surface: B for the outer rect at opacity
-/// `fade`, then the noise at the same `fade` (wallpaper-blur-spec 8). `origin` is the surface's
+/// `fade`, then the noise at the same `fade` (wallpaper-blur-spec 8), seen through `lens` when the
+/// finish has one. `origin` is the surface's
 /// top-left in virtual-screen physical pixels; `mask` carries the rounded-shape coverage in alpha.
 /// The caller skips this in high contrast.
-pub fn composite_blurred_backdrop(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origin: (i32, i32), fade: u8, strength: f64) {
-    if !blur_enabled() || strength <= 0.0 || fade == 0 {
+pub fn composite_blurred_backdrop(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origin: (i32, i32), fade: u8, lens: Option<&crate::finish::Lens>) {
+    if !blur_enabled() || fade == 0 {
         return;
     }
-    let drawn = engine::with_blur_blend(|blend| composite::composite_under(pixels, mask, w, h, origin, fade, strength, blend, true));
+    let drawn = engine::with_blur_blend(|blend| composite::composite_under(pixels, mask, w, h, origin, fade, 1.0, &composite::Blend { lens, ..*blend }, true));
     if drawn.is_none() {
         engine::ensure();
     }
@@ -190,9 +191,9 @@ pub fn composite_blurred_backdrop(pixels: &mut [u8], mask: &[u8], w: usize, h: u
 
 /// As [`composite_blurred_backdrop`] over a plain image (the Personalization sample draws the same
 /// backdrop, noise included).
-pub(crate) fn composite_backdrop_from(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origin: (i32, i32), fade: u8, strength: f64, wallpaper: &Wallpaper) {
+pub(crate) fn composite_backdrop_from(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origin: (i32, i32), fade: u8, lens: Option<&crate::finish::Lens>, wallpaper: &Wallpaper) {
     let layers = [wallpaper.layer()];
-    composite::composite_under(pixels, mask, w, h, origin, fade, strength, &composite::Blend::new(&layers), true);
+    composite::composite_under(pixels, mask, w, h, origin, fade, 1.0, &composite::Blend { lens, ..composite::Blend::new(&layers) }, true);
 }
 
 // ---- Personalization sample and Camouflage preview --------------------------------------------------
@@ -277,7 +278,7 @@ mod tests {
         let w = Wallpaper { origin: (0, 0), width: 2, height: 2, bgra: vec![60; 16], solid: None };
         let mut pixels = vec![0u8; 16];
         let mask = vec![255u8; 16];
-        composite_backdrop_from(&mut pixels, &mask, 2, 2, (0, 0), 255, 1.0, &w);
+        composite_backdrop_from(&mut pixels, &mask, 2, 2, (0, 0), 255, None, &w);
         assert!(pixels.chunks_exact(4).all(|p| (54..=66).contains(&p[0]) && p[3] == 255), "{pixels:?}");
     }
 }

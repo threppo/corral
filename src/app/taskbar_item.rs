@@ -32,9 +32,10 @@ const MENU_SHOW: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_HIDE: usize = 3;
 const MENU_FIND: usize = 4;
-const MENU_NEW_NOTE: usize = 5;
 const MENU_PRESET_FIRST: usize = 0x20;
 const MENU_PRESET_REVERT: usize = 0x2F;
+/// Ranges submenu (`range_menu.rs`), `RANGE_COMMANDS` ids.
+const MENU_RANGES_FIRST: usize = 0x40;
 
 /// The last activated window that is not Corral's and is a real application window: what the
 /// foreground returns to when the click on the icon left the taskbar in front (written by the
@@ -489,9 +490,6 @@ impl App {
             let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, show);
             if !off {
                 let _ = AppendMenuW(menu, MF_STRING, MENU_FIND, w!("Find anything...\tCtrl+Alt+F"));
-                if !self.layout.desktop_locked {
-                    let _ = AppendMenuW(menu, MF_STRING, MENU_NEW_NOTE, w!("New Note Corral"));
-                }
                 if let Ok(preset_menu) = CreatePopupMenu() {
                     for (i, preset) in crate::look_presets::LookPreset::ALL.iter().enumerate() {
                         let label = windows::core::HSTRING::from(preset.label());
@@ -503,6 +501,7 @@ impl App {
                     }
                     let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, w!("Look presets"));
                 }
+                self.append_ranges_menu(menu, MENU_RANGES_FIRST);
             }
             let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Configure Corral..."));
             crate::app_icon::set_menu_item_icon(menu, MENU_SETTINGS as u32, windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd));
@@ -523,12 +522,14 @@ impl App {
         match choice {
             MENU_SHOW => self.taskbar_flip(),
             MENU_FIND => self.open_find_overlay(None),
-            MENU_NEW_NOTE => self.create_note_corral_quick(),
             c if (MENU_PRESET_FIRST..MENU_PRESET_FIRST + crate::look_presets::LookPreset::ALL.len()).contains(&c) => {
                 let preset = crate::look_presets::LookPreset::ALL[c - MENU_PRESET_FIRST];
                 self.apply_look_preset(preset);
             }
             MENU_PRESET_REVERT => self.revert_look_preset(),
+            c if (MENU_RANGES_FIRST..MENU_RANGES_FIRST + super::range_menu::RANGE_COMMANDS).contains(&c) => {
+                self.ranges_menu_command(c - MENU_RANGES_FIRST, HWND::default());
+            }
             MENU_SETTINGS => self.open_settings_window(),
             MENU_HIDE => self.taskbar_closed(),
             _ => {}

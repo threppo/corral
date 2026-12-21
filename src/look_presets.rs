@@ -1,45 +1,53 @@
 //! Curated one-click Look Presets and titlebar icon glyphs for Corral.
 
 use crate::camouflage::BlendStyle;
+use crate::finish::Finish;
 use crate::settings::Settings;
 
-/// Curated look presets that configure opacity, blur, titlebar behavior, outline, and Camouflage
-/// in a single step.
+/// Curated looks. Each is built around its own surface finish ([`Finish`]) and sets opacity, blur,
+/// titlebar, outline and Camouflage to suit it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookPreset {
-    FrostedDark,
-    ClearMinimal,
     AdaptiveGlass,
+    FrostedDark,
+    Aurora,
     QuietFade,
+    ClearMinimal,
     HighLegibility,
 }
 
+/// `TransparencyFactor` counts how solid a Corral is (0 nearly clear, 1380 about half, 2000 opaque).
+type Solidity = u32;
+
 impl LookPreset {
-    pub const ALL: [Self; 5] = [
-        Self::FrostedDark,
-        Self::ClearMinimal,
+    pub const ALL: [Self; 6] = [
         Self::AdaptiveGlass,
+        Self::FrostedDark,
+        Self::Aurora,
         Self::QuietFade,
+        Self::ClearMinimal,
         Self::HighLegibility,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FrostedDark => "Frosted Dark",
-            Self::ClearMinimal => "Clear Minimal",
             Self::AdaptiveGlass => "Adaptive Glass",
+            Self::FrostedDark => "Frosted Dark",
+            Self::Aurora => "Aurora",
             Self::QuietFade => "Quiet Fade",
+            Self::ClearMinimal => "Clear Minimal",
             Self::HighLegibility => "High Legibility",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::FrostedDark => "Dark frosted glass, soft blur, crisp icons",
-            Self::ClearMinimal => "Ultra-clear Corrals, hover titlebar, Quiet fade",
-            Self::AdaptiveGlass => "Blurred glass with wallpaper-harmonized icons",
-            Self::QuietFade => "Calm desaturated icons with gentle opacity",
-            Self::HighLegibility => "High-contrast dark panels with outline and no blur",
+            Self::AdaptiveGlass => "Polished glass that bends and picks up your wallpaper",
+            Self::FrostedDark => "Smoky frosted panes, lit from above",
+            Self::Aurora => "Dark panes with a glowing edge in your wallpaper's colors",
+            Self::QuietFade => "Muted icons on Corrals that melt into the wallpaper",
+            Self::ClearMinimal => "Just a fine outline, title on hover",
+            Self::HighLegibility => "Solid dark panels with crisp outlines",
         }
     }
 
@@ -47,69 +55,49 @@ impl LookPreset {
     pub fn apply(self, s: &mut Settings) {
         s.text_color_auto = true;
         s.square_edges = false;
+        s.outline = false;
+        s.darken_titlebars = 0;
+        s.label_mode = 2;
+        s.desktop_blend_icons = false;
+        s.desktop_blend_corral_backgrounds = false;
+        let pane = |s: &mut Settings, finish: Finish, color: u32, solidity: Solidity, blur: f32| {
+            s.surface_finish = finish.as_setting().into();
+            s.color = color; // COLORREF 0x00BBGGRR
+            s.transparency_factor = solidity;
+            s.background_blur_enabled = blur > 0.0;
+            if blur > 0.0 {
+                s.background_blur_radius = blur;
+            }
+        };
         match self {
-            Self::FrostedDark => {
-                s.color = 0x0017_110E; // #0E1117 (COLORREF 0x00BBGGRR)
-                s.transparency_factor = 1180;
-                s.background_blur_enabled = true;
-                s.background_blur_radius = 60.0;
-                s.outline = false;
-                s.darken_titlebars = 1;
-                s.label_mode = 2;
-                s.desktop_blend_icons = false;
-                s.desktop_blend_corral_backgrounds = false;
-            }
-            Self::ClearMinimal => {
-                s.color = 0x0014_110E;
-                s.transparency_factor = 1780;
-                s.background_blur_enabled = true;
-                s.background_blur_radius = 24.0;
-                s.outline = false;
-                s.darken_titlebars = 0;
-                s.label_mode = 1; // On hover
-                s.desktop_blend_icons = true;
-                s.desktop_blend_style = BlendStyle::QuietFade.as_setting().into();
-                s.desktop_blend_icon_opacity = 153;
-                s.desktop_blend_corral_backgrounds = false;
-                s.desktop_blend_color_on_mouseover = true;
-            }
             Self::AdaptiveGlass => {
-                s.color = 0x0014_0E0B;
-                s.transparency_factor = 1280;
-                s.background_blur_enabled = true;
-                s.background_blur_radius = 60.0;
-                s.outline = false;
-                s.darken_titlebars = 1;
-                s.label_mode = 2;
+                pane(s, Finish::Glass, 0x0020_1612, 360, 16.0);
                 s.desktop_blend_icons = true;
                 s.desktop_blend_style = BlendStyle::AdaptiveGlass.as_setting().into();
-                s.desktop_blend_icon_opacity = 166; // ~65%
+                s.desktop_blend_icon_opacity = 64; // 25 %: icons take on the light, not the colour
                 s.desktop_blend_corral_backgrounds = true;
                 s.desktop_blend_color_on_mouseover = true;
             }
-            Self::QuietFade => {
-                s.color = 0x001A_1412;
-                s.transparency_factor = 1420;
-                s.background_blur_enabled = true;
-                s.background_blur_radius = 36.0;
-                s.outline = false;
+            Self::FrostedDark => {
+                pane(s, Finish::Frost, 0x0017_110E, 1520, 90.0);
                 s.darken_titlebars = 1;
-                s.label_mode = 2;
+            }
+            Self::Aurora => pane(s, Finish::Aurora, 0x0018_0C0A, 1640, 80.0),
+            Self::QuietFade => {
+                pane(s, Finish::Fade, 0x001A_1412, 560, 60.0);
                 s.desktop_blend_icons = true;
                 s.desktop_blend_style = BlendStyle::QuietFade.as_setting().into();
-                s.desktop_blend_icon_opacity = 153; // 60%
-                s.desktop_blend_corral_backgrounds = false;
+                s.desktop_blend_icon_opacity = 153; // 60 %
                 s.desktop_blend_color_on_mouseover = true;
             }
+            Self::ClearMinimal => {
+                pane(s, Finish::Hairline, 0x0014_110E, 60, 0.0);
+                s.label_mode = 1; // on hover
+            }
             Self::HighLegibility => {
-                s.color = 0x0022_1B18;
-                s.transparency_factor = 520;
-                s.background_blur_enabled = false;
+                pane(s, Finish::Flat, 0x0018_1311, 2000, 0.0);
                 s.outline = true;
                 s.darken_titlebars = 2;
-                s.label_mode = 2;
-                s.desktop_blend_icons = false;
-                s.desktop_blend_corral_backgrounds = false;
             }
         }
     }
@@ -118,6 +106,7 @@ impl LookPreset {
     pub fn restore_fields(target: &mut Settings, saved: &Settings) {
         target.text_color_auto = saved.text_color_auto;
         target.square_edges = saved.square_edges;
+        target.surface_finish = saved.surface_finish.clone();
         target.color = saved.color;
         target.transparency_factor = saved.transparency_factor;
         target.background_blur_enabled = saved.background_blur_enabled;
@@ -177,6 +166,8 @@ pub fn format_title(base: &str, glyph_key: Option<&str>, count_badge: Option<&st
 }
 
 #[cfg(test)]
+mod sheet;
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -203,6 +194,22 @@ mod tests {
     }
 
     #[test]
+    fn every_preset_does_what_its_name_says() {
+        let of = |p: LookPreset| { let mut s = Settings::default(); p.apply(&mut s); s };
+        let alpha = |p| crate::group_paint::see_through_alpha(of(p).transparency_factor as i64);
+        assert_eq!(alpha(LookPreset::HighLegibility), 255, "nothing shows through behind the text");
+        assert!(LookPreset::ALL.into_iter().all(|p| p == LookPreset::ClearMinimal || alpha(p) > alpha(LookPreset::ClearMinimal)));
+        assert!(!of(LookPreset::ClearMinimal).background_blur_enabled);
+        assert!(alpha(LookPreset::AdaptiveGlass) < 70, "glass is seen through, not painted");
+        assert!(of(LookPreset::AdaptiveGlass).background_blur_enabled);
+        for (i, p) in LookPreset::ALL.into_iter().enumerate() {
+            for q in &LookPreset::ALL[i + 1..] {
+                assert_ne!(of(p).finish(), of(*q).finish(), "{p:?} and {q:?} share a finish");
+            }
+        }
+    }
+
+    #[test]
     fn title_formatting_combines_glyph_and_count_cleanly() {
         assert_eq!(format_title("Work", None, None), "Work");
         assert_eq!(format_title("Work", Some("star"), None), "★ Work");
@@ -216,6 +223,7 @@ mod tests {
     #[test]
     fn restore_fields_round_trips_every_preset() {
         let mut original = Settings::default();
+        original.surface_finish = "frost".into();
         original.color = 0x0011_2233;
         original.transparency_factor = 777;
         original.background_blur_enabled = false;
@@ -237,6 +245,7 @@ mod tests {
             preset.apply(&mut s);
             s.snap_padding = 25; // unrelated user setting changed after preset
             LookPreset::restore_fields(&mut s, &original);
+            assert_eq!(s.surface_finish, original.surface_finish);
             assert_eq!(s.color, original.color);
             assert_eq!(s.transparency_factor, original.transparency_factor);
             assert_eq!(s.background_blur_enabled, original.background_blur_enabled);

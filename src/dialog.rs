@@ -134,7 +134,7 @@ pub fn validation(field: &Field, value: &str) -> Option<&'static str> {
     if field.required && value.trim().is_empty() {
         Some("Enter a name.")
     } else if field.max_chars > 0 && value.chars().count() > field.max_chars {
-        Some("Use 255 characters or fewer.")
+        Some(if field.max_chars == 32 { "Use 32 characters or fewer." } else { "Use 255 characters or fewer." })
     } else {
         None
     }
@@ -1420,9 +1420,12 @@ fn run<'a>(
                 )
                 .unwrap_or_default();
                 SendMessageW(st.edit, WM_SETFONT, WPARAM(st.font.0 as usize), LPARAM(1));
-                SendMessageW(st.edit, EM_SETSEL, WPARAM(0), LPARAM(-1));
             }
             resize(hwnd);
+            // only at its real size: selecting in the 10 px start size scrolls the text out of view
+            if !st.edit.is_invalid() {
+                SendMessageW(st.edit, EM_SETSEL, WPARAM(0), LPARAM(-1));
+            }
             let owner_enabled = !owner.is_invalid() && IsWindowEnabled(owner).as_bool();
             if owner_enabled {
                 let _ = EnableWindow(owner, false);

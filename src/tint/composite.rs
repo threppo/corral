@@ -88,11 +88,13 @@ fn decode_fraction(level: f32) -> f32 {
 pub struct Blend<'a> {
     pub layers: &'a [Layer<'a>],
     pub from: Option<(&'a [Layer<'a>], f32)>,
+    /// How the surface finish bends and colours the picture.
+    pub lens: Option<&'a crate::finish::Lens<'a>>,
 }
 
 impl<'a> Blend<'a> {
     pub fn new(layers: &'a [Layer<'a>]) -> Blend<'a> {
-        Blend { layers, from: None }
+        Blend { layers, from: None, lens: None }
     }
 
     fn rects(&self) -> Vec<[i32; 4]> {
@@ -128,6 +130,14 @@ pub fn composite_under(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origi
     if pixels.len() < w * h * 4 || mask.len() < w * h * 4 {
         return;
     }
+    crate::finish::in_bands(pixels, mask, w, h, |px, m, first, rows| {
+        composite_band(px, m, w, first, rows, origin, fade, strength, blend, with_noise);
+    });
+}
+
+/// The rows `first..first + h` of [`composite_under`]; the buffers start at row `first`.
+#[allow(clippy::too_many_arguments)]
+fn composite_band(pixels: &mut [u8], mask: &[u8], w: usize, first: usize, h: usize, origin: (i32, i32), fade: u8, strength: f64, blend: &Blend, with_noise: bool) {
     let strength = strength.clamp(0.0, 1.0) as f32;
     let fade = fade as f32 / 255.0;
     let rects = blend.rects();
@@ -138,7 +148,7 @@ pub fn composite_under(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origi
     let mut columns: Vec<Option<Vec<Axis>>> = vec![None; blend.layers.len()];
     let mut rows: Vec<Option<Axis>> = vec![None; blend.layers.len()];
     for y in 0..h {
-        let sy = origin.1 + y as i32;
+        let sy = origin.1 + (first + y) as i32;
         rows.iter_mut().for_each(|r| *r = None);
         for x in 0..w {
             let i = (y * w + x) * 4;
@@ -153,7 +163,10 @@ pub fn composite_under(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origi
                 last = monitor_index_for(&rects, sx, sy).unwrap_or(0);
             }
             let layer = &blend.layers[last];
-            let colour = if fast && layer.valid() {
+            let bend = blend.lens.and_then(|lens| lens.bend_at(x as i32, (first + y) as i32).map(|b| (b, lens.spread())));
+            let colour = if let Some(((bx, by), spread)) = bend {
+                [0, 1, 2].map(|c| blend.colour(last, sx as f32 + 0.5 + bx * spread[c], sy as f32 + 0.5 + by * spread[c])[c])
+            } else if fast && layer.valid() {
                 let cols = columns[last].get_or_insert_with(|| {
                     (0..w).map(|c| layer.map((origin.0 + c as i32) as f32 + 0.5, layer.rect[0], layer.w)).collect()
                 });
@@ -162,6 +175,7 @@ pub fn composite_under(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, origi
             } else {
                 blend.colour(last, sx as f32 + 0.5, sy as f32 + 0.5)
             };
+            let colour = blend.lens.map_or(colour, |lens| lens.grade(colour));
             let a = coverage as f32 / 255.0 * fade * strength;
             let n = if with_noise {
                 let r = &rects[last];
@@ -322,6 +336,23 @@ mod tests {
     }
 
     #[test]
+    fn a_big_surface_split_over_threads_gets_the_same_pixels() {
+        let (w, h) = (640usize, 480usize);
+        let px: Vec<u8> = (0..64 * 64u32).flat_map(|i| [(i * 7) as u8, (i * 13) as u8, (i / 5) as u8, 255]).collect();
+        let layers = [Layer { rect: [0, 0, 512, 512], k: 8, w: 64, h: 64, px: &px, solid: None }];
+        let shapes = [crate::finish::Shape { rect: crate::geometry::Rect::new(0, 0, w as i32, h as i32), radii: [12.0; 4], shown: 1.0, title: false }];
+        let lens = crate::finish::Finish::Glass.lens(&shapes, 96, [255; 3]);
+        let mask = vec![255u8; w * h * 4];
+        for lens in [None, lens.as_ref()] {
+            let blend = Blend { lens, ..Blend::new(&layers) };
+            let (mut split, mut whole) = (vec![0u8; w * h * 4], vec![0u8; w * h * 4]);
+            composite_under(&mut split, &mask, w, h, (-20, 15), 230, 1.0, &blend, true);
+            composite_band(&mut whole, &mask, w, 0, h, (-20, 15), 230, 1.0, &blend, true);
+            assert!(split == whole);
+        }
+    }
+
+    #[test]
     fn bilinear_reads_pixel_centres_exactly_and_interpolates_between() {
         let px = flat_px(2, 1, |x, _| if x == 0 { 0 } else { 200 });
         let l = layer([0, 0, 8, 4], 4, 2, 1, &px);
@@ -406,7 +437,7 @@ mod tests {
         let before = [layer([0, 0, 2, 2], 1, 2, 2, &old)];
         let mut p = surface(2, 2, [0; 4]);
         let mask = surface(2, 2, [255; 4]);
-        let blend = Blend { layers: &now, from: Some((&before, 0.25)) };
+        let blend = Blend { layers: &now, from: Some((&before, 0.25)), lens: None };
         composite_under(&mut p, &mask, 2, 2, (0, 0), 255, 1.0, &blend, false);
         assert_eq!(p[0], 125);
     }
@@ -419,7 +450,7 @@ mod tests {
         let mut fast = surface(61, 29, [0; 4]);
         let mut slow = surface(61, 29, [0; 4]);
         composite_under(&mut fast, &mask, 61, 29, (-30, -5), 255, 1.0, &Blend::new(&l), true);
-        let slow_blend = Blend { layers: &l, from: Some((&[], 1.0)) };
+        let slow_blend = Blend { layers: &l, from: Some((&[], 1.0)), lens: None };
         composite_under(&mut slow, &mask, 61, 29, (-30, -5), 255, 1.0, &slow_blend, true);
         assert_eq!(fast, slow);
     }

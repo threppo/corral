@@ -262,3 +262,7 @@ screen edges, a browser drop while hidden, Win+D with idle hiding, live-wallpape
 ## Amendment (2026-10-22, user decision)
 
 Loose desktop icons keep their own Range, as Corral already stores it per icon; a loose icon dragged to a screen edge and held is carried to the next Range like a Corral. No Range-position dots (question 1).
+
+## Amendment (2026-12-21, user decision)
+
+Range-position dots are wanted after all, as section 3.6 describes, with the Range's name (named-ranges-spec 3).

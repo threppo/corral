@@ -411,6 +411,25 @@ pub fn send_focus(request: &FocusRequest) -> LiveOutcome {
 // "Configure Corral...": bring the open settings window of this layout forward instead of starting another.
 // The payload is a `ReloadRequest`: only the layout path.
 pub const RAISE_MAGIC: usize = 0x4352_5253 + 1;
+// Settings > Ranges asks the running Corral which shortcuts another program holds. The payload is a `ReloadRequest`.
+pub const RANGE_KEYS_MAGIC: usize = 0x4352_5253 + 2;
+/// Bit = number of a Range whose shortcut is held elsewhere; `None` when no Corral of `layout_path` answers.
+pub fn query_range_shortcuts(layout_path: &Path) -> Option<u32> {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows::core::w;
+    let bytes = ReloadRequest::new(layout_path.to_path_buf()).encode()?;
+    let data = COPYDATASTRUCT { dwData: RANGE_KEYS_MAGIC, cbData: bytes.len() as u32, lpData: bytes.as_ptr() as *mut _ };
+    let mut after = HWND::default();
+    for _ in 0..4 {
+        after = unsafe { FindWindowExW(HWND::default(), after, w!("CorralMessage"), None) }.ok().filter(|h| !h.is_invalid())?;
+        let mut result = 0usize;
+        let answered = unsafe { SendMessageTimeoutW(after, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, Some(&mut result)) };
+        if answered.0 != 0 && result & 1 == 1 { return Some((result >> 1) as u32); }
+    }
+    None
+}
 /// `Applied` when an open settings window of `layout_path` took it; otherwise the caller starts one.
 pub fn send_raise(layout_path: &Path) -> LiveOutcome {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -669,6 +688,7 @@ mod tests {
     #[test]
     fn reload_payload_validation() {
         assert!(![RELOAD_MAGIC, LIVE_MAGIC, FOCUS_MAGIC].contains(&RAISE_MAGIC), "each request has its own magic");
+        assert!(![RELOAD_MAGIC, LIVE_MAGIC, FOCUS_MAGIC, RAISE_MAGIC].contains(&RANGE_KEYS_MAGIC));
         let r = ReloadRequest::new("QA/layout.json".into());
         let bytes = r.encode().unwrap();
         assert_eq!(ReloadRequest::decode(RELOAD_MAGIC, &bytes).unwrap(), r);

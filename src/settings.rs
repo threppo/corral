@@ -163,6 +163,9 @@ settings_storage_schema! {
     pub desktop_blend_icon_opacity: u8,
     #[serde(rename = "DesktopBlendStyle")]
     pub desktop_blend_style: String,
+    /// What Corral bodies are made of ([`crate::finish::Finish`]); absent in older files = plain.
+    #[serde(rename = "SurfaceFinish")]
+    pub surface_finish: String,
     // Personalization (4.3)
     #[serde(rename = "Color")]
     pub color: u32,
@@ -448,6 +451,7 @@ impl Default for Settings {
             desktop_blend_uses_tint_icons_color: false,
             desktop_blend_icon_opacity: 153, // camouflage-spec 5.1: 60% on the byte scale.
             desktop_blend_style: crate::camouflage::BlendStyle::AdaptiveGlass.as_setting().into(),
+            surface_finish: crate::finish::Finish::Flat.as_setting().into(),
             color: 0,                  // RGB(0,0,0)
             text_color: 0x00FF_FFFF,   // RGB(255,255,255)
             text_color_auto: true,
@@ -557,6 +561,7 @@ pub enum Field {
     BlendUsesTintColor,
     BlendIconOpacity,
     BlendStyle,
+    SurfaceFinish,
     FadeInOpacity,
     FadedGroupsVisible,
     TabsStyle,
@@ -658,6 +663,10 @@ impl Settings {
         crate::camouflage::BlendStyle::from_setting(&self.desktop_blend_style)
     }
 
+    pub fn finish(&self) -> crate::finish::Finish {
+        crate::finish::Finish::from_setting(&self.surface_finish)
+    }
+
     pub fn get(&self, f: Field) -> i64 {
         use Field::*;
         match f {
@@ -672,6 +681,7 @@ impl Settings {
             BlendUsesTintColor => b(self.desktop_blend_uses_tint_icons_color),
             BlendIconOpacity => self.desktop_blend_icon_opacity as i64,
             BlendStyle => self.blend_style().index(),
+            SurfaceFinish => self.finish().index(),
             FadeInOpacity => b(self.fade_in_opacity_on_mouseover),
             FadedGroupsVisible => b(layout_flags().any_group_faded),
             TabsStyle => self.tabs_style as i64,
@@ -777,6 +787,7 @@ impl Settings {
             BlendUsesTintColor => self.desktop_blend_uses_tint_icons_color = on,
             BlendIconOpacity => self.desktop_blend_icon_opacity = v.clamp(0, 255) as u8,
             BlendStyle => self.desktop_blend_style = crate::camouflage::BlendStyle::from_index(v).as_setting().into(),
+            SurfaceFinish => self.surface_finish = crate::finish::Finish::from_index(v).as_setting().into(),
             FadeInOpacity => self.fade_in_opacity_on_mouseover = on,
             FadedGroupsVisible | PeekWinSpaceNote | PeekToggleFallback | PeekHoldFallback | PeekHookFailed => {},
             TabsStyle => self.tabs_style = v.clamp(0, 3) as u32,

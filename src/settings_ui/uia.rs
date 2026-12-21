@@ -615,6 +615,7 @@ fn measure_page(
                         .map(|x| x.0)
                         .unwrap_or(row.row.text)
                         .into(),
+                    _ if super::ranges::number_of(row.row.text).is_some() => format!("Edit {}", row.row.text),
                     _ => row
                         .row
                         .button_text

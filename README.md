@@ -55,8 +55,10 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
   and Rounded give each tab its own full-width title bar with its own menu, close and Up buttons;
   Menu only lists the tabs from an arrow on the title. Single Corrals follow the same style, so
   they match. Pick a style in Settings or from a tab set's menu under Tabs > Tab style.
-- **Look presets**: change the whole look in one click with Frosted Dark, Clear Minimal, Adaptive
-  Glass, Quiet Fade or High Legibility, and revert if you don't like it.
+- **Look presets**: change the whole look in one click. Adaptive Glass bends your wallpaper at its
+  polished edges, Frosted Dark is smoky and lit from above, Aurora glows in your wallpaper's colors,
+  Quiet Fade melts into the desktop, Clear Minimal is just a fine outline and High Legibility is
+  solid. The **Surface** setting picks the material on its own.
 - **Title icons and item counts**: give a Corral a small symbol next to its name, and show how many
   items or tasks each one holds.
 - **Camouflage**: icons blend into the wallpaper, for a quieter desktop. **Adaptive glass** tints them

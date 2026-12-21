@@ -15,6 +15,7 @@ struct StyleKey {
     shade: u32,
     square: bool,
     outline: bool,
+    finish: crate::finish::Finish,
     opacity: u8,
     uses_tint: bool,
     blend_style: camouflage::BlendStyle,
@@ -281,6 +282,7 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
         shade: settings.darken_titlebars,
         square: settings.square_edges,
         outline: settings.outline,
+        finish: settings.finish(),
         opacity: settings.desktop_blend_icon_opacity,
         uses_tint: settings.desktop_blend_uses_tint_icons_color,
         blend_style: settings.blend_style(),
@@ -377,6 +379,7 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
             ctx.clear(Rgba::TRANSPARENT);
             group_paint::paint_fills(&mut group_paint::CtxSink(ctx), &paint)
         })?;
+        let shapes = group_paint::finish_shapes(&paint);
         if p.blur != 0 && paint.high_contrast.is_none() {
             tint::composite_backdrop_from(
                 p.body.pixels_mut(),
@@ -385,9 +388,15 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
                 h as usize,
                 (0, 0),
                 255,
-                1.0,
+                settings.finish().lens(&shapes, dpi, paint.text_rgb()).as_ref(),
                 sampled,
             );
+        }
+        if paint.high_contrast.is_none() {
+            let samples = camouflage::sample_rect(sampled, [0, 0, w as i32, h as i32], 32);
+            settings.finish().paint_light(p.body.pixels_mut(), p.mask.pixels(), w as usize, h as usize, &crate::finish::Light {
+                shapes: &shapes, dpi, fade: 255, accents: crate::finish::accents(&camouflage::coarse_grid_4x4(&samples)), ink: paint.text_rgb(),
+            });
         }
     }
     profile.mark("body");

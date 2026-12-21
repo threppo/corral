@@ -296,6 +296,15 @@ impl App {
         self.find_overlay.as_ref().is_some_and(|f| f.hwnd == hwnd)
     }
 
+    /// " · Gaming" after a place on another Range than the first; the first is mentioned only by its name.
+    fn range_suffix(&self, range: i32) -> String {
+        if self.settings.swipe_enabled && (range > 0 || self.layout.range_name(range).is_some()) {
+            format!(" · {}", self.layout.range_label(range))
+        } else {
+            String::new()
+        }
+    }
+
     /// Collect every searchable item across all Corrals, Folder Gates, and loose desktop items.
     fn collect_search_candidates(&self) -> Vec<Candidate> {
         let mut out = Vec::new();
@@ -304,11 +313,7 @@ impl App {
         // 1. Corrals and Folder Gates (all Ranges and inactive tabs included).
         for group in &self.layout.groups {
             let range = if group.all_pages || !self.settings.swipe_enabled { 0 } else { group.swipe_index };
-            let range_suffix = if self.settings.swipe_enabled && !group.all_pages && group.swipe_index > 0 {
-                format!(" · Range {}", group.swipe_index + 1)
-            } else {
-                String::new()
-            };
+            let range_suffix = if group.all_pages { String::new() } else { self.range_suffix(range) };
             match &group.content {
                 GroupContent::Items { items } => {
                     let title = if group.title.is_empty() { "Corral" } else { group.title.as_str() };
@@ -371,11 +376,7 @@ impl App {
                 continue;
             }
             let range = if self.settings.swipe_enabled { self.layout.icon_page(&item.shell.parsing_name) } else { 0 };
-            let location = if self.settings.swipe_enabled && range > 0 {
-                format!("Desktop · Range {}", range + 1)
-            } else {
-                "Desktop".to_string()
-            };
+            let location = format!("Desktop{}", self.range_suffix(range));
             out.push(Candidate {
                 display_name: item.shell.display_name.clone(),
                 parsing_name: item.shell.parsing_name.clone(),
@@ -510,20 +511,9 @@ impl App {
             });
         }
         if self.settings.swipe_enabled {
-            let max_range = self
-                .layout
-                .groups
-                .iter()
-                .filter(|g| !g.all_pages)
-                .map(|g| g.swipe_index)
-                .max()
-                .unwrap_or(0)
-                .max(self.pages.current)
-                .max(1)
-                .min(7);
-            for r in 0..=max_range {
+            for r in (0..self.pages_count()).filter(|r| *r != self.pages.current) {
                 cmds.push(CommandEntry {
-                    title: format!("Switch to Range {}", r + 1),
+                    title: format!("Switch to {}", self.layout.range_label(r)),
                     category: "Range",
                     glyph: "\u{E809}",
                     keywords: "page workspace desktop range",
@@ -1113,8 +1103,9 @@ impl App {
     }
 
     fn reveal_candidate(&mut self, candidate: &Candidate) {
-        // Switch Range if the item lives on a different Range.
-        if self.settings.swipe_enabled && candidate.range != self.pages.current {
+        // Switch Range if the item lives on a different Range. A Corral shown on every Range is here already.
+        let everywhere = self.layout.groups.iter().any(|g| Some(g.id) == candidate.group_id && g.all_pages);
+        if self.settings.swipe_enabled && !everywhere && candidate.range != self.pages.current {
             self.page_to(candidate.range);
         }
         // Switch tab, unfold, clear any conflicting search filter, and scroll into view.

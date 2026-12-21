@@ -48,6 +48,12 @@ pub(super) struct State {
     carry_start: Option<i32>,
     carry_added: bool,
     bar: Option<Bar>,
+    /// Counts replaced layouts (undo, redo, a restored backup): a Range number from before one is stale.
+    pub(super) replaced: u32,
+    /// The Range dots while they show (`range_dots.rs`).
+    pub(super) dots: Option<super::range_dots::Dots>,
+    /// The Range shortcuts Corral asked Windows for (`range_keys.rs`).
+    pub(super) keys: Vec<super::range_keys::Key>,
     chord_until: u64,
     edge_capture: bool,
     gate_cache: Option<(u64, bool)>,
@@ -101,19 +107,21 @@ impl App {
         if let Some(shift) = shift {
             for g in &mut self.layout.groups { g.swipe_index = g.swipe_index.saturating_add(shift); }
             for v in self.layout.icon_pages.values_mut() { *v = v.saturating_add(shift); }
+            for r in &mut self.layout.ranges { r.number = r.number.saturating_add(shift); }
         }
         self.pages.count = self.pages_derived_count();
         unsafe { SetTimer(self.message_window, TIMER_PRUNE, PRUNE_MS, None); }
         self.pages_report();
     }
 
-    /// Range numbers in use: unpinned Corrals and loose icons. `stored` also lists icon rows whose item is
+    /// Range numbers in use: unpinned Corrals, loose icons and named Ranges. `stored` also lists icon rows whose item is
     /// not on the desktop (used before the desktop is read).
     fn pages_numbers(&self, stored: bool) -> Vec<i32> {
         let mut numbers: Vec<i32> = self.layout.groups.iter().filter(|g| !g.all_pages).map(|g| g.swipe_index).collect();
         numbers.extend(self.items.iter().filter(|i| self.group_of(&i.shell.parsing_name).is_none())
             .map(|i| self.layout.icon_page(&i.shell.parsing_name)));
         if stored { numbers.extend(self.layout.icon_pages.values().copied()); }
+        numbers.extend(self.layout.ranges.iter().map(|r| r.number));
         numbers
     }
 
@@ -260,6 +268,7 @@ impl App {
     }
 
     pub(super) fn page_cancel_motion(&mut self) {
+        self.dots_hide();
         self.pages.animation = None;
         self.pages.touches.clear();
         self.pages.touch_pan.reset();
@@ -296,6 +305,7 @@ impl App {
         self.end_header_press(false);
         if self.pages.animation.is_some() { self.page_retarget(target); return; }
         if target == self.pages.current { return; }
+        self.dots_show(target);
         // SwipeShowIcons: any switch first ends Clear view, so its fade-in runs with the slide (spec 3.6)
         if self.settings.swipe_show_icons_on_initiate { self.qh_end_hidden(); }
         let (style, animate) = (self.settings.swipe_animation_style, motion::animations_enabled());
@@ -324,6 +334,7 @@ impl App {
         let slide = match pages::retarget_plan(animation.from_page, animation.target, next) {
             pages::Retarget::Ignore => { self.pages.animation = Some(animation); return; }
             pages::Retarget::Return => {
+                self.dots_show(next);
                 animation.target = next;
                 pages::retarget_offset(&mut animation.tween, now, 0.0, animation.width, style, animate);
                 self.pages.animation = Some(animation);
@@ -331,6 +342,7 @@ impl App {
             }
             pages::Retarget::Continue { direction } => direction,
         };
+        self.dots_show(next);
         let shown = Surface::new(self.surface.width(), self.surface.height()).ok().map(|mut s| {
             s.pixels_mut().copy_from_slice(self.surface.pixels());
             s
@@ -625,7 +637,7 @@ impl App {
         let Some(start) = self.pages.carry_start.take() else { return };
         self.pages.carry.reset();
         self.bar_hide();
-        if self.pages_target() != start { self.page_cancel_motion(); self.page_finish(start); }
+        if self.pages_target() != start { self.page_cancel_motion(); self.page_finish(start); self.dots_show(start); }
         self.pages.carry_added = false;
     }
 
@@ -646,7 +658,7 @@ impl App {
     /// Delete every empty Range except the shown one, renumbering everything above it. Only numbers change.
     pub(super) fn pages_prune(&mut self) {
         if !self.settings.swipe_enabled || self.pages.animation.is_some() || self.carry_kind().is_some() { return; }
-        if tick_ms() < PRUNE_ARM_MS { return; }
+        if tick_ms() < PRUNE_ARM_MS || super::range_menu::naming() { return; }
         if self.items.is_empty() && !self.layout.icon_pages.is_empty() { return; }
         let count = self.pages_count();
         // stored icon rows of items that are not listed right now keep their Range alive
@@ -654,15 +666,29 @@ impl App {
         let present: Vec<i32> = self.items.iter().filter(|i| self.group_of(&i.shell.parsing_name).is_none())
             .map(|i| self.layout.icon_page(&i.shell.parsing_name)).collect();
         let stored: Vec<i32> = self.layout.icon_pages.values().copied().collect();
-        let removed = pages::removals(count, self.pages.current, &groups, &present, &stored);
+        let named: Vec<i32> = self.layout.ranges.iter().map(|r| r.number).collect();
+        let removed = pages::removals(count, self.pages.current, &groups, &present, &stored, &named);
         if removed.is_empty() { self.pages.count = count; return; }
         for g in &mut self.layout.groups { g.swipe_index = pages::renumber(g.swipe_index, &removed); }
         for v in self.layout.icon_pages.values_mut() { *v = pages::renumber(*v, &removed); }
+        crate::range_names::renumber(&mut self.layout.ranges, &removed);
         self.pages.current = pages::renumber(self.pages.current, &removed);
         self.pages.count = count - removed.len() as i32;
         log(&format!("pages: removed empty Ranges {removed:?}, {} left", self.pages.count));
+        self.sync_range_keys();
         self.save();
         self.page_refresh();
+        if self.dots_visible() { self.dots_show(self.pages.current); }
+    }
+
+    /// Undo or redo replaced the layout: Ranges that exist only by an old count are gone, and the shown one
+    /// must be one that exists. The view stays on the Range called `shown` when its number changed.
+    pub(super) fn pages_after_history(&mut self, shown: Option<&str>) {
+        self.pages.replaced += 1;
+        self.pages.count = self.pages_derived_count();
+        let named = shown.and_then(|name| self.layout.ranges.iter().find(|r| r.name == name)).map(|r| r.number);
+        let current = named.unwrap_or(self.pages.current).clamp(0, self.pages.count - 1);
+        if current != self.pages.current { self.pages.current = current; self.dots_show(current); }
     }
 
     // ---- timers ----------------------------------------------------------------------------
@@ -687,6 +713,7 @@ impl App {
             }
             TIMER_CARRY => { self.carry_tick(); true }
             TIMER_PRUNE => { self.pages_prune(); true }
+            super::range_dots::TIMER_DOTS => { self.dots_timer(); true }
             TIMER_CHORD => {
                 // the both-buttons chord must not leave a context menu behind (spec 3.3.6)
                 let mut gui = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };

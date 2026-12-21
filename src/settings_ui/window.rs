@@ -2133,6 +2133,7 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
             invalidate(hwnd);
         }
         Hit::SavedDeskSetups => show_desk_setups(hwnd),
+        Hit::EditRange { number, anchor } => edit_range(hwnd, number, anchor),
         Hit::ColorTarget { anchor } => select_color_target(hwnd, anchor),
         Hit::StyleMenu { .. } => {} // Legacy IDs are no longer reachable from the redesigned pages.
         Hit::Help(label) => {
@@ -2163,6 +2164,9 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
                 }
                 if p == Page::Layout && st.settings.get(Field::LayoutPreserve) == 2 {
                     super::desk_setups::refresh(&st.layout_path);
+                }
+                if p == Page::Pages {
+                    super::ranges::refresh(&st.layout_path);
                 }
                 if p == Page::Personalization {
                     reload_color_target(st);
@@ -2750,6 +2754,69 @@ fn show_desk_setups(hwnd: HWND) {
     invalidate(hwnd);
 }
 
+/// Settings > Ranges, "Edit…": the name, and once there is one the shortcut (named-ranges-spec 3, 4).
+fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
+    use crate::desk_setup::{Action, RangeEdit};
+    const NAME: usize = 1;
+    const SHORTCUT: usize = 100;
+    let ranges = super::ranges::list().ranges;
+    let label = crate::range_names::label(&ranges, number);
+    let mut edit = None;
+    if crate::range_names::name_of(&ranges, number).is_some() {
+        let choices = super::ranges::choices(&ranges, number);
+        let mut entries = vec![Entry::Item { id: NAME, text: "Rename…".into(), checked: false, enabled: true }, Entry::Sep];
+        entries.extend(choices.iter().enumerate().map(|(i, (text, _, checked, enabled))| Entry::Item {
+            id: SHORTCUT + i,
+            text: text.clone(),
+            checked: *checked,
+            enabled: *enabled,
+        }));
+        match show_corral_menu(hwnd, &entries, anchor) {
+            None => return,
+            Some(NAME) => {}
+            Some(id) => {
+                let Some((_, value, checked, _)) = id.checked_sub(SHORTCUT).and_then(|i| choices.get(i)) else { return };
+                if *checked { return; }
+                edit = Some(RangeEdit::Shortcut((*value != 0).then_some(*value)));
+            }
+        }
+    }
+    let edit = match edit {
+        Some(edit) => edit,
+        None => match ask_range_name(hwnd, &ranges, number, &label) {
+            Some(name) => RangeEdit::Name(name),
+            None => return,
+        },
+    };
+    let result = run_desk_request(hwnd, Action::EditRange { number, label, edit });
+    if let Some(st) = state_mut(hwnd) {
+        super::ranges::refresh(&st.layout_path);
+        clamp_scroll(st, hwnd);
+        invalidate(hwnd);
+    }
+    if let Err(message) = result {
+        notify(hwnd, &message, false);
+    }
+}
+
+/// The new name, checked against the names shown here; `None` = cancelled or unchanged.
+fn ask_range_name(hwnd: HWND, ranges: &[crate::range_names::NamedRange], number: i32, label: &str) -> Option<String> {
+    let light = state_mut(hwnd)?.theme.light;
+    let mut value = crate::range_names::name_of(ranges, number).unwrap_or_default().to_string();
+    let mut error = None;
+    loop {
+        let answer = crate::dialog::show(hwnd, light, crate::app::range_name_spec(false, label, &value, error));
+        if answer.action != crate::dialog::Action::Primary {
+            return None;
+        }
+        value = answer.text;
+        match crate::range_names::set_name(&mut ranges.to_vec(), number, &value) {
+            Ok(changed) => return changed.then_some(value),
+            Err(e) => error = Some(e),
+        }
+    }
+}
+
 /// desk-setups-spec 6: the engine is the sole writer; settings carries a nonce-checked request.
 fn run_desk_request(
     hwnd: HWND,
@@ -2774,7 +2841,7 @@ fn run_desk_request(
         save_with(st, |latest| {
             if latest.desk_setup_request.is_some() {
                 return Err(std::io::Error::other(
-                    "Corral is still processing a saved setup request. Try again in a moment.",
+                    "Corral is still working on the last change. Try again in a moment.",
                 ));
             }
             nonce = backups::issue_nonce(
@@ -2836,9 +2903,9 @@ fn run_desk_request(
                 if let Some(st) = state_mut(hwnd) {
                     accept_settings(st, latest);
                 }
-                return Err("Corral did not answer. The saved setup request was withdrawn. Make sure Corral is running and try again.".into());
+                return Err("Corral did not answer, so nothing was changed. Make sure Corral is running and try again.".into());
             }
-            return Err("Corral is still processing the saved setup request. Check the list again in a moment.".into());
+            return Err("Corral is still working on this change. Check the list again in a moment.".into());
         }
         unsafe {
             MsgWaitForMultipleObjects(None, false, 100, QS_ALLINPUT);
@@ -4095,6 +4162,10 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                         invalidate(hwnd);
                     }
                 }
+                if st.view.page == Page::Pages && super::ranges::refresh(&st.layout_path) {
+                    clamp_scroll(st, hwnd);
+                    invalidate(hwnd);
+                }
             }
             check_scope_alive(hwnd);
             return LRESULT(0);
@@ -4616,6 +4687,9 @@ pub fn run_settings_window(
         }
         if (*raw).view.page == Page::Layout && (*raw).settings.get(Field::LayoutPreserve) == 2 {
             super::desk_setups::refresh(&(*raw).layout_path);
+        }
+        if (*raw).view.page == Page::Pages {
+            super::ranges::refresh(&(*raw).layout_path);
         }
         SetTimer(hwnd, TIMER_DESK_SETUP, 1000, None);
         (*raw).tip = create_tooltip(hwnd, instance);

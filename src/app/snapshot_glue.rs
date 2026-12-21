@@ -644,6 +644,7 @@ impl App {
         self.title_clock = None;
         self.pending_drops.clear();
         self.pages.current = 0;
+        self.pages.replaced += 1;
         // Group windows, portal shell views (not saved back: the old layout is being replaced)
         // and scrollbars are rebuilt from the new layout.
         self.drop_registrations.clear();

@@ -35,6 +35,7 @@ mod camouflage_preview;
 pub(super) mod color_popover;
 mod content;
 mod desk_setups;
+mod ranges;
 mod desktop_pages;
 mod help;
 pub mod kit;
@@ -519,6 +520,7 @@ fn gates_state(gates: &[Gate], settings: &Settings) -> (bool, bool) {
             Gate::MultiMonitor => {
                 visible &= settings.multi_monitor_options_visible(monitor_count())
             }
+            Gate::Range(number) => visible &= ranges::exists(number),
             Gate::Show(f) => visible &= settings.is_on(f),
             Gate::Enable(f) => enabled &= settings.is_on(f),
             Gate::EnableNot(f) => enabled &= !settings.is_on(f),
@@ -1185,6 +1187,11 @@ pub enum Hit {
     Help(&'static str),
     SwapMonitors,
     SavedDeskSetups,
+    /// Settings > Ranges: "Edit…" of a Range; menu anchored below the button.
+    EditRange {
+        number: i32,
+        anchor: (i32, i32),
+    },
     Nothing,
     Nav(Page),
     /// Link card that switches page (Welcome).
@@ -1316,6 +1323,12 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
             }
             if row.row.button_text == Some("Saved setups…") && inside(control_rect(row, dpi)?) {
                 return Ok(Hit::SavedDeskSetups);
+            }
+            if row.row.button_text == Some(ranges::EDIT) && inside(control_rect(row, dpi)?) {
+                if let Some(number) = ranges::number_of(row.row.text) {
+                    let r = control_rect(row, dpi)?;
+                    return Ok(Hit::EditRange { number, anchor: (r.left as i32, r.bottom as i32) });
+                }
             }
             if row.row.button_text == Some("Open folder") && inside(control_rect(row, dpi)?) {
                 return Ok(Hit::OpenSettingsFolder);

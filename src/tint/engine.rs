@@ -380,7 +380,7 @@ pub fn with_blur_blend<R>(f: impl FnOnce(&Blend) -> R) -> Option<R> {
         return None;
     }
     let from_layers = fade.as_ref().map(|(from, w)| (from.blur_layers(), *w));
-    let blend = Blend { layers: &layers, from: from_layers.as_ref().map(|(l, w)| (l.as_slice(), *w)) };
+    let blend = Blend { layers: &layers, from: from_layers.as_ref().map(|(l, w)| (l.as_slice(), *w)), lens: None };
     Some(f(&blend))
 }
 
