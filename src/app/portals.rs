@@ -670,6 +670,7 @@ impl App {
             let tab_members = self.append_common_menu(menu, id, &shared, |menu| {
                 append_gate_items(menu, &portal_menu::content_items(&state, &self.group_columns(id)));
                 append_gate_items(menu, &[portal_menu::filter_menu(group.gate_filter.as_ref())]);
+                self.append_new_section(menu, id);
             });
             Some(tab_members)
         }
@@ -691,6 +692,8 @@ impl App {
             self.open_group_search(id);
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::OPEN_ALL as usize {
             self.open_all(id);
+        } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::NEW_SECTION as usize {
+            self.new_section(id, &[]);
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::RENAME as usize {
             self.portal_rename(id);
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize {

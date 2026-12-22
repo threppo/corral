@@ -231,6 +231,9 @@ pub struct Group {
     /// Parsing names pinned to the top slots of this Corral or Gate regardless of sort order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_items: Vec<String>,
+    /// Named headings inside this Corral (sections-spec). Absent for Corrals without any.
+    #[serde(default, skip_serializing_if = "crate::sections::Sections::is_empty")]
+    pub sections: crate::sections::Sections,
     /// An offset stored by an older build under `scroll`: read so that it is not carried as an unknown
     /// key, never written (scrollbar-spec 1).
     #[serde(default, rename = "scroll", skip_serializing)]
@@ -491,6 +494,9 @@ pub struct Layout {
     /// Folder Gate preferences (folder-gate-views-spec 7), shared by folder key.
     #[serde(default, skip_serializing_if = "crate::view_state::ViewStates::is_empty")]
     pub view_states: crate::view_state::ViewStates,
+    /// Headings of the folders Folder Gates show (sections-spec 5), by folder key.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub folder_sections: std::collections::BTreeMap<String, crate::sections::Sections>,
     /// folder-gate-views-spec 7: raw non-object entries archived only when that folder is patched.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub view_unparsed: std::collections::BTreeMap<String, crate::view_state::StoredJson>,
@@ -540,6 +546,7 @@ impl Layout {
             ranges: Default::default(),
             view_states: Default::default(),
             view_unparsed: Default::default(),
+            folder_sections: Default::default(),
             seen: Default::default(),
             manual: Default::default(),
             // a brand-new layout has nothing to protect: its first items are evaluated as new
@@ -642,7 +649,7 @@ impl Layout {
                 items.retain(|i| !i.eq_ignore_ascii_case(item));
             }
             if group.id != id {
-                group.pinned_items.retain(|p| !p.eq_ignore_ascii_case(item));
+                group.forget_item(item);
             }
         }
         if let Some(group) = self.group_mut(id) {
@@ -704,7 +711,7 @@ impl Layout {
 
     pub fn add_group(&mut self, title: String, monitor: String, rect: Rect, content: GroupContent) -> u64 {
         let id = self.allocate_id();
-        self.groups.push(Group { id, tab: None, title, monitor, rect, preferred_size_dip: None, rescued_home: None, content, roll: RollState::Expanded, dock_top: false, dock_bottom: false, scroll: 0, nav_history: Vec::new(), view_flags: 0, hide_link_overlays: false, sort_method: 0, sort_flags: 0, swipe_index: 0, all_pages: false, opacity: 255, style: GroupStyle::default(), title_side: -1, title_side_last: -1, icon_zoom: None, gate_filter: None, icon_glyph: None, pinned_items: Vec::new(), legacy_scroll: IgnoredKey, extra: Default::default() });
+        self.groups.push(Group { id, tab: None, title, monitor, rect, preferred_size_dip: None, rescued_home: None, content, roll: RollState::Expanded, dock_top: false, dock_bottom: false, scroll: 0, nav_history: Vec::new(), view_flags: 0, hide_link_overlays: false, sort_method: 0, sort_flags: 0, swipe_index: 0, all_pages: false, opacity: 255, style: GroupStyle::default(), title_side: -1, title_side_last: -1, icon_zoom: None, gate_filter: None, icon_glyph: None, pinned_items: Vec::new(), sections: Default::default(), legacy_scroll: IgnoredKey, extra: Default::default() });
         id
     }
 
@@ -826,7 +833,7 @@ impl Layout {
                 items.retain(|i| !i.eq_ignore_ascii_case(item));
             }
             if Some(group.id) != target {
-                group.pinned_items.retain(|p| !p.eq_ignore_ascii_case(item));
+                group.forget_item(item);
             }
         }
         if let Some(group) = target.and_then(|id| self.group_mut(id)) {

@@ -222,6 +222,8 @@ impl App {
             pinned.sort_by_key(|(rank, _)| *rank);
             out = pinned.into_iter().map(|(_, item)| item).chain(rest).collect();
         }
+        let sections = self.sections_of(group);
+        if !sections.is_empty() { out.sort_by_cached_key(|i| sections.part_of(&i.shell.parsing_name)); }
         out
     }
 
@@ -239,6 +241,7 @@ impl App {
         if self.group_search.is_filtered(id) {
             return vec![("No matching items.".to_string(), false)];
         }
+        if self.has_sections(id) { return Vec::new(); } // the headings stand there
         if self.items.iter().any(|i| i.gate == Some(id)) {
             return vec![("No items match the active filter.".to_string(), false)];
         }
@@ -248,7 +251,7 @@ impl App {
     /// What an empty Corral is for, unless something else explains it (a search, a locked desktop, a Gate, a note).
     fn empty_corral_hint(&self, group: &model::Group) -> Option<&'static str> {
         let empty = matches!(&group.content, GroupContent::Items { items } if items.is_empty());
-        (empty && !self.layout.desktop_locked && !self.group_search.is_filtered(group.id)).then_some("Drop files here")
+        (empty && !self.has_sections(group.id) && !self.layout.desktop_locked && !self.group_search.is_filtered(group.id)).then_some("Drop files here")
     }
 
     /// The Corral or Gate an item belongs to: a Corral by its stored list, a Gate by the folder it shows.
@@ -1050,6 +1053,7 @@ impl App {
                             self.draw_group_cell_fx(ctx, item, x as f32, y as f32, cell, geo.dpi, group.id, cell_fx.as_ref())?;
                         }
                     }
+                    self.draw_section_heads(ctx, &group, &grid, body, fx.label)?;
                     if let Some((_, y)) = insertion {
                         let inset = to_px(8, geo.dpi);
                         ctx.fill_rect(RectF::new((body.left + inset) as f32, y as f32 - 1.0,

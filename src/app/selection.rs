@@ -345,7 +345,7 @@ pub(super) fn insert_set(layout: &mut Layout, names: &[String], id: u64, slot: u
                 items.retain(|i| !i.eq_ignore_ascii_case(name));
             }
             if group.id != id {
-                group.pinned_items.retain(|p| !p.eq_ignore_ascii_case(name));
+                group.forget_item(name);
             }
         }
     }

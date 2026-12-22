@@ -1198,12 +1198,16 @@ impl App {
             }
         }
         let initial = self.layout.groups.iter().find(|g| g.id == id).map(|g| g.title.clone()).unwrap_or_default();
+        self.open_name_edit(id, &initial, strip, true);
+    }
+
+    /// The text box for a name of Corral `id` (its title, or a section heading), over `r`.
+    pub(super) fn open_name_edit(&mut self, id: u64, initial: &str, r: Rect, centered: bool) {
         let dpi = self.group_dpi(id);
-        let r = strip;
         unsafe {
             let font = CreateFontW(-(style::TITLE_FONT_PX as i32 * dpi as i32 / 96), 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, &HSTRING::from(style::FONT));
             let owner = self.groups.iter().find(|g| g.id == id).map(|g| g.hwnd).unwrap_or(self.surface_hwnd);
-            let Ok(edit) = self.create_edit(&initial, WINDOW_STYLE(0x0001 /* ES_CENTER */ | 0x0080 /* ES_AUTOHSCROLL */),
+            let Ok(edit) = self.create_edit(initial, WINDOW_STYLE(u32::from(centered) /* ES_CENTER */ | 0x0080 /* ES_AUTOHSCROLL */),
                 Rect::new(r.left + 2, r.top + 2, r.left + 2 + (r.width() - 4).max(40), r.top + 2 + (r.height() - 4).max(12)), owner)
             else {
                 return;
@@ -1221,20 +1225,25 @@ impl App {
 
     pub(super) fn finish_naming(&mut self, commit: bool) {
         log(&format!("finish_naming commit={commit} active={}", self.naming.is_some()));
+        let section = self.naming_section.take();
         let Some((edit, id, font)) = self.naming.take() else { return };
         if commit {
             let mut buffer = [0u16; 260];
             let len = unsafe { GetWindowTextW(edit, &mut buffer) };
             // Enter / click-away commits the text as typed, even empty.
             let text = String::from_utf16_lossy(&buffer[..len.max(0) as usize]);
-            let changed = self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| g.title != text);
-            if changed {
-                self.push_undo_before("Rename Corral");
+            if let Some(section) = section {
+                self.name_section(id, section, &text);
+            } else {
+                let changed = self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| g.title != text);
+                if changed {
+                    self.push_undo_before("Rename Corral");
+                }
+                if let Some(group) = self.layout.group_mut(id) {
+                    group.title = text;
+                }
+                self.record_desk_edit(); self.save();
             }
-            if let Some(group) = self.layout.group_mut(id) {
-                group.title = text;
-            }
-            self.record_desk_edit(); self.save();
         }
         self.leave_edit(edit, Some(id));
         unsafe {
@@ -2201,6 +2210,10 @@ impl App {
                     self.select_for_menu(gate, &name);
                     let names = self.menu_names(&name);
                     self.show_item_menu(hwnd, names, (point.0 + rect.left, point.1 + rect.top));
+                } else if let Some(section) = self.section_at(index, point) {
+                    let rect = self.groups[index].rect;
+                    let screen = self.to_screen((point.0 + rect.left, point.1 + rect.top));
+                    self.show_section_menu(id, section, self.groups[index].hwnd, screen);
                 } else if !on_title {
                     let note_text = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| {
                         match &g.content {
@@ -2289,6 +2302,8 @@ impl App {
                     }
                 } else if let Some(name) = self.item_in_group(index, point) {
                     if !self.gate_open(&name, Some(id)) { let _ = shell::open_item(&name); }
+                } else if let Some(section) = self.section_at(index, point) {
+                    self.begin_section_naming(id, section);
                 } else if self.portals.contains_key(&id) && self.groups[index].body.contains(point.0, point.1) {
                     self.portal_open_folder(id); // empty Gate body: Open folder (corral-views-spec 2.3)
                 }
@@ -2381,6 +2396,10 @@ impl App {
         let dpi = self.group_dpi(id);
         let geo = self.group_geometry(&group);
         let old_cell = self.group_cells(id, dpi);
+        // with headings between the rows the first icon in view is looked up on the grid itself
+        let first = self.has_sections(id).then(|| {
+            if group.scroll == 0 { 0 } else { self.group_grid(id, dpi, geo.full_body, group.scroll).first_visible(self.group_members(&group).len()) }
+        });
         let zoom = crate::icon_zoom::canonical(percent);
         if zoom == group.icon_zoom || !self.layout.set_icon_zoom(id, zoom) {
             return; // already at this size (or at the end of the wheel range)
@@ -2388,9 +2407,11 @@ impl App {
         // the item at the top of the view stays at the top (grid-snapping-spec 2.2)
         let new_cell = self.group_cells(id, dpi);
         let count = self.group_members(&group).len();
+        let mut new_grid = self.group_grid(id, dpi, geo.full_body, 0);
+        new_grid.scroll_px = new_grid.max_scroll_px(count);
         if let Some(g) = self.layout.group_mut(id) {
             let (body_w, body_h) = (geo.full_body.width(), geo.full_body.height());
-            let px = new_cell.scroll_after_zoom(&old_cell, old_cell.cols_for(body_w), new_cell.cols_for(body_w), to_px(g.scroll, dpi), count, body_h);
+            let px = if let Some(first) = first { if first == 0 { 0 } else { new_grid.scroll_to(first, count) } } else { new_cell.scroll_after_zoom(&old_cell, old_cell.cols_for(body_w), new_cell.cols_for(body_w), to_px(g.scroll, dpi), count, body_h) };
             g.scroll = to_dip(px, dpi);
         }
         self.clamp_metric_scrolls();

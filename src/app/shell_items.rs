@@ -32,11 +32,14 @@ const MENU_PIN_TO_TOP: u32 = 0x9008;
 const MENU_FIND: u32 = 0x9009;
 const MENU_NEW_NOTE: u32 = 0x900A;
 const MENU_PRIVACY: u32 = 0x900B;
+const MENU_NEW_SECTION: u32 = 0x900C;
 const MENU_PRESET_FIRST: u32 = 0x9010;
 const MENU_PRESET_REVERT: u32 = 0x901F;
 /// Ranges submenu (`range_menu.rs`), `RANGE_COMMANDS` ids.
 const MENU_RANGES_FIRST: u32 = 0x9020;
 const MENU_ITEM_RANGE_FIRST: u32 = 0x9040;
+/// `section_glue::COMMANDS` ids.
+const MENU_ITEM_SECTION_FIRST: u32 = 0x9060;
 
 pub(super) const GATE_NEW_RENAME_TIMER: usize = 0x4780_0000;
 const GATE_NEW_RENAME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -480,7 +483,8 @@ impl App {
             });
         let any_manual = names.iter().any(|n| self.layout.is_manual(n));
         let range_entries = self.item_range_entries(&names);
-        if single || can_pin || any_manual || !range_entries.is_empty() {
+        let section_home = home_group.filter(|gid| self.new_section_offer(*gid).is_some() && names.iter().all(|n| self.shows_item(*gid, n)));
+        if single || can_pin || any_manual || section_home.is_some() || !range_entries.is_empty() {
             unsafe {
                 let _ = AppendMenuW(menu.hmenu(), MF_SEPARATOR, 0, PCWSTR::null());
                 if single {
@@ -490,6 +494,7 @@ impl App {
                     let label = if is_pinned { w!("Unpin from top\tCtrl+P") } else { w!("Pin to top\tCtrl+P") };
                     let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_PIN_TO_TOP as usize, label);
                 }
+                if let Some(gid) = section_home { self.append_item_section_menu(menu.hmenu(), MENU_ITEM_SECTION_FIRST as usize, gid, &names); }
                 if !range_entries.is_empty() { self.append_item_range_menu(menu.hmenu(), MENU_ITEM_RANGE_FIRST as usize, &range_entries); }
                 if any_manual {
                     let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_ROUND_UP_DECIDE as usize, w!("Let Round-up decide"));
@@ -516,6 +521,10 @@ impl App {
                 let name = self.items.iter().find(|i| i.shell.parsing_name.eq_ignore_ascii_case(&names[0]))
                     .map_or_else(|| "it".to_string(), |i| i.shell.display_name.clone());
                 self.item_range_command(offset as usize, range_entries, &name, owner);
+                return;
+            }
+            if let (Some(gid), Some(offset)) = (section_home, id.checked_sub(MENU_ITEM_SECTION_FIRST).filter(|n| (*n as usize) < super::section_glue::COMMANDS)) {
+                self.item_section_command(offset as usize, gid, &names);
                 return;
             }
             if any_manual && id == MENU_ROUND_UP_DECIDE {
@@ -672,7 +681,10 @@ impl App {
         if let Some(id) = gate {
             let new_path = std::path::Path::new(&old_name).with_file_name(&target);
             if let Some(new_str) = new_path.to_str() {
-                if self.layout.group_mut(id).is_some_and(|g| g.rename_pin(&old_name, new_str)) {
+                let pinned = self.layout.group_mut(id).is_some_and(|g| g.rename_pin(&old_name, new_str));
+                let folder = std::path::Path::new(&old_name).parent().and_then(|p| p.to_str()).unwrap_or_default();
+                let in_section = self.layout.edit_folder_sections(folder, |s| s.rename_item(&old_name, new_str));
+                if pinned || in_section {
                     self.record_desk_edit();
                     self.save();
                 }
@@ -690,6 +702,7 @@ impl App {
                 GroupContent::Items { items } => items.iter().position(|i| i.eq_ignore_ascii_case(&old_name)),
                 GroupContent::Portal { .. } | GroupContent::Notes { .. } => None,
             });
+            let part = group.and_then(|id| self.layout.groups.iter().find(|g| g.id == id)).map_or(0, |g| g.sections.part_of(&old_name));
             let pin_pos = group
                 .and_then(|id| self.layout.groups.iter().find(|g| g.id == id))
                 .and_then(|g| g.pinned_items.iter().position(|p| p.eq_ignore_ascii_case(&old_name)));
@@ -698,6 +711,7 @@ impl App {
             self.layout.loose.remove(&old_name.to_lowercase());
             if let Some(id) = group {
                 self.layout.insert_item(&renamed, id, index.unwrap_or(usize::MAX));
+                if let Some(g) = self.layout.group_mut(id) { g.sections.set_part(std::slice::from_ref(&renamed), part); }
                 if let Some(pos) = pin_pos {
                     if let Some(g) = self.layout.group_mut(id) {
                         if !g.is_pinned(&renamed) {
@@ -745,6 +759,9 @@ impl App {
             let _ = InsertMenuW(hmenu, 3, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(hmenu, MF_STRING, MENU_FIND as usize, w!("Find anything...\tCtrl+Alt+F"));
+            if let Some(room) = target.and_then(|id| self.new_section_offer(id)) {
+                let _ = AppendMenuW(hmenu, if room { MF_STRING } else { MF_STRING | MF_GRAYED }, MENU_NEW_SECTION as usize, w!("New section"));
+            }
             if target.is_none() && !self.settings.disabled && !self.layout.desktop_locked {
                 let _ = AppendMenuW(hmenu, MF_STRING, MENU_NEW_NOTE as usize, w!("New Note Corral"));
             }
@@ -776,6 +793,7 @@ impl App {
             Some(MENU_PASTE) => self.paste_files(target, Some(screen)),
             Some(MENU_FIND) => self.open_find_overlay(None),
             Some(MENU_NEW_NOTE) => self.create_note_corral_quick(),
+            Some(MENU_NEW_SECTION) => if let Some(id) = target { self.new_section(id, &[]) },
             Some(MENU_PRIVACY) => self.toggle_privacy(),
             Some(c) if (MENU_PRESET_FIRST..MENU_PRESET_FIRST + crate::look_presets::LookPreset::ALL.len() as u32).contains(&c) => {
                 let preset = crate::look_presets::LookPreset::ALL[(c - MENU_PRESET_FIRST) as usize];

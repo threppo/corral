@@ -51,6 +51,7 @@ pub(super) mod corral_cmd {
     pub const ICON_SIZE_EXTRA_LARGE: u32 = 31;
     pub const FIND: u32 = 32;
     pub const OPEN_ALL: u32 = 33;
+    pub const NEW_SECTION: u32 = 34;
 }
 use corral_cmd::*;
 
@@ -640,6 +641,7 @@ impl App {
         const RENAME_ID: usize = BASE + RENAME as usize;
         const FIND_ID: usize = BASE + FIND as usize;
         const OPEN_ALL_ID: usize = BASE + OPEN_ALL as usize;
+        const NEW_SECTION_ID: usize = BASE + NEW_SECTION as usize;
         const CONFIGURE_ID: usize = BASE + CONFIGURE as usize;
         const REVERSE_ID: usize = BASE + REVERSE as usize;
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id).cloned() else { return };
@@ -681,6 +683,7 @@ impl App {
                     }
                     let _ = AppendMenuW(menu, MF_POPUP, sort.0 as usize, w!("S&ort by"));
                 }
+                self.append_new_section(menu, id);
             });
             let _ = SetForegroundWindow(owner);
             // QA hook: the CORRAL_QA_PORTAL_MENU queue answers this menu too (hex ids)
@@ -699,6 +702,7 @@ impl App {
             RENAME_ID => self.begin_naming(id),
             FIND_ID => self.open_group_search(id),
             OPEN_ALL_ID => self.open_all(id),
+            NEW_SECTION_ID => self.new_section(id, &[]),
             CONFIGURE_ID => self.open_settings_window(),
             REVERSE_ID => self.set_group_sort(id, None, sorting::FLAG_REVERSE),
             c if c.checked_sub(BASE).and_then(|id| sort_method_for_command(id as u32)).is_some() => {
@@ -709,6 +713,11 @@ impl App {
             c if c > BASE => self.view_command(id, (c - BASE) as u32),
             _ => {}
         }
+    }
+
+    pub(super) fn append_new_section(&self, menu: HMENU, id: u64) {
+        let Some(room) = self.new_section_offer(id) else { return };
+        let _ = unsafe { AppendMenuW(menu, if room { MF_STRING } else { MF_STRING | MF_GRAYED }, BASE + NEW_SECTION as usize, w!("New section")) };
     }
 
     /// The menu every Corral, Gate and note has, always in this order. `content` appends what depends on what is

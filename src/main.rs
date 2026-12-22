@@ -47,6 +47,7 @@ mod scrollbar;
 #[cfg(test)]
 mod schema_compat;
 mod search;
+mod sections;
 mod settings;
 mod settings_ui;
 mod sort_prompt;

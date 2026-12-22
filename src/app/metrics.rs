@@ -23,6 +23,27 @@ pub(super) struct Slot {
     pub hit: Rect,
 }
 
+/// Where the headings of a Corral stand (sections-spec 3): the first slot of each shown section, and which section it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Heads { n: usize, at: [(usize, usize); crate::sections::MAX] }
+
+impl Heads {
+    /// `parts` = the part of every shown icon, ascending. With `all`, sections without icons have a heading too.
+    pub fn new(parts: &[usize], sections: usize, all: bool) -> Self {
+        let mut heads = Heads::default();
+        for section in 0..sections.min(crate::sections::MAX) {
+            let start = parts.partition_point(|p| *p <= section);
+            if !all && parts.get(start) != Some(&(section + 1)) { continue; }
+            heads.at[heads.n] = (start, section);
+            heads.n += 1;
+        }
+        heads
+    }
+    pub fn is_empty(&self) -> bool { self.n == 0 }
+    /// (row block, section) of every heading; block 0 is what stands above the first one.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + '_ { self.at[..self.n].iter().enumerate().map(|(i, h)| (i + 1, h.1)) }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Nav { Previous, Next, Left, Right, First, Last, PageUp, PageDown, Stay }
 
@@ -45,12 +66,70 @@ pub(super) struct Grid {
     pub dpi: u32,
     pub header: Rect,
     pub headers: [Option<HeaderCell>; 4],
+    pub heads: Heads,
 }
 
 impl Grid {
     pub fn new(m: CellMetrics, body: Rect, scroll_px: i32) -> Self {
-        Self { m, cols: m.cols_for(body.width()), body, scroll_px: scroll_px.max(0), view: View::Icons, dpi: 96, header: Rect::default(), headers: [None; 4] }
+        Self { m, cols: m.cols_for(body.width()), body, scroll_px: scroll_px.max(0), view: View::Icons, dpi: 96, header: Rect::default(), headers: [None; 4], heads: Heads::default() }
     }
+
+    /// Height of a section heading.
+    fn head_px(&self) -> i32 { crate::geometry::to_px(if self.is_list() { 24 } else { 28 }, self.dpi) }
+
+    /// First slot of row block `block`.
+    fn start(&self, block: usize) -> usize { if block == 0 { 0 } else { self.heads.at[block - 1].0 } }
+
+    /// One past its last slot; the last block has no end.
+    fn end(&self, block: usize) -> usize { if block < self.heads.n { self.start(block + 1) } else { usize::MAX } }
+
+    /// Top of the block's first row below the body's top, before scrolling. A heading stands right above it.
+    fn top(&self, block: usize) -> i32 {
+        (0..block).fold(self.m.pad_px, |y, b| y.saturating_add(self.m.rows_for(self.end(b) - self.start(b), self.cols).saturating_mul(self.m.cell_h_px)).saturating_add(self.head_px()))
+    }
+
+    fn block_of(&self, index: usize) -> usize { (0..=self.heads.n).rev().find(|b| self.start(*b) <= index).unwrap_or(0) }
+
+    /// The block at height `y` (as [`Self::top`]) and how far below its first row's top; negative on its heading.
+    fn block_at(&self, y: i32) -> (usize, i32) {
+        for block in (1..=self.heads.n).rev() {
+            let top = self.top(block);
+            if y >= top - self.head_px() { return (block, y - top); }
+        }
+        (0, y - self.m.pad_px)
+    }
+
+    /// Column and row of slot `index`, rows counted through all blocks.
+    pub fn cell_of(&self, index: usize) -> (i32, i32) {
+        let block = self.block_of(index);
+        let (cols, rel) = (self.cols.max(1) as usize, index - self.start(block));
+        let above: i32 = (0..block).map(|b| self.m.rows_for(self.end(b) - self.start(b), self.cols)).sum();
+        ((rel % cols) as i32, above + (rel / cols) as i32)
+    }
+
+    /// Top of the row slot `index` is in, below the body's top before scrolling.
+    fn row_y(&self, index: usize) -> i32 {
+        let block = self.block_of(index);
+        let row = ((index - self.start(block)) / self.cols.max(1) as usize).min(i32::MAX as usize) as i32;
+        self.top(block).saturating_add(row.saturating_mul(self.m.cell_h_px))
+    }
+
+    /// The heading of row block `block` (1 or more), scrolled.
+    pub fn head_rect(&self, block: usize) -> Rect {
+        let y = self.body.top + self.top(block) - self.scroll_px;
+        Rect::new(self.body.left, y - self.head_px(), self.body.right, y)
+    }
+
+    /// The section whose heading is under `point`.
+    pub fn head_at(&self, point: (i32, i32)) -> Option<usize> {
+        if !self.body.contains(point.0, point.1) { return None; }
+        self.heads.iter().find(|(block, _)| self.head_rect(*block).contains(point.0, point.1)).map(|(_, section)| section)
+    }
+
+    /// The part of the Corral (0, or section + 1) block `block` shows.
+    pub fn part(&self, block: usize) -> usize { if block == 0 { 0 } else { self.heads.at[block - 1].1 + 1 } }
+
+    pub fn slots(&self, block: usize, count: usize) -> std::ops::Range<usize> { self.start(block).min(count)..self.end(block).min(count) }
 
     pub fn for_view(view: View, mut m: CellMetrics, dpi: u32, body: Rect, scroll_px: i32) -> Self {
         if view == View::Icons { return Self { dpi, ..Self::new(m, body, scroll_px) }; }
@@ -61,7 +140,7 @@ impl Grid {
         let header = Rect::new(body.left, body.top, body.right,
             if view == View::Details { (body.top + crate::geometry::to_px(24, dpi)).min(body.bottom) } else { body.top });
         let rows = Rect { top: header.bottom, ..body };
-        Self { m, cols: 1, body: rows, scroll_px: scroll_px.max(0), view, dpi, header, headers: [None; 4] }.with_columns(&DetailsColumns::default())
+        Self { m, cols: 1, body: rows, scroll_px: scroll_px.max(0), view, dpi, header, headers: [None; 4], heads: Heads::default() }.with_columns(&DetailsColumns::default())
     }
 
     pub fn with_columns(mut self, columns: &DetailsColumns) -> Self {
@@ -113,7 +192,7 @@ impl Grid {
                 label: Rect::new(hit.left + 2, hit.top + self.m.icon_px + crate::geometry::to_px(8, self.dpi), hit.right - 2, hit.bottom) };
         }
         let px = |d| crate::geometry::to_px(d, self.dpi);
-        let y = self.body.top + (index.min(i32::MAX as usize) as i32).saturating_mul(self.m.cell_h_px) - self.scroll_px;
+        let y = self.body.top.saturating_add(self.row_y(index)).saturating_sub(self.scroll_px);
         let left = (self.body.left + px(8)).min(self.body.right);
         let name_right = self.headers[0].map_or(self.body.right, |c| c.rect.right);
         let right = (name_right - px(8)).max(left);
@@ -128,19 +207,19 @@ impl Grid {
     /// Where slot `index` is drawn (scrolled).
     pub fn slot_rect(&self, index: usize) -> Rect {
         if self.is_list() { return self.slot(index).hit; }
-        self.m.cell_rect(index, self.cols).offset(self.body.left, self.body.top - self.scroll_px)
+        let x = self.body.left + self.m.pad_px + self.cell_of(index).0 * self.m.cell_w_px;
+        let y = self.body.top + self.row_y(index) - self.scroll_px;
+        Rect::new(x, y, x + self.m.cell_w_px, y + self.m.cell_h_px)
     }
 
     /// Slot under `point`; `None` in the padding or right of the last whole column.
     pub fn slot_at(&self, point: (i32, i32)) -> Option<usize> {
-        if self.is_list() {
-            if !self.body.contains(point.0, point.1) { return None; }
-            let y = point.1 - self.body.top + self.scroll_px;
-            if y < 0 { return None; }
-            let index = (y / self.m.cell_h_px) as usize;
-            return self.slot(index).hit.contains(point.0, point.1).then_some(index);
-        }
-        self.m.cell_at((point.0 - self.body.left, point.1 - self.body.top), self.cols, self.scroll_px)
+        if self.is_list() && !self.body.contains(point.0, point.1) { return None; }
+        let (block, y) = self.block_at(point.1 - self.body.top + self.scroll_px);
+        let x = point.0 - self.body.left - self.m.pad_px;
+        if y < 0 || x < 0 || x >= self.cols * self.m.cell_w_px { return None; }
+        let index = self.start(block) + (y / self.m.cell_h_px * self.cols + x / self.m.cell_w_px) as usize;
+        (index < self.end(block) && (!self.is_list() || self.slot(index).hit.contains(point.0, point.1))).then_some(index)
     }
 
     pub fn hit_test(&self, point: (i32, i32), count: usize) -> Option<usize> {
@@ -153,30 +232,41 @@ impl Grid {
         if count == 0 { return None; }
         let at = current.unwrap_or(0).min(count - 1);
         let cols = self.cols.max(1) as usize;
-        let page = (self.body.height() / self.m.cell_h_px).max(1) as usize * cols;
-        let last_row = (count - 1) / cols * cols;
-        let down = |by: usize| at.saturating_add(by).min(last_row + at % cols).min(count - 1);
+        let page = (self.body.height() / self.m.cell_h_px).max(1) as usize;
+        // the first slot and length of every row; a section starts a new one
+        let rows: Vec<(usize, usize)> = (0..=self.heads.n).flat_map(|b| {
+            let slots = self.slots(b, count);
+            let end = slots.end;
+            slots.step_by(cols).map(move |s| (s, cols.min(end - s)))
+        }).collect();
+        let row = rows.iter().rposition(|r| r.0 <= at).unwrap_or(0);
+        let col = at - rows[row].0;
+        let go = |to: usize| { let (start, len) = rows[to.min(rows.len() - 1)]; start + col.min(len - 1) };
+        let down = |by: usize| if row + 1 < rows.len() { go(row + by) } else { at };
         Some(match nav {
             Nav::First => 0,
             Nav::Last => count - 1,
-            Nav::Previous => at.checked_sub(cols).unwrap_or(at),
+            Nav::Previous => row.checked_sub(1).map_or(at, go),
             Nav::Next | Nav::Right if current.is_none() => 0,
-            Nav::Next => down(cols),
+            Nav::Next => down(1),
             Nav::Left => at.saturating_sub(1),
             Nav::Right => (at + 1).min(count - 1),
-            Nav::PageUp => at.checked_sub(page).unwrap_or(at % cols),
+            Nav::PageUp => go(row.saturating_sub(page)),
             Nav::PageDown => down(page),
             Nav::Stay => at,
         })
     }
 
     /// Insertion slot for a drop at `point`.
-    pub fn drop_slot(&self, point: (i32, i32), count: usize) -> usize {
-        if self.is_list() {
-            let y = (point.1 - self.body.top + self.scroll_px + self.m.cell_h_px / 2).max(0);
-            return ((y / self.m.cell_h_px) as usize).min(count);
-        }
-        self.m.drop_slot((point.0 - self.body.left, point.1 - self.body.top), self.cols, self.scroll_px, count)
+    pub fn drop_slot(&self, point: (i32, i32), count: usize) -> usize { self.drop_target(point, count).1 }
+
+    /// Row block and insertion slot for a drop at `point`; a drop on a heading goes to the front of its section.
+    pub fn drop_target(&self, point: (i32, i32), count: usize) -> (usize, usize) {
+        let (block, y) = self.block_at(point.1 - self.body.top + self.scroll_px);
+        let x = (point.0 - self.body.left - self.m.pad_px).clamp(0, (self.cols * self.m.cell_w_px - 1).max(0));
+        let row = if self.is_list() { (y + self.m.cell_h_px / 2).max(0) / self.m.cell_h_px } else { y.max(0) / self.m.cell_h_px };
+        let col = if self.is_list() { 0 } else { x / self.m.cell_w_px.max(1) };
+        (block, (self.start(block) + (row * self.cols + col) as usize).min(self.slots(block, count).end))
     }
 
     /// Largest scroll offset for `count` items.
@@ -186,24 +276,30 @@ impl Grid {
 
     /// Content height including the padding.
     pub fn content_px(&self, count: usize) -> i32 {
-        self.m.content_h_px(count, self.cols)
+        let last = self.heads.n;
+        self.top(last).saturating_add(self.m.rows_for(count.saturating_sub(self.start(last)), self.cols).saturating_mul(self.m.cell_h_px)).saturating_add(self.m.pad_px)
     }
 
     pub fn first_visible(&self, count: usize) -> usize {
         if count == 0 { return 0; }
+        if !self.heads.is_empty() { return (0..count).find(|i| self.row_y(*i) + self.m.cell_h_px > self.scroll_px).unwrap_or(count - 1); }
         (((self.scroll_px - self.m.pad_px).max(0) / self.m.cell_h_px) as usize * self.cols as usize).min(count - 1)
     }
 
     pub fn scroll_to(&self, index: usize, count: usize) -> i32 {
-        let r = self.slot_rect(index);
+        let mut r = self.slot_rect(index);
+        let block = self.block_of(index);
+        // the first row of a section comes with its heading
+        if block > 0 && self.row_y(index) == self.top(block) { r.top -= self.head_px(); }
         let next = if r.top < self.body.top { self.scroll_px + r.top - self.body.top }
             else if r.bottom > self.body.bottom { self.scroll_px + r.bottom - self.body.bottom }
             else { self.scroll_px };
         next.clamp(0, self.max_scroll_px(count))
     }
 
-    pub fn insertion_y(&self, index: usize) -> i32 {
-        self.body.top + index as i32 * self.m.cell_h_px - self.scroll_px
+    /// The line above row `slot` of block `block` in a list.
+    pub fn insertion_y(&self, (block, slot): (usize, usize)) -> i32 {
+        self.body.top + self.top(block) + slot.saturating_sub(self.start(block)) as i32 * self.m.cell_h_px - self.scroll_px
     }
 }
 
@@ -258,8 +354,8 @@ mod list_tests {
                 assert_eq!(grid.slot_at(point), Some(i));
                 assert_eq!(grid.slot_rect(i), r);
                 assert_eq!(grid.slot_at((grid.body.left, point.1)), None);
-                assert_eq!(grid.slot_at((point.0, grid.insertion_y(i))), None);
-                assert_eq!(grid.drop_slot((point.0, grid.insertion_y(i)), 10), i);
+                assert_eq!(grid.slot_at((point.0, grid.insertion_y((0, i)))), None);
+                assert_eq!(grid.drop_slot((point.0, grid.insertion_y((0, i))), 10), i);
             }
             assert_eq!(grid.slot_at((11, grid.body.bottom)), None);
             assert_eq!(grid.content_px(10), 10 * to_px(24, dpi));
@@ -312,6 +408,93 @@ mod list_tests {
             for nav in [Nav::Previous, Nav::Next, Nav::Left, Nav::Right] { assert_eq!(grid.key_slot(None, nav, 10), Some(0)); }
             for nav in [Nav::Right, Nav::PageDown, Nav::Last] { assert_eq!(grid.key_slot(Some(4), nav, 0), None); }
         }
+    }
+
+    /// Two icons above, then sections of 3, 0 and 5.
+    fn sectioned(view: View, dpi: u32, scroll: i32) -> Grid {
+        let p = |d| to_px(d, dpi);
+        let m = CellMetrics { cell_w_px: p(75), cell_h_px: p(88), icon_px: p(48), label_lines: 2, pad_px: p(8) };
+        let mut grid = Grid::for_view(view, m, dpi, Rect::new(10, 20, 10 + 2 * m.pad_px + 4 * m.cell_w_px, 20 + p(300)), scroll);
+        grid.heads = Heads::new(&[0, 0, 1, 1, 1, 3, 3, 3, 3, 3], 3, true);
+        grid
+    }
+
+    #[test]
+    fn headings_stand_between_the_rows_and_nothing_overlaps() {
+        for dpi in [96, 120, 144, 240] {
+            for view in [View::Icons, View::List, View::Details] {
+                let grid = sectioned(view, dpi, to_px(5, dpi));
+                let mut last = -10_000;
+                for block in 0..4 {
+                    if block > 0 {
+                        let head = grid.head_rect(block);
+                        assert!(head.top >= last, "{view:?} {dpi} {block}: {head:?} under {last}");
+                        last = head.bottom;
+                    }
+                    for i in grid.slots(block, 10) {
+                        let r = grid.slot_rect(i);
+                        assert!(r.top >= last - to_px(2, dpi) || r.top == grid.slot_rect(i - 1).top, "{view:?} {dpi} {i}");
+                        if grid.slots(block, 10).end == i + 1 { last = r.bottom; }
+                    }
+                }
+                assert!(20 + grid.header.height() + grid.content_px(10) - grid.scroll_px >= last, "all of it can be scrolled to");
+                let end = Grid { scroll_px: grid.max_scroll_px(10), ..grid };
+                assert!(end.slot_rect(9).bottom <= end.body.bottom);
+                assert_eq!(end.scroll_to(9, 10), end.scroll_px);
+            }
+        }
+    }
+
+    #[test]
+    fn hits_and_drops_know_the_section() {
+        for dpi in [96, 144] {
+            for view in [View::Icons, View::List] {
+                let base = sectioned(view, dpi, 0);
+                let grid = Grid { body: Rect { bottom: base.body.top + base.content_px(10), ..base.body }, ..base };
+                for i in 0..10 {
+                    let r = grid.slot_rect(i);
+                    let p = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                    assert_eq!((grid.slot_at(p), grid.head_at(p)), (Some(i), None), "{view:?} {i}");
+                    let block = if i < 2 { 0 } else if i < 5 { 1 } else { 3 };
+                    assert_eq!(grid.drop_target((p.0, r.top + 1), 10), (block, i), "{view:?} {i}");
+                }
+                for (block, section) in [(1, 0), (2, 1), (3, 2)] {
+                    let h = grid.head_rect(block);
+                    let p = (h.left + 30, (h.top + h.bottom) / 2);
+                    assert_eq!((grid.slot_at(p), grid.head_at(p)), (None, Some(section)));
+                    assert_eq!((grid.drop_target(p, 10), grid.part(block)), ((block, grid.slots(block, 10).start), section + 1));
+                }
+                assert_eq!(grid.drop_target((20, 99_999), 10), (3, 10));
+                // the free cells right of a short row belong to its own section
+                let r = grid.slot_rect(4);
+                assert_eq!(grid.drop_target((grid.body.right - 12, r.bottom - 1), 10), (1, 5));
+                assert_eq!(grid.first_visible(10), 0);
+            }
+            let icons = sectioned(View::Icons, dpi, 0);
+            let r = icons.slot_rect(4);
+            assert_eq!(icons.slot_at((r.right + 5, r.top + 5)), None, "a free cell is no icon of the next section");
+        }
+    }
+
+    #[test]
+    fn arrow_keys_walk_through_the_sections() {
+        let grid = sectioned(View::Icons, 96, 0); // rows: 0-1, 2-4, 5-8, 9
+        let go = |from: usize, nav| grid.key_slot(Some(from), nav, 10).unwrap();
+        assert_eq!((go(1, Nav::Next), go(4, Nav::Next), go(8, Nav::Next), go(9, Nav::Next)), (3, 7, 9, 9));
+        assert_eq!((go(9, Nav::Previous), go(8, Nav::Previous), go(4, Nav::Previous), go(1, Nav::Previous)), (5, 4, 1, 1));
+        assert_eq!((go(1, Nav::Right), go(5, Nav::Left), go(0, Nav::Last), go(0, Nav::PageDown)), (2, 4, 9, 9));
+        assert_eq!((grid.cell_of(1), grid.cell_of(4), grid.cell_of(9)), ((1, 0), (2, 1), (0, 3)));
+        assert_eq!(grid.scroll_to(2, 10), 0);
+        let down = Grid { scroll_px: grid.max_scroll_px(10), ..grid };
+        assert_eq!(down.body.top + down.top(1) - down.scroll_to(2, 10), down.body.top + down.head_px(), "the heading shows with its first row");
+    }
+
+    #[test]
+    fn a_search_leaves_out_headings_without_matches() {
+        let heads = Heads::new(&[1, 3, 3], 3, false);
+        assert_eq!(heads.iter().collect::<Vec<_>>(), [(1, 0), (2, 2)]);
+        assert_eq!(Heads::new(&[], 2, true).iter().count(), 2);
+        assert!(Heads::new(&[0, 0], 0, true).is_empty());
     }
 
     #[test]
@@ -402,7 +585,9 @@ impl App {
         if view != View::Icons { m.icon_px = self.small_icon_px(dpi); }
         let top_bar = self.group_top_bar_height(id, dpi);
         let body = Rect { top: (body.top + top_bar).min(body.bottom), ..body };
-        Grid::for_view(view, m, dpi, body, crate::geometry::to_px(scroll_dip, dpi)).with_columns(&self.group_columns(id))
+        let mut grid = Grid::for_view(view, m, dpi, body, crate::geometry::to_px(scroll_dip, dpi)).with_columns(&self.group_columns(id));
+        grid.heads = self.group_heads(id);
+        grid
     }
 
     fn small_icon_px(&self, dpi: u32) -> i32 {

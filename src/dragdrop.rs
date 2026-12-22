@@ -2465,6 +2465,13 @@ mod tests {
         assert!(recorded.borrow().is_empty());
         assert_eq!(std::fs::read_dir(&sb.b).unwrap().count(), 0);
 
+        // a file of a Folder Gate dropped on another section of that Gate: the Shell drags it, Corral takes the drop
+        let (target, recorded, _) = make_target(Destination::Folder(sb.b_string()), DropHint::Internal(DROPEFFECT_MOVE));
+        run_drop(&target, &data, ALL_EFFECTS, 0).3.expect("Drop");
+        assert_eq!(std::fs::read_dir(&sb.b).unwrap().count(), 0, "the file stays in its folder");
+        assert!(std::path::Path::new(&source).exists());
+        assert!(!recorded.borrow()[0].internal && recorded.borrow()[0].destination.is_none());
+
         let _guard = InternalDragGuard::enter(&[source.clone()]);
         let (target, recorded, hovers) = make_target(Destination::Folder(sb.b_string()), DropHint::Internal(DROPEFFECT_MOVE));
         let (enter, over, finished, result) = run_drop(&target, &data, ALL_EFFECTS, 0);

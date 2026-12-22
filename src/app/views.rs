@@ -17,6 +17,13 @@ fn header_sort(method: u32, flags: u32, key: ColumnKey) -> (u32, u32) {
 }
 
 
+/// The mark a drag shows for a drop at `at` (row block, slot): (identity, y). A list has a line between its rows. Where a drop has no
+/// exact place to show (icons, a sorted list) the line stands under the heading of the section that takes it.
+fn insertion_mark(grid: &super::metrics::Grid, at: (usize, usize), sorted: bool) -> Option<(usize, i32)> {
+    if grid.is_list() && !sorted { return Some((at.0 * 1_000_000 + at.1, grid.insertion_y(at))); }
+    (at.0 > 0).then(|| (at.0 * 1_000_000, grid.head_rect(at.0).bottom - 2))
+}
+
 impl App {
     pub(super) fn group_columns(&self, id: u64) -> DetailsColumns {
         if let Some(p) = self.header_press.as_ref().filter(|p| p.id == id && p.resize) { return p.columns.clone(); }
@@ -296,20 +303,20 @@ impl App {
     }
 
     pub(super) fn list_insertion_mark(&self, id: u64, grid: &super::metrics::Grid, count: usize) -> Option<(usize, i32)> {
-        if !grid.is_list() { return None; }
+        if !grid.is_list() && grid.heads.is_empty() { return None; }
         let g = self.layout.groups.iter().find(|g| g.id == id)?;
-        if !matches!(g.content, GroupContent::Items { .. }) || crate::sorting::is_maintained(g.sort_method, g.sort_flags) { return None; }
-        if let Some((_, slot)) = self.list_drop_mark.filter(|(target, _)| *target == id) {
-            return Some((slot, grid.insertion_y(slot)));
-        }
+        let gate = !matches!(g.content, GroupContent::Items { .. });
+        if gate && grid.heads.is_empty() { return None; }
+        // files of a Gate have no place of their own: the sorting decides
+        let sorted = gate || crate::sorting::is_maintained(g.sort_method, g.sort_flags);
+        let mark = |at: (usize, usize)| insertion_mark(grid, at, sorted);
+        if let Some((_, at)) = self.list_drop_mark.filter(|(target, _)| *target == id) { return mark(at); }
         let Drag::Item { current, active: true, .. } = self.drag else { return None };
         let gw = self.groups.iter().find(|g| g.id == id)?;
         let origin = self.to_screen((gw.rect.left, gw.rect.top));
         let point = (current.0 - origin.0, current.1 - origin.1);
-        grid.body.contains(point.0, point.1).then(|| {
-            let slot = grid.drop_slot(point, count);
-            (slot, grid.insertion_y(slot))
-        })
+        if !grid.body.contains(point.0, point.1) { return None; }
+        mark(grid.drop_target(point, count))
     }
 
     pub(super) fn scroll_item_into_view(&mut self, id: u64, slot: usize) {
@@ -335,11 +342,11 @@ impl App {
                     && gw.body.offset(gw.rect.left, gw.rect.top).contains(client.0, client.1)
             })?;
             let g = self.layout.groups.iter().find(|g| g.id == gw.id)?;
-            if !matches!(g.content, GroupContent::Items { .. }) || crate::sorting::is_maintained(g.sort_method, g.sort_flags) { return None; }
+            if !matches!(g.content, GroupContent::Items { .. }) && !self.has_sections(g.id) { return None; }
             let grid = self.group_grid(g.id, self.group_dpi(g.id), gw.body, g.scroll);
-            if !grid.is_list() { return None; }
+            if grid.heads.is_empty() && (!grid.is_list() || crate::sorting::is_maintained(g.sort_method, g.sort_flags)) { return None; }
             let point = (client.0 - gw.rect.left, client.1 - gw.rect.top);
-            grid.body.contains(point.0, point.1).then(|| (g.id, grid.drop_slot(point, self.group_members(g).len())))
+            grid.body.contains(point.0, point.1).then(|| (g.id, grid.drop_target(point, self.group_members(g).len())))
         });
         if mark == self.list_drop_mark { return; }
         let old = self.list_drop_mark;

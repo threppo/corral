@@ -155,7 +155,9 @@ impl CellMetrics {
         count.div_ceil(cols).min(i32::MAX as usize) as i32
     }
 
+    // The grid of the running app has headings between its rows (`app::metrics::Grid`); these three are what its tests compare it with.
     /// Rectangle of slot `index`, relative to the body's top-left, before scrolling.
+    #[cfg(test)]
     pub fn cell_rect(&self, index: usize, cols: i32) -> Rect {
         let cols = cols.max(1) as usize;
         let (col, row) = ((index % cols) as i32, (index / cols).min(i32::MAX as usize / 2) as i32);
@@ -166,6 +168,7 @@ impl CellMetrics {
 
     /// Slot under `point` (relative to the body's top-left, scrolled by `scroll_px`); `None` in the
     /// padding or right of the last whole column. The slot may be past the last item.
+    #[cfg(test)]
     pub fn cell_at(&self, point: (i32, i32), cols: i32, scroll_px: i32) -> Option<usize> {
         let cols = cols.max(1);
         let (x, y) = (point.0 - self.pad_px, point.1 - self.pad_px + scroll_px.max(0));
@@ -176,6 +179,7 @@ impl CellMetrics {
     }
 
     /// Insertion slot for a drop at `point`: the nearest slot, never past `count` (the end).
+    #[cfg(test)]
     pub fn drop_slot(&self, point: (i32, i32), cols: i32, scroll_px: i32, count: usize) -> usize {
         let cols = cols.max(1);
         let x = (point.0 - self.pad_px).clamp(0, cols * self.cell_w_px - 1);

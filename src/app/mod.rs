@@ -35,6 +35,7 @@ mod range_menu;
 mod profiles;
 mod quick_hide_glue;
 mod round_up_glue;
+mod section_glue;
 mod selection;
 mod showdesk;
 mod shell_items;
@@ -814,7 +815,8 @@ struct App {
     header_hover: Option<(u64, crate::view_state::ColumnKey)>,
     header_press: Option<views::HeaderPress>,
     details_rx: Option<std::sync::mpsc::Receiver<Vec<(String, details::Text)>>>,
-    list_drop_mark: Option<(u64, usize)>,
+    /// Corral and place (part, slot) an external drag points at.
+    list_drop_mark: Option<(u64, (usize, usize))>,
     /// Last painted List/Details insertion marks (slot and device y), also updated by normal paints.
     painted_list_insertions: HashMap<u64, (usize, i32)>,
     /// `save` is held back while a tear-off is written through `commit_tab_edit`.
@@ -829,6 +831,8 @@ struct App {
     /// The item drag while OLE owns it (between the hand-over and `finish_ole_drag`).
     ole_drag: Option<OleDrag>,
     naming: Option<(HWND, u64, HFONT)>,
+    /// `naming` edits this section heading instead of the title.
+    naming_section: Option<usize>,
     /// In-place rename of a desktop item: (edit window, parsing name, font).
     /// (edit, parsing name, font, Gate, display name at the start, is_folder)
     renaming: Option<(HWND, String, HFONT, Option<u64>, String, bool)>,
@@ -971,6 +975,8 @@ struct PortalView {
 enum PendingPlacement {
     Group(u64),
     GroupAt(u64, usize),
+    /// Corral, part (0 = above the first heading) and place in that part.
+    Section(u64, usize, usize),
     /// Parent-client cell origin for a loose item.
     Loose((i32, i32), i32),
 }
@@ -1385,6 +1391,7 @@ impl App {
             tab_base_exclusions: None,
             ole_drag: None,
             naming: None,
+            naming_section: None,
             renaming: None,
             icon_px: 0,
             spacing: (0, 0),
@@ -1496,6 +1503,7 @@ impl App {
         for g in &mut layout.groups {
             g.style.migrate_tint_source(self.settings.color, self.settings.desktop_tint_icons_color);
             g.prune_orphan_pins();
+            g.prune_sections();
         }
         layout
     }
@@ -1514,6 +1522,7 @@ impl App {
         for g in &mut layout.groups {
             g.style.migrate_tint_source(self.settings.color, self.settings.desktop_tint_icons_color);
             g.prune_orphan_pins();
+            g.prune_sections();
         }
         if let Err(e) = self.layout_recovery.save(&self.opts.layout_path, &layout) {
             eprintln!("corral: save failed: {e}");

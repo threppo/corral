@@ -191,6 +191,8 @@ pub(super) struct OleDrag {
     pub(super) start: (i32, i32),
     /// Group the icon was dragged out of (`sorted_move`); by id, windows may be rebuilt meanwhile.
     pub(super) source: Option<u64>,
+    /// Dragged with the right button: the destination's own menu decides what happens.
+    pub(super) right: bool,
     /// Screen point of an internal drop reported by the drop target (`Dropped::internal`).
     pub(super) dropped_at: Option<(i32, i32)>,
 }
@@ -225,6 +227,11 @@ fn hands_over_to_ole(hit: DragHit) -> bool {
 }
 
 /// `path` is the user's or the public Desktop folder (the folders whose items Corral shows).
+/// Where `names` are after a move into `folder`.
+fn paths_in(folder: &str, names: &[String]) -> Vec<String> {
+    names.iter().filter_map(|n| std::path::Path::new(folder).join(std::path::Path::new(n).file_name()?).to_str().map(str::to_string)).collect()
+}
+
 fn is_desktop_folder(path: &str) -> bool {
     use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     let wanted = path.trim_end_matches('\\');
@@ -333,6 +340,9 @@ impl App {
                                     }
                                     // Held-button label hover retains the desktop delegate.
                                     if tab.is_some() && !info.dropping { return Some(own.clone()) }
+                                    if tab.is_none() && frame.body.contains(local.0, local.1) && app.gate_section_drag(g.id, info.keys) {
+                                        return Some(DropHint::Internal(DROPEFFECT_MOVE));
+                                    }
                                     // An untabbed portal is its own one-member list, so its frame also uses the
                                     // current (navigated) folder.
                                     let solo = [g];
@@ -385,7 +395,8 @@ impl App {
                             .unwrap_or(DropHint::Reject)
                     });
                 if !SPRING_SEEN.with(|seen| seen.get()) { spring_ole(None, message_window); }
-                if matches!(&hint, DropHint::Reject | DropHint::ShellTo(_)) {
+                // a file on its way into a Gate's folder keeps the mark: it joins the section it is dropped on
+                if matches!(&hint, DropHint::Reject | DropHint::ShellTo(Destination::Item(_))) {
                     APP.with(|cell| { if let Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(app) = guard.as_mut() { app.update_list_drop_mark(None); }
                     } });
@@ -452,23 +463,33 @@ impl App {
         // Corral's own OLE drag released over its own window (`DropHint::Internal`): remember the
         // point; `finish_ole_drag` applies the reference change after `DoDragDrop` returned (the
         // sorting prompt must not run inside this callback).
-        if dropped.internal && dropped.destination.is_none() {
+        // Files moved between the sections of a Gate come the same way, though the Shell drags them.
+        if dropped.destination.is_none() && (dropped.internal || self.ole_drag.is_some()) {
             if let Some(ole) = self.ole_drag.as_mut() {
                 ole.dropped_at = Some((dropped.point.x, dropped.point.y));
             }
             return;
         }
+        if let DropSite::Group(id) = site {
+            if self.gate_drop_folder(id).is_some_and(|folder| dropped.destination == Some(Destination::Folder(folder))) {
+                self.gate_drop_section(id, &dropped.expected_destinations, (dropped.point.x, dropped.point.y));
+            }
+        }
         let (ox, oy) = self.origin();
         let client = (dropped.point.x - ox, dropped.point.y - oy);
         let (cw, ch) = self.loose_cell();
         let placement = match site {
+            // a Gate lists its folder: there is no place to remember
+            DropSite::Group(id) if self.gate_drop_folder(id).is_some() => PendingPlacement::Group(id),
             DropSite::Group(id) => {
                 let slot = self.groups.iter().find(|g| g.id == id).and_then(|gw| {
                     let group = self.layout.groups.iter().find(|g| g.id == id)?;
                     let grid = self.group_grid(id, self.group_dpi(id), gw.body, group.scroll);
-                    grid.is_list().then(|| grid.drop_slot((client.0 - gw.rect.left, client.1 - gw.rect.top), self.group_members(group).len()))
+                    let (block, slot) = grid.drop_target((client.0 - gw.rect.left, client.1 - gw.rect.top), self.group_members(group).len());
+                    if !grid.heads.is_empty() { return Some(PendingPlacement::Section(id, grid.part(block), slot - grid.slots(block, slot).start)); }
+                    grid.is_list().then_some(PendingPlacement::GroupAt(id, slot))
                 });
-                slot.map_or(PendingPlacement::Group(id), |slot| PendingPlacement::GroupAt(id, slot))
+                slot.unwrap_or(PendingPlacement::Group(id))
             }
             DropSite::Surface => PendingPlacement::Loose((client.0 - cw / 2, client.1 - ch / 3), self.pages.current),
         };
@@ -478,6 +499,7 @@ impl App {
                 // several files dropped loose: stack them in a column like Explorer does
                 PendingPlacement::Loose((x, y), page) => PendingPlacement::Loose((x, y + index as i32 * ch), page),
                 PendingPlacement::GroupAt(id, slot) => PendingPlacement::GroupAt(id, slot + index),
+                PendingPlacement::Section(id, part, slot) => PendingPlacement::Section(id, part, slot + index),
                 other => other,
             };
             self.pending_drops.insert(name.to_lowercase(), (placement, now));
@@ -527,7 +549,7 @@ impl App {
         let names: Vec<String> = self.items.iter().map(|i| i.shell.parsing_name.clone()).collect();
         let mut names = names;
         names.sort_by_key(|name| match self.pending_drops.get(&name.to_lowercase()).map(|p| p.0) {
-            Some(PendingPlacement::GroupAt(id, slot)) => (id, slot),
+            Some(PendingPlacement::GroupAt(id, slot) | PendingPlacement::Section(id, _, slot)) => (id, slot),
             _ => (u64::MAX, usize::MAX),
         });
         for name in names {
@@ -545,6 +567,12 @@ impl App {
                         self.layout.mark_manual_now(&name);
                         changed = true;
                     }
+                }
+                PendingPlacement::Section(id, part, slot) => {
+                    let order = self.part_order(id, part);
+                    crate::sections::place(&mut self.layout, std::slice::from_ref(&name), id, part, &order, slot, false);
+                    self.layout.mark_manual_now(&name);
+                    changed = true;
                 }
                 PendingPlacement::Loose(cell_origin, page) => {
                     let (ox, oy) = self.origin();
@@ -685,8 +713,8 @@ impl App {
     fn render_list_insertions(&mut self) {
         let mut marks = std::collections::HashMap::new();
         for gw in &self.groups {
-            if self.group_view(gw.id) == crate::view_state::View::Icons { continue; }
             let Some(group) = self.layout.groups.iter().find(|g| g.id == gw.id) else { continue };
+            if self.group_view(gw.id) == crate::view_state::View::Icons && !self.has_sections(gw.id) { continue; }
             if self.settings.disabled || !crate::tabs::body_visible(&self.layout.groups, group) || !self.page_group_visible(group) { continue; }
             let geo = self.group_geometry(group);
             if geo.rolled { continue; }
@@ -772,7 +800,7 @@ impl App {
         self.end_item_drag_visuals();
         let source = self.groups.iter().find(|g| g.hwnd == owner).map(|g| g.id);
         log(&format!("item drag {name:?} ({} item(s)) leaves Corral ({class:?} at {},{}): OLE drag, source group {source:?}", names.len(), cursor.x, cursor.y));
-        self.ole_drag = Some(OleDrag { name: name.clone(), names: names.clone(), grab, start, source, dropped_at: None });
+        self.ole_drag = Some(OleDrag { name: name.clone(), names: names.clone(), grab, start, source, right: button == 2, dropped_at: None });
         PENDING_OLE_DRAG.with(|cell| *cell.borrow_mut() = Some(OleDragRequest { owner, names, image, internal: !from_gate }));
     }
 
@@ -983,8 +1011,16 @@ impl App {
         // hidden tab members share the frame rectangle and must not take the drop
         let target = self.visible_frame_at(client).map(|i| &self.groups[i]).map(|g| (g.id, g.rect, g.body));
         match target {
+            // its own files, dropped inside the Gate: they change the section at most, never the folder
+            Some((id, rect, body)) if names.iter().all(|n| self.items.iter().any(|i| i.gate == Some(id) && i.shell.parsing_name.eq_ignore_ascii_case(n))) => {
+                let local = (client.0 - rect.left, client.1 - rect.top);
+                if !self.has_sections(id) || !body.contains(local.0, local.1) || !self.drop_in_section(id, &names, source, start, screen, local) { return; }
+            }
             Some((id, _, _)) if self.gate_drop_folder(id).is_some() => {
                 let folder = self.gate_drop_folder(id).unwrap_or_default();
+                // a selection from all over the desktop can hold files that are in that folder already
+                names.retain(|n| !self.shows_item(id, n));
+                self.gate_drop_section(id, &paths_in(&folder, &names), screen);
                 self.move_into_gate(id, &names, &folder);
                 return;
             }
@@ -1003,6 +1039,8 @@ impl App {
                     }).unwrap_or(0);
                     self.push_undo_before("Move icons to Corral");
                     selection::insert_set(&mut self.layout, &names, id, end);
+                } else if self.has_sections(id) {
+                    if !self.drop_in_section(id, &names, source, start, screen, (client.0 - rect.left, client.1 - rect.top)) { return; }
                 } else {
                     if source == Some(id) {
                         let group = self.layout.groups.iter().find(|g| g.id == id).unwrap();
@@ -1061,6 +1099,14 @@ impl App {
         self.refresh_all();
     }
 
+    /// Whether the files being dragged out of Gate `id` are over that Gate again, which has sections: a drop only changes their
+    /// section. With Ctrl, Shift or Alt, or the right button, Windows decides as before.
+    fn gate_section_drag(&self, id: u64, keys: u32) -> bool {
+        self.ole_drag.as_ref().is_some_and(|d| !d.right && d.source == Some(id)) && keys & 0x2C == 0 // MK_SHIFT | MK_CONTROL | MK_ALT
+            && !self.layout.desktop_locked && self.has_sections(id)
+            && self.layout.groups.iter().any(|g| g.id == id && matches!(g.content, GroupContent::Portal { .. }))
+    }
+
     /// The folder an icon dropped on group `id` moves into: the folder a Folder Gate shows now (its root
     /// until it navigates), except the Desktop folder itself (its icons are already there; the drop stays
     /// a reference change).
@@ -1097,9 +1143,9 @@ impl App {
                         let dpi = self.group_dpi(id);
                         let body = self.groups.iter().find(|g| g.id == id).map_or(Rect::new(0, 0, 1, 1), |g| g.body);
                         let grid = self.group_grid(id, dpi, body, 0);
-                        let slot = self.container_order(Some(id)).iter().position(|n| n.eq_ignore_ascii_case(name)).unwrap_or(0) as i32;
-                        let cols = grid.cols;
-                        Home::Group { id, col: slot % cols, row: slot / cols }
+                        let slot = self.container_order(Some(id)).iter().position(|n| n.eq_ignore_ascii_case(name)).unwrap_or(0);
+                        let (col, row) = grid.cell_of(slot);
+                        Home::Group { id, col, row }
                     }
                     None => Home::Loose(self.items.iter().find(|i| i.shell.parsing_name.eq_ignore_ascii_case(name)).map_or((0, 0), |i| i.pos)),
                 };
@@ -1268,6 +1314,13 @@ mod tests {
         assert!(!dragdrop::item_target_eligible("", &sources));
         assert!(!dragdrop::item_target_eligible(r"C:\Other", &[]));
         assert!(!dragdrop::item_target_eligible(r"C:\Other", &[String::new()]));
+    }
+
+    #[test]
+    fn moved_files_are_expected_in_the_folder_under_their_own_names() {
+        let names = [r"C:\A\one.txt".to_string(), "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".to_string(), r"D:\".to_string()];
+        assert_eq!(paths_in(r"C:\Games", &names)[0], r"C:\Games\one.txt");
+        assert_eq!(paths_in(r"C:\Games", &names).len(), 2, "a drive has no name of its own");
     }
 
     #[test]

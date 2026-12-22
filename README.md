@@ -52,6 +52,8 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
   resizes, folds, tabs, filters, icon placement, and Round-up sorts) without ever touching files on disk.
 - **Views**: every Corral and Gate shows its items as Icons, List or Details (sortable, resizable
   columns: Name, Size, Type, Date modified).
+- **Sections**: named headings inside a Corral, so one Corral can do the work of several small ones. Drag
+  icons between them, or use **Move to section** in their menu. They work in Folder Gates too, and no file moves.
 - **Tabs**: stack several Corrals and Gates in one place and switch between them. Flat, Segmented
   and Rounded give each tab its own full-width title bar with its own menu, close and Up buttons;
   Menu only lists the tabs from an arrow on the title. Single Corrals follow the same style, so
@@ -175,7 +177,7 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
-- In the source but not in v0.5.0: **Privacy mode**, Ranges that follow an app,
+- In the source but not in v0.5.0: **Sections**, **Privacy mode**, Ranges that follow an app,
   **Open all**, and deleting a Range. Ranges that follow an app are not tried yet with Store apps or
   games that have anti-cheat.
 - New in v0.5 and tried on sample files, mostly without a real mouse and keyboard: arrow keys in icon view,
