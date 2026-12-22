@@ -55,6 +55,24 @@ fn unregister() -> Result<(), String> {
     schtasks(&["/Delete", "/TN", TASK_NAME, "/F"])
 }
 
+/// Remove the task, but only when it starts `exe`: another Corral may own it.
+pub fn remove_for(exe: &Path) -> Result<(), String> {
+    if !task_exists() {
+        return Ok(());
+    }
+    let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    // schtasks prints paths in the console's code page; the file itself is exact
+    let bytes = std::fs::read(system.join("System32").join("Tasks").join(TASK_NAME)).map_err(|e| e.to_string())?;
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    if starts(&String::from_utf16_lossy(&units), exe) { unregister() } else { Ok(()) }
+}
+
+fn starts(xml: &str, exe: &Path) -> bool {
+    let command = xml.split_once("<Command>").and_then(|(_, rest)| rest.split_once("</Command>")).map(|(command, _)| command);
+    let plain = |t: &str| t.replace("&quot;", "").replace('"', "").replace("&apos;", "'").trim().to_lowercase();
+    command.is_some_and(|c| plain(c) == plain(&xml_text(&exe.to_string_lossy())))
+}
+
 fn register() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
@@ -109,8 +127,7 @@ fn task_xml(user: &str, exe: &Path) -> String {
 /// Call while this is the only thread and only after taking the desktop lock, so a refused start cannot rotate the
 /// logs of the Corral that is running.
 pub fn start_logs() {
-    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
-    let dir = PathBuf::from(base).join("Corral").join("logs");
+    let Some(dir) = log_folder() else { return };
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -126,8 +143,26 @@ pub fn start_logs() {
     }
 }
 
+pub fn log_folder() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Corral").join("logs"))
+}
+
+const LOGS: [&str; 2] = ["corral.log", "stderr.log"];
+
+/// The log files, and their folders when nothing else is in them.
+pub fn remove_logs() {
+    let Some(dir) = log_folder() else { return };
+    for name in LOGS {
+        let _ = std::fs::remove_file(dir.join(name));
+        let _ = std::fs::remove_file(dir.join(format!("previous-{name}")));
+    }
+    if std::fs::remove_dir(&dir).is_ok() {
+        let _ = dir.parent().map(std::fs::remove_dir);
+    }
+}
+
 fn rotate_logs(dir: &Path) {
-    for name in ["corral.log", "stderr.log"] {
+    for name in LOGS {
         let _ = std::fs::rename(dir.join(name), dir.join(format!("previous-{name}")));
     }
 }
@@ -166,6 +201,19 @@ mod tests {
         assert!(xml.contains(r"<UserId>PC\A&amp;B</UserId>"));
         assert!(xml.contains(r"<Command>C:\R&amp;D &lt;new&gt;\it&apos;s\corral.exe</Command>"));
         assert!(!xml.contains("A&B") && !xml.contains("<new>"));
+    }
+
+    #[test]
+    fn only_the_task_of_this_program_is_ours() {
+        let exe = Path::new(r"C:\Apps\R&D\it's\Corral.exe");
+        let xml = task_xml(r"PC\Ala", exe);
+        assert!(starts(&xml, exe));
+        assert!(starts(&xml, Path::new(r"c:\apps\r&d\it's\corral.exe")), "Windows ignores case");
+        assert!(!starts(&xml, Path::new(r"C:\Apps\corral.exe")));
+        assert!(!starts("<Task/>", exe) && !starts("", exe));
+        // Task Scheduler may write the text back with a plain apostrophe or with quotes around it
+        assert!(starts(&xml.replace("&apos;", "'"), exe));
+        assert!(starts(&xml.replace("<Command>", "<Command>\"").replace("</Command>", "\"</Command>"), exe));
     }
 
     #[test]

@@ -185,6 +185,8 @@ impl Row {
             Some(super::desk_setups::status())
         } else if let Some(number) = super::ranges::number_of(self.text) {
             Some(super::ranges::description(number))
+        } else if self.text == crate::update::ROW {
+            Some(crate::update::state().text())
         } else if self.button_text == Some("Open folder") {
             crate::settings::default_path()
                 .parent()
@@ -327,6 +329,7 @@ fn sec(header: &'static str, rows: Vec<Row>) -> Section {
 }
 
 pub fn content(page: Page) -> PageContent {
+    let update = crate::update::state();
     match page {
         // 4.1
         Page::Welcome => PageContent {
@@ -620,7 +623,12 @@ pub fn content(page: Page) -> PageContent {
             master: None,
             sections: vec![
                 sec("", vec![card_l("An independent desktop organizer for Windows: Corrals, Folder Gates, Tabs, Ranges and more.", "Free software under the GNU General Public License, version 3 or later.")]),
-                sec("Files", vec![Row::new(RowKind::ButtonRow, "Settings and layouts", None).button("Open folder", false)]),
+                sec("Manage", vec![
+                    Row::new(RowKind::ButtonRow, crate::update::ROW, None).button(update.button(), matches!(update, crate::update::State::Available(_))),
+                    Row::new(RowKind::ButtonRow, crate::report::ROW, Some("Opens GitHub in your browser, after showing you the text.")).button("Report…", false),
+                    Row::new(RowKind::ButtonRow, "Settings and layouts", None).button("Open folder", false),
+                    Row::new(RowKind::ButtonRow, crate::removal::ROW, Some("Your files, folders and shortcuts stay where they are.")).button("Remove…", false),
+                ]),
             ],
         },
     }
@@ -633,7 +641,7 @@ thread_local! {
 }
 
 /// Windows build number from the registry (26100 when unreadable); cached.
-pub(super) fn windows_build() -> u32 {
+pub fn windows_build() -> u32 {
     #[cfg(test)]
     if let Some(build) = BUILD_OVERRIDE.with(|b| b.get()) {
         return build;
@@ -849,7 +857,7 @@ mod tests {
     }
 
     #[test]
-    fn about_contains_identity_notice_and_only_folder_action() {
+    fn about_contains_identity_notice_and_its_actions() {
         let page = content(Page::About);
         assert_eq!(page.title, "Corral");
         assert_eq!(
@@ -858,15 +866,15 @@ mod tests {
         );
         assert_eq!(page.master, None);
         let rows: Vec<_> = page.sections.iter().flat_map(|s| &s.rows).collect();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.iter().skip(1).map(|r| r.text).collect::<Vec<_>>(), [crate::update::ROW, crate::report::ROW, "Settings and layouts", crate::removal::ROW]);
+        assert!(rows.iter().skip(1).all(|r| r.kind == RowKind::ButtonRow && !r.primary));
         assert_eq!(
             rows[0].desc,
             Some("Free software under the GNU General Public License, version 3 or later.")
         );
-        assert_eq!(rows[1].kind, RowKind::ButtonRow);
-        assert_eq!(rows[1].button_text, Some("Open folder"));
+        assert_eq!(rows[3].button_text, Some("Open folder"));
         assert!(
-            rows[1]
+            rows[3]
                 .description()
                 .is_some_and(|path| !path.is_empty() && !path.contains('%'))
         );

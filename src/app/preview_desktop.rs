@@ -106,7 +106,7 @@ pub(super) fn draw_bar(ctx: &Ctx, width: i32, dpi: u32, hovered: bool) -> window
 /// `%LOCALAPPDATA%\Programs\Corral\corral.exe` so "Start with Windows" never breaks if the user
 /// cleans up their Downloads folder. Dev/Cargo builds (`\target\`) and custom-layout QA trials
 /// always stay in place (`None`).
-fn install_target_for(exe: &Path, default_layout: bool, local_app_data: Option<&Path>) -> Option<PathBuf> {
+fn install_target_for(exe: &Path, default_layout: bool, install_exe: Option<PathBuf>) -> Option<PathBuf> {
     if !default_layout {
         return None;
     }
@@ -114,8 +114,7 @@ fn install_target_for(exe: &Path, default_layout: bool, local_app_data: Option<&
     if lower.contains("\\target\\") || lower.contains("/target/") {
         return None;
     }
-    let dir = local_app_data?.join("Programs").join("Corral");
-    let dest = dir.join("corral.exe");
+    let dest = install_exe?;
     if dest.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy()) {
         return None;
     }
@@ -127,8 +126,7 @@ fn install_target_for(exe: &Path, default_layout: bool, local_app_data: Option<&
 /// replaced: it may be newer than this download, and it may be the one Start with Windows runs.
 fn resolve_handover_exe(exe: &Path, layout: &Path) -> PathBuf {
     let default_layout = crate::default_layout_path() == layout;
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let Some(dest) = install_target_for(exe, default_layout, local.as_deref()) else {
+    let Some(dest) = install_target_for(exe, default_layout, crate::removal::install_exe()) else {
         return exe.to_path_buf();
     };
     if dest.exists() {
@@ -358,21 +356,21 @@ mod tests {
     fn install_target_copies_standalone_downloads_but_never_dev_builds_or_custom_layouts() {
         let local = Path::new(r"C:\Users\Alex\AppData\Local");
         assert_eq!(
-            install_target_for(Path::new(r"C:\Users\Alex\Downloads\corral.exe"), true, Some(local)),
+            install_target_for(Path::new(r"C:\Users\Alex\Downloads\corral.exe"), true, Some(local.join(r"Programs\Corral\corral.exe"))),
             Some(PathBuf::from(r"C:\Users\Alex\AppData\Local\Programs\Corral\corral.exe"))
         );
         assert_eq!(
-            install_target_for(Path::new(r"C:\Users\Alex\Downloads\corral.exe"), false, Some(local)),
+            install_target_for(Path::new(r"C:\Users\Alex\Downloads\corral.exe"), false, Some(local.join(r"Programs\Corral\corral.exe"))),
             None,
             "custom QA layouts must stay in place"
         );
         assert_eq!(
-            install_target_for(Path::new(r"C:\dev\corral\target\debug\corral.exe"), true, Some(local)),
+            install_target_for(Path::new(r"C:\dev\corral\target\debug\corral.exe"), true, Some(local.join(r"Programs\Corral\corral.exe"))),
             None,
             "dev builds must never overwrite installed copy"
         );
         assert_eq!(
-            install_target_for(Path::new(r"C:\Users\Alex\AppData\Local\Programs\Corral\corral.exe"), true, Some(local)),
+            install_target_for(Path::new(r"C:\Users\Alex\AppData\Local\Programs\Corral\corral.exe"), true, Some(local.join(r"Programs\Corral\corral.exe"))),
             None,
             "already installed copy needs no copy"
         );

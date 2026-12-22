@@ -1983,6 +1983,36 @@ fn start_with_windows_failed(hwnd: HWND) {
         "OK",
     ));
 }
+/// Light theme, layout file, settings file.
+fn files_of(hwnd: HWND) -> Option<(bool, PathBuf, PathBuf)> {
+    state_mut(hwnd).map(|st| (st.theme.light, st.layout_path.clone(), st.path.clone()))
+}
+fn update_spec(tag: &str) -> crate::dialog::DialogSpec {
+    let mut spec = crate::dialog::DialogSpec::new(
+        format!("Update Corral to {tag}?"),
+        "Corral downloads it from GitHub, checks the file and restarts, so your desktop icons show for a moment. Your Corrals and settings are copied first. If the new version doesn't start, Corral goes back to this one.",
+        "Update",
+    );
+    spec.left_action = Some("What's new".into());
+    spec
+}
+fn update_clicked(hwnd: HWND) {
+    use crate::dialog::Action;
+    let crate::update::State::Available(release) = crate::update::state() else {
+        crate::update::check(hwnd);
+        return;
+    };
+    let Some((light, layout, settings)) = files_of(hwnd) else { return };
+    if !std::env::current_exe().is_ok_and(|exe| crate::update::replaces_itself(&exe)) {
+        crate::removal::browse(hwnd, &release.page());
+        return;
+    }
+    match crate::dialog::show(hwnd, light, update_spec(&release.tag)).action {
+        Action::Primary => crate::update::install(hwnd, release, layout, settings),
+        Action::Left => crate::removal::browse(hwnd, &release.page()),
+        _ => {}
+    }
+}
 fn confirm_disable(hwnd: HWND) -> bool {
     let light = state_mut(hwnd)
         .map(|st| st.theme.light)
@@ -2015,6 +2045,20 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
         return;
     }
     match hit {
+        Hit::Update => update_clicked(hwnd),
+        Hit::Report => {
+            if let Some((light, layout, _)) = files_of(hwnd) {
+                crate::report::run(hwnd, light, &layout);
+            }
+        }
+        Hit::RemoveCorral => {
+            if let Some((light, layout, settings)) = files_of(hwnd) {
+                if crate::removal::run(hwnd, light, &layout, &settings) {
+                    // not through WM_CLOSE: nothing may write the settings again
+                    std::process::exit(0);
+                }
+            }
+        }
         Hit::OpenSettingsFolder => {
             if let Some(st) = state_mut(hwnd) {
                 if let Some(folder) = st.path.parent() {
@@ -4198,6 +4242,15 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
             }
         }
+        // Corral is closed just now and this process starts it again.
+        WM_CLOSE if matches!(crate::update::state(), crate::update::State::Installing(_)) => return LRESULT(0),
+        super::WM_UPDATE_STATE => {
+            if let Some(st) = state_mut(hwnd) {
+                clamp_scroll(st, hwnd);
+            }
+            invalidate(hwnd);
+            return LRESULT(0);
+        }
         WM_TIMER if wparam.0 == TIMER_DESK_SETUP => {
             if let Some(st) = state_mut(hwnd) {
                 if st.view.page == Page::Layout && st.settings.get(Field::LayoutPreserve) == 2 {
@@ -5342,6 +5395,7 @@ mod u4_integrated_menu_tests {
                 }
                 for (name, spec) in [
                     ("turn-off-corral", disable_corral_spec()),
+                    ("update", update_spec("v0.10.0-alpha")),
                     ("spacing", spacing_spec(8)),
                 ] {
                     let lay = crate::dialog::layout(&spec, spec.width);

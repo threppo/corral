@@ -131,7 +131,7 @@ const WM_RESTACK: u32 = WM_APP + 0x21;
 const WM_LAYOUT_NOTICE: u32 = WM_APP + 0x23;
 const WM_FIRST_RUN: u32 = WM_APP + 0x24;
 
-const HOTKEY_QUIT: i32 = 1;
+pub const HOTKEY_QUIT: i32 = 1;
 const HOTKEY_FIND: i32 = 2;
 pub(crate) const HOTKEY_PRIVACY: i32 = 3;
 const EM_SETSEL: u32 = 0x00B1;

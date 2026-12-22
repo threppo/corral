@@ -21,6 +21,7 @@ mod glyphs;
 mod group_paint;
 mod icon_metrics;
 mod icon_zoom;
+mod instance;
 mod icon_overlay;
 mod menu_theme;
 mod model;
@@ -35,6 +36,8 @@ mod privacy;
 mod profile_store;
 mod quick_hide;
 mod range_names;
+mod removal;
+mod report;
 mod range_apps;
 mod app_process;
 mod render;
@@ -64,6 +67,7 @@ mod tabs;
 mod tint;
 mod camouflage;
 mod undo;
+mod update;
 mod view_state;
 mod watchdog;
 
@@ -97,6 +101,10 @@ fn main() {
                 .unwrap_or_else(default_layout_path);
             let page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|n| settings_ui::Page::from_name(n));
             open_settings(&path, &layout, page);
+        }
+        // Windows' list of apps starts this one.
+        Some("--uninstall") => {
+            removal::run(windows::Win32::Foundation::HWND::default(), dialog::system_light(), &default_layout_path(), &settings::default_path());
         }
         Some("--probe") => probe(),
         Some("--probe-view") => probe_view(),
@@ -141,6 +149,9 @@ fn main() {
             };
             if options.mode == app::Mode::Desktop && args.iter().any(|a| a == "--autostart") {
                 autostart::start_logs();
+            }
+            if options.mode == app::Mode::Desktop && options.layout_path == default_layout_path() {
+                removal::list_in_windows();
             }
             std::process::exit(app::run(options));
         }

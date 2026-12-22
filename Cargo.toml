@@ -1,6 +1,6 @@
 [package]
 name = "corral"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Independent desktop icon organizer for Windows"
 license = "GPL-3.0-or-later"
@@ -26,7 +26,10 @@ windows = { version = "0.58", features = [
   "Win32_Graphics_Imaging",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Xps",
+  "Win32_Networking_WinHttp",
+  "Win32_Security_Cryptography",
   "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_DataExchange",
   "Win32_System_LibraryLoader",

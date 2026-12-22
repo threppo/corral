@@ -50,6 +50,9 @@ mod window;
 
 pub use rules_page::GroupInfo;
 pub use window::run_settings_window;
+pub use content::windows_build;
+/// Settings > About: the update got a step further (posted by its thread).
+pub const WM_UPDATE_STATE: u32 = 0x8000 + 141;
 
 use std::path::Path;
 
@@ -506,7 +509,8 @@ fn scroll_with_bottom_padding(content_height: i32, height: i32, padding: i32) ->
 
 /// Visible/enabled state of a row from its gates against the settings.
 fn row_state(row: &Row, settings: &Settings) -> (bool, bool) {
-    gates_state(row.gates, settings)
+    let (visible, enabled) = gates_state(row.gates, settings);
+    (visible, enabled && !(row.text == crate::update::ROW && crate::update::state().busy()))
 }
 
 /// Visible/enabled state from a gate list (rows and whole sections).
@@ -1177,6 +1181,9 @@ pub enum Hit {
     Spacing,
     SpacingStep(i32),
     OpenSettingsFolder,
+    Update,
+    Report,
+    RemoveCorral,
     FoldMode(i64),
     AnimationMode(i64),
     Expander(Page, &'static str),
@@ -1343,6 +1350,11 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
                 if let Some(number) = ranges::number_of(row.row.text) {
                     let r = control_rect(row, dpi)?;
                     return Ok(Hit::EditRange { number, anchor: (r.left as i32, r.bottom as i32) });
+                }
+            }
+            for (text, hit) in [(crate::update::ROW, Hit::Update), (crate::report::ROW, Hit::Report), (crate::removal::ROW, Hit::RemoveCorral)] {
+                if row.row.text == text && inside(control_rect(row, dpi)?) {
+                    return Ok(hit);
                 }
             }
             if row.row.button_text == Some("Open folder") && inside(control_rect(row, dpi)?) {
@@ -1800,7 +1812,8 @@ fn draw_row(
     if desktop_pages::custom(kind) {
         return desktop_pages::draw(ctx, lay, theme, dpi, settings);
     }
-    let alpha = if lay.enabled { 255 } else { 102 };
+    // while an update runs only its button is off: the text tells how far it is
+    let alpha = if lay.enabled || row.text == crate::update::ROW { 255 } else { 102 };
 
     let fg = with_alpha(theme.nav_text, alpha);
     let secondary = with_alpha(theme.sub_header_text, alpha);
@@ -2978,6 +2991,9 @@ mod tests {
                     Hit::Toggle(Field::InheritViewFromParent),
                 ),
                 (Page::About, "Settings and layouts", Hit::OpenSettingsFolder),
+                (Page::About, crate::update::ROW, Hit::Update),
+                (Page::About, crate::report::ROW, Hit::Report),
+                (Page::About, crate::removal::ROW, Hit::RemoveCorral),
                 (Page::Backups, "Save a backup now", Hit::SaveBackup),
                 (
                     Page::Backups,
@@ -3508,7 +3524,8 @@ mod tests {
             !m.desktop_tint_icons,
             "hit testing alone does not apply a typed tint action"
         );
-        assert_eq!(scroll_with_bottom_padding(content_height_with(&s, &[], Page::About, dpi, W, 655).unwrap(), 655, 0), 0);
+        // About fits the window as it opens (720 high).
+        assert_eq!(scroll_with_bottom_padding(content_height_with(&s, &[], Page::About, dpi, W, 720).unwrap(), 720, 0), 0);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 **A desktop icon organizer for Windows, built as a personal project with AI coding agents.**
 
 **Status: alpha.** Corral runs daily on one Windows 11 PC, but expect rough edges, most of all in the
-newest features; see [Known issues](#known-issues). Download: [v0.6.0-alpha](https://github.com/threppo/corral/releases/tag/v0.6.0-alpha).
+newest features; see [Known issues](#known-issues). Download: [v0.7.0-alpha](https://github.com/threppo/corral/releases/tag/v0.7.0-alpha).
 
 ![Demo: a messy desktop sorted in one click, drawing a Corral and dragging icons in, Round-up filing a new photo, browsing a Folder Gate, folding, Clear view](assets/screenshots/corral-demo.gif)
 
@@ -163,8 +163,8 @@ environment variable, and otherwise uses `cargo` from your `PATH`.
 
 ## Running
 
-Download `corral.exe` from the [v0.6.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.6.0-alpha)
-and run it. There is nothing to install.
+Download `corral.exe` from the [v0.7.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.7.0-alpha)
+and run it. There is no setup program.
 
 1. It opens in a preview window showing your own desktop items, and your real desktop stays as it
    is. The first time, it asks whether to sort them.
@@ -175,8 +175,19 @@ and run it. There is nothing to install.
 
 From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
+Settings > About has the rest:
+
+- **Check for updates** looks at this page's releases and installs a newer one after asking. Corral goes online
+  only when you click it. The download is compared with the checksum GitHub lists, and if the new version
+  doesn't start, Corral goes back to the old one.
+- **Report a problem** opens a new issue in your browser with a few facts filled in, and shows them to you first.
+- **Remove Corral** gives the desktop icons back to Windows and removes the program. It is also in Windows'
+  Settings > Apps. Your files stay where they are, and you choose whether your Corrals and settings are kept.
+
 ## Known issues
 
+- New in v0.7: **Check for updates**, **Report a problem** and **Remove Corral**. Tried in the preview and with
+  sample folders, including a real update from GitHub, but not yet with Corral on a real desktop.
 - New in v0.6 and tried on sample files, mostly without a real mouse and keyboard: **Sections**, **Privacy
   mode**, Ranges that follow an app, **Open all**, and deleting a Range. Ranges that follow an app work with
   a real game, but were not tried with Store apps or games that have anti-cheat.
