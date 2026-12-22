@@ -27,6 +27,7 @@ mod preview_desktop;
 mod open_all;
 mod range_apps;
 mod range_delete;
+mod item_range;
 mod range_dots;
 mod range_keys;
 mod range_menu;

@@ -98,6 +98,7 @@ fn description(path: &str) -> Option<String> {
 pub struct App {
     pub exe: String,
     pub name: String,
+    pub path: String,
 }
 
 thread_local! {
@@ -123,7 +124,7 @@ pub fn open_apps(usable: impl Fn(&str) -> Option<String>) -> Vec<App> {
         let Some(exe) = usable(&path) else { continue };
         if apps.iter().any(|a| a.exe.eq_ignore_ascii_case(&exe)) { continue; }
         let name = description(&path).unwrap_or_else(|| crate::range_names::app_label(&exe).to_string());
-        apps.push(App { exe, name });
+        apps.push(App { exe, name, path });
     }
     apps.sort_by_key(|a| a.name.to_lowercase());
     apps

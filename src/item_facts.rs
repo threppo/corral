@@ -205,7 +205,7 @@ impl FactReader for ReadOnlyFacts {
 }
 
 /// `URL=` of an Internet shortcut; UTF-16LE or UTF-8, with an optional byte order mark.
-fn read_internet_shortcut(path: &str) -> Option<String> {
+pub(crate) fn read_internet_shortcut(path: &str) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
     let text = if bytes.starts_with(&[0xff, 0xfe]) {
         String::from_utf16_lossy(
@@ -227,6 +227,11 @@ fn read_internet_shortcut(path: &str) -> Option<String> {
 }
 
 fn resolve_lnk(path: &str) -> Option<String> {
+    lnk_target(path).map(|(target, _)| target)
+}
+
+/// The saved target of a .lnk file and its arguments.
+pub(crate) fn lnk_target(path: &str) -> Option<(String, String)> {
     use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ,
@@ -242,7 +247,10 @@ fn resolve_lnk(path: &str) -> Option<String> {
         let mut data = WIN32_FIND_DATAW::default();
         link.GetPath(&mut buffer, &mut data, 0).ok()?;
         let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
-        (len > 0).then(|| String::from_utf16_lossy(&buffer[..len]))
+        if len == 0 { return None; }
+        let target = String::from_utf16_lossy(&buffer[..len]);
+        let len = link.GetArguments(&mut buffer).map_or(0, |()| buffer.iter().position(|c| *c == 0).unwrap_or(0));
+        Some((target, String::from_utf16_lossy(&buffer[..len])))
     }
 }
 

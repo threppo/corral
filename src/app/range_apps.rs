@@ -4,7 +4,7 @@
 use super::{App, Drag, log, pages_glue::Cause, tick_ms};
 use crate::app_process::{Process, of_window};
 use crate::range_apps::Machine;
-use crate::range_names::{app_name, range_of_app};
+use crate::range_names::{app_name, range_of_program};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{GUI_INMENUMODE, GUI_POPUPMENUMODE, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo};
@@ -15,7 +15,7 @@ const FRAME_WAIT_MS: u64 = 3000;
 #[derive(Default)]
 pub(super) struct State {
     machine: Machine,
-    /// Processes of listed apps (lowercase file name). The open handle keeps the id from being reused.
+    /// Processes of listed apps (their entry in lowercase). The open handle keeps the id from being reused.
     running: Vec<(String, u32, Process)>,
     /// The Range to show as soon as nothing is in the way; only the newest is kept.
     want: Option<i32>,
@@ -55,9 +55,12 @@ impl App {
     fn range_app_seen(&mut self, pid: u32) {
         if self.pages.apps.running.iter().any(|(_, p, _)| *p == pid) { return; }
         let Some(process) = Process::open(pid) else { return };
-        let Some(exe) = process.path().and_then(|p| app_name(&p)) else { return };
-        let range = range_of_app(&self.layout.ranges, &exe).filter(|n| *n < self.pages_count());
-        let exe = exe.to_lowercase();
+        let Some(path) = process.path() else { return };
+        let Some(exe) = app_name(&path) else { return };
+        // all programs of a game's folder are one app: its launcher may start the game and close
+        let found = range_of_program(&self.layout.ranges, &path).filter(|(n, _)| *n < self.pages_count());
+        let range = found.map(|(n, _)| n);
+        let exe = found.map_or(exe.as_str(), |(_, entry)| entry).to_lowercase();
         let current = self.pages_target();
         let apps = &mut self.pages.apps;
         if range.is_none() && !apps.machine.is_running(&exe) { return; }

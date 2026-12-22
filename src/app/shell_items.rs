@@ -35,6 +35,7 @@ const MENU_PRESET_FIRST: u32 = 0x9010;
 const MENU_PRESET_REVERT: u32 = 0x901F;
 /// Ranges submenu (`range_menu.rs`), `RANGE_COMMANDS` ids.
 const MENU_RANGES_FIRST: u32 = 0x9020;
+const MENU_ITEM_RANGE_FIRST: u32 = 0x9040;
 
 pub(super) const GATE_NEW_RENAME_TIMER: usize = 0x4780_0000;
 const GATE_NEW_RENAME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -477,7 +478,8 @@ impl App {
                     .is_some_and(|g| g.is_pinned(&names[0]))
             });
         let any_manual = names.iter().any(|n| self.layout.is_manual(n));
-        if single || can_pin || any_manual {
+        let range_entries = self.item_range_entries(&names);
+        if single || can_pin || any_manual || !range_entries.is_empty() {
             unsafe {
                 let _ = AppendMenuW(menu.hmenu(), MF_SEPARATOR, 0, PCWSTR::null());
                 if single {
@@ -487,6 +489,7 @@ impl App {
                     let label = if is_pinned { w!("Unpin from top\tCtrl+P") } else { w!("Pin to top\tCtrl+P") };
                     let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_PIN_TO_TOP as usize, label);
                 }
+                if !range_entries.is_empty() { self.append_item_range_menu(menu.hmenu(), MENU_ITEM_RANGE_FIRST as usize, &range_entries); }
                 if any_manual {
                     let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_ROUND_UP_DECIDE as usize, w!("Let Round-up decide"));
                 }
@@ -506,6 +509,12 @@ impl App {
                 if let Some(gid) = home_group {
                     self.toggle_pin_item(gid, &names[0]);
                 }
+                return;
+            }
+            if let Some(offset) = id.checked_sub(MENU_ITEM_RANGE_FIRST).filter(|n| !range_entries.is_empty() && (*n as usize) < super::item_range::COMMANDS) {
+                let name = self.items.iter().find(|i| i.shell.parsing_name.eq_ignore_ascii_case(&names[0]))
+                    .map_or_else(|| "it".to_string(), |i| i.shell.display_name.clone());
+                self.item_range_command(offset as usize, range_entries, &name, owner);
                 return;
             }
             if any_manual && id == MENU_ROUND_UP_DECIDE {

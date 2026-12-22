@@ -7,6 +7,7 @@ use crate::pages::MAX_RANGES;
 use crate::tabs;
 use crate::range_names::{self, MAX_NAME_CHARS, NameError};
 use crate::geometry::{Rect, to_px};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -19,6 +20,18 @@ pub(super) const WM_NAME_RANGE: u32 = WM_APP + 0x26;
 static NAMING: AtomicBool = AtomicBool::new(false);
 /// Corral that moves to the Range the open dialog makes ("New Range..." under Move to Range), 0 = none.
 static MOVING: AtomicU64 = AtomicU64::new(0);
+/// The app the open dialog links to the Range it names.
+static LINKING: Mutex<Option<Link>> = Mutex::new(None);
+
+/// A program or game to link to a Range that needs a name first.
+pub(super) struct Link {
+    /// As in a Range's app list.
+    pub entries: Vec<String>,
+    /// What the icon is called, or "one of these 5 apps".
+    pub name: String,
+    /// The Range, unless it is a new one.
+    pub number: i32,
+}
 
 pub(super) fn naming() -> bool {
     NAMING.load(Ordering::Relaxed)
@@ -29,6 +42,7 @@ struct Ask {
     new: bool,
     /// This Corral goes to the new Range.
     moving: Option<u64>,
+    link: Option<Link>,
     number: i32,
     label: String,
     /// `State::replaced` when the dialog opened.
@@ -40,14 +54,19 @@ pub(super) fn dispatch(new: bool, back: HWND) {
     let start = APP.with(|cell| {
         let guard = cell.try_borrow().ok()?;
         let app = guard.as_ref()?;
-        let number = app.pages.current;
+        let link = LINKING.lock().ok().and_then(|mut l| l.take());
+        let number = link.as_ref().map_or(app.pages.current, |l| l.number);
         let value = if new { "" } else { app.layout.range_name(number).unwrap_or_default() }.to_string();
-        Some((Ask { new, moving: Some(MOVING.load(Ordering::Relaxed)).filter(|id| new && *id != 0), number, label: app.layout.range_label(number), replaced: app.pages.replaced }, value, app.preview_host.unwrap_or_default()))
+        Some((Ask { new, moving: Some(MOVING.load(Ordering::Relaxed)).filter(|id| new && *id != 0), link, number, label: app.layout.range_label(number), replaced: app.pages.replaced }, value, app.preview_host.unwrap_or_default()))
     });
     if let Some((ask, mut value, owner)) = start {
         let mut error = None;
         loop {
-            let answer = dialog::show(owner, dialog::system_light(), name_spec(new, &ask.label, &value, error));
+            let answer = dialog::show(owner, dialog::system_light(), {
+                let mut spec = name_spec(new, &ask.label, &value, error);
+                if let Some(link) = &ask.link { for_link(&mut spec, &link.name, &ask.label, new, error.is_some()); }
+                spec
+            });
             if answer.action != Action::Primary { break; }
             value = answer.text;
             let used = APP.with(|cell| match cell.try_borrow_mut() {
@@ -119,6 +138,16 @@ pub(crate) fn name_spec(new: bool, label: &str, value: &str, error: Option<NameE
     spec
 }
 
+/// The name dialog when the Range gets its name so that an app can show it.
+fn for_link(spec: &mut DialogSpec, app: &str, label: &str, new: bool, error: bool) {
+    if !new { spec.title = format!("Name {label}"); }
+    spec.body = format!("It shows when {app} opens.");
+    if let Some(field) = &mut spec.field {
+        field.required = true;
+        if !error { field.hint = "For example Gaming or Work.".into(); }
+    }
+}
+
 /// Shortest move that puts `me` on a free part of `work`, at least `gap` from the rectangles in its way.
 /// `None` = `me` is free already, or there is no room for it. Overlaps up to `slack` do not count.
 fn free_spot(me: Rect, work: Rect, others: &[Rect], gap: i32, slack: i32) -> Option<(i32, i32)> {
@@ -174,19 +203,20 @@ impl App {
     pub(super) fn ranges_menu_command(&mut self, offset: usize, owner: HWND) {
         match command(offset) {
             Some(Command::Switch(n)) => self.page_to(n),
-            Some(Command::New) => self.open_name_dialog(true, None, owner),
-            Some(Command::Rename) => self.open_name_dialog(false, None, owner),
+            Some(Command::New) => self.open_name_dialog(true, None, None, owner),
+            Some(Command::Rename) => self.open_name_dialog(false, None, None, owner),
             Some(Command::Settings) => self.open_settings_page(Some("Ranges")),
             None => {}
         }
     }
 
     /// Ask for a name through a posted message, so the dialog runs without the `APP` borrow of the menu.
-    fn open_name_dialog(&mut self, new: bool, moving: Option<u64>, back: HWND) {
+    pub(super) fn open_name_dialog(&mut self, new: bool, moving: Option<u64>, link: Option<Link>, back: HWND) {
         if self.layout.desktop_locked || NAMING.load(Ordering::Relaxed) || (new && self.pages_count() >= MAX_RANGES) { return; }
         self.page_finish_motion();
         self.peek_exit(super::peek::Cause::Settings); // Glance keeps the Corrals above the dialog
         MOVING.store(moving.unwrap_or(0), Ordering::Relaxed);
+        if let Ok(mut l) = LINKING.lock() { *l = link; }
         let sent = unsafe { PostMessageW(self.message_window, WM_NAME_RANGE, WPARAM(usize::from(new)), LPARAM(back.0 as isize)) };
         NAMING.store(sent.is_ok(), Ordering::Relaxed);
     }
@@ -200,6 +230,12 @@ impl App {
         if !valid || self.layout.desktop_locked || !self.settings.swipe_enabled { return Ok(()); }
         let mut ranges = self.layout.ranges.clone();
         if !range_names::set_name(&mut ranges, number, text)? { return Ok(()); }
+        if let Some(link) = &ask.link {
+            // the desktop stays where it is: the Range shows when the app opens
+            if let Err(e) = super::item_range::link_all(&mut ranges, &link.entries, Some(number)) { log(&format!("ranges: apps not linked: {e:?}")); }
+            self.commit_ranges("Link app to Range", ranges);
+            return Ok(());
+        }
         if let Some(id) = ask.moving.filter(|id| self.layout.groups.iter().any(|g| g.id == *id)) {
             // one undo step for the new Range and the move
             self.commit_ranges("Move to new Range", ranges);
@@ -249,7 +285,7 @@ impl App {
         let shown = tabs::collect(&self.layout.groups, id).map_or(id, |v| v.active);
         if choice == MOVE_NEW {
             // the Corral's window hides with the move, so the desktop gets the keyboard
-            self.open_name_dialog(true, Some(shown), self.surface_hwnd);
+            self.open_name_dialog(true, Some(shown), None, self.surface_hwnd);
             return true;
         }
         let Some(target) = choice.checked_sub(MOVE_FIRST).filter(|n| *n < LISTED as usize).map(|n| n as i32) else { return false };
@@ -352,6 +388,9 @@ mod tests {
     #[test]
     fn a_new_range_needs_a_name_and_a_rename_may_clear_it() {
         assert!(name_spec(true, "Range 3", "", None).field.unwrap().required);
+        let mut link = name_spec(false, "Range 1", "", None);
+        for_link(&mut link, "Some Game", "Range 1", false, false);
+        assert_eq!((link.title.as_str(), link.body.as_str(), link.field.unwrap().required), ("Name Range 1", "It shows when Some Game opens.", true));
         let rename = name_spec(false, "Gaming", "Gaming", Some(NameError::Taken));
         assert_eq!(rename.title, "Rename Gaming");
         let field = rename.field.unwrap();

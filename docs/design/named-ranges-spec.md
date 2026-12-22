@@ -146,7 +146,7 @@ Section 5 holds, with these changes and answers:
   kernel anti-cheat was tried.
 - **Unknown 2:** the app inside a Store app's frame is looked up, for up to 3 s while it starts. Not tried with a real one.
 - **An app with several processes** counts as closed when all of its processes that came to the front have ended.
-- **An app belongs to one Range**, at most 16 to a Range. Explorer, the Store frame and Corral itself are refused.
+- **An app belongs to one Range**, at most 64 to a Range. Explorer, the Store frame and Corral itself are refused.
 - **Also waits for** an open note editor and Glance.
 - **Settings:** `Edit...` > `Show when an app opens...` lists the apps to remove, the ones open now, and `Choose a program...`.
 - The logic is in `src/range_apps.rs`, the desktop side in `src/app/range_apps.rs`, process access in `src/app_process.rs`.
@@ -161,3 +161,17 @@ Section 5 holds, with these changes and answers:
   Corral covers only since the move, goes to the nearest free place; one that was covered before stays.
 - One undo step. Undo now also puts loose icons back on screen at once; before, they stayed until the next read of the desktop.
 - Code: `src/app/range_delete.rs`, `pages::after_delete`, `RangeEdit::Delete`, the question in `src/settings_ui/ranges.rs`.
+
+## 11. Linking from the icon (2026-12-22, asked for by the owner)
+
+- With several icons selected the line reads `Show a Range when one of these opens`; icons that open no program are left out, and nothing is
+  marked when they are linked to different Ranges.
+- The menu of a program or game icon has `Show a Range when this opens >`: No Range, the Ranges, `New Range...`. The current one is marked. It is offered
+  while Ranges are on and the desktop is not locked, also inside a Gate. A Range without a name asks for one first; the name and the link are one undo step.
+- **What an icon opens:** a program or a shortcut to one counts by file name, as in section 5. `Update.exe --processStart X.exe` counts as X.
+- **Steam and Epic shortcuts name no program.** Corral reads where the game is installed from their own files (Steam: `libraryfolders.vdf` and
+  `appmanifest_<id>.acf`; Epic: the `.item` files) and stores that folder, ending in `\`, in the same `apps` list. Every program in it counts as one app,
+  so a launcher that starts the game and closes does not end the visit. A game that is not installed gets no menu line; nor do other launchers' links.
+- A program's own name goes before a folder. Linking a game from its icon replaces links by name to programs that lie directly in its folder.
+- An app still belongs to one Range; choosing another moves it.
+- Code: `src/item_app.rs`, `src/app/item_range.rs`, `range_names::{app_folder, range_of_program, link}`.

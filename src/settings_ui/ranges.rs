@@ -114,11 +114,13 @@ pub fn app_choices(ranges: &[NamedRange], number: i32, open: &[crate::app_proces
         if name.len() < app.name.len() { name.push('…'); }
         if name.eq_ignore_ascii_case(file) { name } else { format!("{name} ({file})") }
     };
-    let named = |exe: &str| open.iter().find(|a| a.exe.eq_ignore_ascii_case(exe));
+    let named = |exe: &str| open.iter().find(|a| a.exe.eq_ignore_ascii_case(exe)).filter(|_| !exe.ends_with('\\'));
     let mut out: Vec<AppChoice> = mine.iter()
         .map(|exe| (format!("Remove {}", named(exe).map_or_else(|| range_names::app_label(exe).to_string(), text)), exe.clone(), true, true)).collect();
-    for app in open.iter().filter(|a| !mine.iter().any(|m| m.eq_ignore_ascii_case(&a.exe))) {
-        let other = range_names::range_of_app(ranges, &app.exe).map(|n| range_names::label(ranges, n));
+    for app in open {
+        let range = range_names::range_of_program(ranges, &app.path).map(|(n, _)| n);
+        if range == Some(number) { continue; }
+        let other = range.map(|n| range_names::label(ranges, n));
         let label = other.as_ref().map_or_else(|| text(app), |range| format!("{}: {range}", text(app)));
         out.push((label, app.exe.clone(), false, other.is_none()));
     }
@@ -172,7 +174,7 @@ mod tests {
         }
         assert_eq!(says, ["Gaming · No shortcut · shows with doom", "Gaming · No shortcut · shows with doom and witcher3",
             "Gaming · No shortcut · shows with doom and 2 more"]);
-        let app = |exe: &str, name: &str| crate::app_process::App { exe: exe.into(), name: name.into() };
+        let app = |exe: &str, name: &str| crate::app_process::App { exe: exe.into(), name: name.into(), path: format!("C:\\a\\{exe}") };
         let open = [app("Doom.exe", "DOOM Eternal"), app("notepad.exe", "Notepad"), app("WINWORD.EXE", "Microsoft Word")];
         let c = app_choices(&ranges, 1, &open);
         let line = |i: usize| (c[i].0.as_str(), c[i].2, c[i].3);

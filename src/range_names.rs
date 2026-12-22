@@ -49,7 +49,7 @@ pub enum AppError {
     Taken(String),
 }
 
-pub const MAX_APPS: usize = 16;
+pub const MAX_APPS: usize = 64;
 
 const CTRL_ALT: u32 = ((MOD_CTRL | MOD_ALT) as u32) << 16;
 const SHIFT: u32 = (MOD_SHIFT as u32) << 16;
@@ -125,8 +125,31 @@ pub fn app_name(path: &str) -> Option<String> {
     usable.then(|| name.to_string())
 }
 
-/// "witcher3" for "witcher3.exe"
+/// A folder whose programs all count as one app (a game): an absolute path with a `\` at its end. A drive and the
+/// folders everything is installed in are refused.
+pub fn app_folder(path: &str) -> Option<String> {
+    let mut parts = path.strip_suffix('\\')?.split('\\');
+    let drive = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    let usable = drive.len() == 2 && drive.ends_with(':') && drive.as_bytes()[0].is_ascii_alphabetic()
+        && path.chars().count() <= 512 && !path.contains(|c: char| c.is_control() || "/\"<>|?*".contains(c))
+        && rest.iter().all(|p| !matches!(*p, "" | "." | ".."))
+        && match rest.as_slice() {
+            [] => false,
+            [one] => !["windows", "users", "program files", "program files (x86)", "programdata"].contains(&one.to_lowercase().as_str()),
+            _ => true,
+        };
+    usable.then(|| path.to_string())
+}
+
+/// An entry of a Range's app list: a program's file name, or a folder (see [`app_folder`]).
+fn app_entry(text: &str) -> Option<String> {
+    if text.ends_with('\\') { app_folder(text) } else { app_name(text) }
+}
+
+/// "witcher3" for "witcher3.exe", "Doom" for "C:\Games\Doom\"
 pub fn app_label(exe: &str) -> &str {
+    if let Some(folder) = exe.strip_suffix('\\') { return folder.rsplit('\\').next().unwrap_or(folder); }
     let at = exe.len().saturating_sub(4);
     if exe.get(at..).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) { &exe[..at] } else { exe }
 }
@@ -134,6 +157,40 @@ pub fn app_label(exe: &str) -> &str {
 /// The Range `exe` switches to.
 pub fn range_of_app(ranges: &[NamedRange], exe: &str) -> Option<i32> {
     ranges.iter().find(|r| r.apps.iter().any(|a| same(a, exe))).map(|r| r.number)
+}
+
+/// The Range that shows for the program at `path`, and the entry that says so. A program's own name goes before a
+/// folder, and a folder before the ones around it.
+pub fn range_of_program<'a>(ranges: &'a [NamedRange], path: &str) -> Option<(i32, &'a str)> {
+    let name = path.rsplit('\\').next().unwrap_or(path);
+    let lower = path.to_lowercase();
+    ranges.iter().flat_map(|r| r.apps.iter().map(|a| (r.number, a.as_str())))
+        .filter(|(_, a)| if a.ends_with('\\') { lower.starts_with(&a.to_lowercase()) } else { same(a, name) })
+        .max_by_key(|(_, a)| if a.ends_with('\\') { a.len() } else { usize::MAX })
+}
+
+/// `entry` and the entries it stands for: `inside` tells whether a program of that name is in the folder `entry`.
+fn covers(entry: &str, inside: &dyn Fn(&str) -> bool, other: &str) -> bool {
+    same(entry, other) || entry.ends_with('\\') && !other.ends_with('\\') && inside(other)
+}
+
+/// The Range that shows when the item behind `entry` opens.
+pub fn linked(ranges: &[NamedRange], entry: &str, inside: &dyn Fn(&str) -> bool) -> Option<i32> {
+    ranges.iter().find(|r| r.apps.iter().any(|a| covers(entry, inside, a))).map(|r| r.number)
+}
+
+/// Let only the named Range `to` show when `entry` opens; `None` = no Range. `Ok(false)` = nothing changed.
+pub fn link(ranges: &mut [NamedRange], entry: &str, inside: &dyn Fn(&str) -> bool, to: Option<i32>) -> Result<bool, AppError> {
+    if linked(ranges, entry, inside) == to { return Ok(false); }
+    let entry = app_entry(entry).ok_or(AppError::Invalid)?;
+    let target = match to {
+        None => None,
+        Some(n) => Some(ranges.iter().position(|r| r.number == n).ok_or(AppError::NoName)?),
+    };
+    if target.is_some_and(|at| ranges[at].apps.len() >= MAX_APPS) { return Err(AppError::Full); }
+    for r in ranges.iter_mut() { r.apps.retain(|a| !covers(&entry, inside, a)); }
+    if let Some(at) = target { ranges[at].apps.push(entry); }
+    Ok(true)
 }
 
 /// Add an app to the named Range `number`, or take it away. `Ok(false)` = nothing changed.
@@ -144,7 +201,7 @@ pub fn set_app(ranges: &mut [NamedRange], number: i32, exe: &str, on: bool) -> R
         (Some(i), false) => { ranges[at].apps.remove(i); Ok(true) }
         (Some(_), true) | (None, false) => Ok(false),
         (None, true) => {
-            let exe = app_name(exe).ok_or(AppError::Invalid)?;
+            let exe = app_entry(exe).ok_or(AppError::Invalid)?;
             if let Some(other) = range_of_app(ranges, &exe) { return Err(AppError::Taken(label(ranges, other))); }
             if ranges[at].apps.len() >= MAX_APPS { return Err(AppError::Full); }
             ranges[at].apps.push(exe);
@@ -157,7 +214,7 @@ pub fn set_app(ranges: &mut [NamedRange], number: i32, exe: &str, on: bool) -> R
 fn lenient_apps<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     let mut apps: Vec<String> = Vec::new();
-    for app in value.as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter_map(app_name) {
+    for app in value.as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter_map(app_entry) {
         if apps.len() < MAX_APPS && !apps.iter().any(|a| same(a, &app)) { apps.push(app); }
     }
     Ok(apps)
@@ -279,6 +336,37 @@ mod tests {
         assert_eq!(set_name(&mut r, 2, &"🙂".repeat(32)), Ok(true));
         assert_eq!(set_name(&mut r, 3, &"x".repeat(33)), Err(NameError::TooLong));
         assert_eq!(r.len(), 2, "a refused name changes nothing");
+    }
+
+    #[test]
+    fn a_game_folder_counts_for_every_program_in_it() {
+        let folder = r"D:\Steam\steamapps\common\Some Game\";
+        for bad in ["", "D:\\", "D:", r"C:\Program Files\", r"C:\WINDOWS\", r"\\server\games\x\", r"D:\a\..\b\", r"D:\a", r"D:\a\\", "D:/a/"] {
+            assert_eq!(app_folder(bad), None, "{bad}");
+        }
+        assert_eq!((app_folder(folder).as_deref(), app_folder(r"D:\Doom\").is_some()), (Some(folder), true));
+        assert_eq!((app_label(folder), app_label("doom.exe")), ("Some Game", "doom"));
+        let mut r = ranges(&[(0, "Work"), (1, "Gaming")]);
+        let inside = |exe: &str| exe == "game.exe";
+        r[0].apps = vec!["game.exe".into(), "word.exe".into()];
+        assert_eq!(linked(&r, folder, &inside), Some(0), "its program was linked by name before");
+        assert_eq!(link(&mut r, folder, &inside, Some(0)), Ok(false));
+        assert_eq!(link(&mut r, folder, &inside, Some(1)), Ok(true));
+        assert_eq!((r[0].apps.as_slice(), r[1].apps.as_slice()), (&["word.exe".to_string()][..], &[folder.to_string()][..]));
+        let shows = |path: &str| range_of_program(&r, path).map(|(n, _)| n);
+        assert_eq!(shows(r"d:\steam\STEAMAPPS\common\some game\bin\x64.exe"), Some(1));
+        assert_eq!(shows(r"D:\Steam\steamapps\common\Some Game 2\x64.exe"), None);
+        assert_eq!(shows(r"C:\Office\WORD.EXE"), Some(0));
+        let layout = layout_with(&serde_json::to_string(&r).unwrap());
+        assert_eq!(layout.ranges, r, "it survives the file");
+        let mut named = r.clone();
+        named[0].apps.push("x64.exe".into());
+        assert_eq!(range_of_program(&named, r"D:\Steam\steamapps\common\Some Game\x64.exe"), Some((0, "x64.exe")), "a name goes first");
+        assert_eq!(link(&mut r, folder, &inside, None), Ok(true));
+        assert!(r[1].apps.is_empty());
+        assert_eq!(link(&mut r, folder, &inside, Some(5)), Err(AppError::NoName));
+        r[0].apps = (0..MAX_APPS).map(|i| format!("a{i}.exe")).collect();
+        assert_eq!(link(&mut r, folder, &inside, Some(0)), Err(AppError::Full));
     }
 
     #[test]

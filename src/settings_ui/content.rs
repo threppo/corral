@@ -544,7 +544,7 @@ pub fn content(page: Page) -> PageContent {
                     "To add a Range or carry an item over, drag it to the screen edge and hold it there for a moment.",
                     "With the keyboard: click the desktop, then press Alt + Left or Alt + Right.",
                     "Give a Range a name and it can have its own shortcut, which works from any app.",
-                    "A named Range can also show by itself when an app such as a game opens, and go back when it closes: choose Edit, then Show when an app opens.",
+                    "A named Range can also show by itself when an app such as a game opens, and go back when it closes: right-click the app's icon on the desktop, or choose Edit, then Show when an app opens.",
                 ], false)]),
                 sec("Switch Ranges by", vec![
                     Row::new(RowKind::CheckRow, "Pulling a screen edge", None).b(Field::SwipeDragEdge).g(&[Gate::Enable(Field::SwipeEnabled)]),
