@@ -1,6 +1,6 @@
 # Named Ranges: design spec
 
-Status: approved by the owner 2026-12-21; phase 1 merged 2026-12-21; phase 2 merged 2026-12-21. Extends `ranges-dock-clearview-spec.md` section 3.
+Status: approved by the owner 2026-12-21; phase 1 merged 2026-12-21; phase 2 merged 2026-12-21; phase 3 built 2026-12-22 (section 9). Extends `ranges-dock-clearview-spec.md` section 3.
 Date: 2026-12-21
 Author: Claude Code (Opus 5.6)
 
@@ -133,3 +133,31 @@ Live checks with sample files: a full-screen game, an elevated app, a Store app,
 
 - 2026-12-21: with several trigger apps running, the newest wins. The owner's use is gaming, not streaming.
 - 2026-12-21: Range dots are wanted after all, and show the name.
+
+## 9. Phase 3 as built (2026-12-22)
+
+Section 5 holds, with these changes and answers:
+
+- **Closing** is noticed by the 250 ms poll Clear view runs anyway, not by a wait: it looks at the few handles Corral holds and does
+  nothing when no listed app runs. An open handle also keeps Windows from reusing the process id, so no creation time is needed.
+- **Unknown 1, answered in part:** the right to wait was given for 244 of 250 processes on the owner's PC, 18 of 24 protected or elevated ones
+  among them; the other 6 cannot be opened at all. Without the right to wait, the exit code is read. An app that cannot be opened at all
+  does not trigger. The owner confirmed one real game; no game with
+  kernel anti-cheat was tried.
+- **Unknown 2:** the app inside a Store app's frame is looked up, for up to 3 s while it starts. Not tried with a real one.
+- **An app with several processes** counts as closed when all of its processes that came to the front have ended.
+- **An app belongs to one Range**, at most 16 to a Range. Explorer, the Store frame and Corral itself are refused.
+- **Also waits for** an open note editor and Glance.
+- **Settings:** `Edit...` > `Show when an app opens...` lists the apps to remove, the ones open now, and `Choose a program...`.
+- The logic is in `src/range_apps.rs`, the desktop side in `src/app/range_apps.rs`, process access in `src/app_process.rs`.
+
+## 10. Deleting a Range (2026-12-22, asked for by the owner)
+
+- Settings > Ranges > `Edit...` > `Delete Range...`, also for a Range without a name; not offered for the only Range. The question lists its
+  Corrals and says where they go. Enter does not confirm it.
+- What is on it moves to the Range before it, or to the next one when it was the first; the Ranges above move down by one. Its name, shortcut and apps
+  go. Deleting the shown Range shows the one its things moved to.
+- A Corral that would cover another one goes to the nearest free spot, as with Move to Range. An icon that would land on another icon, or that a
+  Corral covers only since the move, goes to the nearest free place; one that was covered before stays.
+- One undo step. Undo now also puts loose icons back on screen at once; before, they stayed until the next read of the desktop.
+- Code: `src/app/range_delete.rs`, `pages::after_delete`, `RangeEdit::Delete`, the question in `src/settings_ui/ranges.rs`.

@@ -282,11 +282,13 @@ impl App {
                 self.kill_qh_timer(TIMER_QH_FG);
                 // every foreground change: Camouflage's "full color when the desktop is in use" follows it at once
                 self.sync_desktop_active();
+                self.range_app_front(HWND(FG_HWND.load(Ordering::Relaxed) as *mut core::ffi::c_void));
                 self.quick_hide_foreground_changed();
                 true
             }
             TIMER_QH_IDLE => {
                 self.quick_hide_poll();
+                self.range_apps_tick();
                 true
             }
             TIMER_QH_SHOW => {

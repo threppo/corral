@@ -2756,17 +2756,26 @@ fn show_desk_setups(hwnd: HWND) {
     invalidate(hwnd);
 }
 
-/// Settings > Ranges, "Edit…": the name, and once there is one the shortcut (named-ranges-spec 3, 4).
+/// Settings > Ranges, "Edit…": the name, once there is one the apps and the shortcut (named-ranges-spec 3, 4), and
+/// deleting it when it is not the only one.
 fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
     use crate::desk_setup::RangeEdit;
     const NAME: usize = 1;
+    const APPS: usize = 2;
+    const DELETE: usize = 3;
     const SHORTCUT: usize = 100;
     let ranges = super::ranges::list().ranges;
     let label = crate::range_names::label(&ranges, number);
     let mut edit = None;
-    if crate::range_names::name_of(&ranges, number).is_some() {
-        let choices = super::ranges::choices(&ranges, number);
-        let mut entries = vec![Entry::Item { id: NAME, text: "Rename…".into(), checked: false, enabled: true }, Entry::Sep];
+    let named = crate::range_names::name_of(&ranges, number).is_some();
+    let several = super::ranges::count() > 1;
+    if named || several {
+        let choices = if named { super::ranges::choices(&ranges, number) } else { Vec::new() };
+        let item = |id, text: &str| Entry::Item { id, text: text.into(), checked: false, enabled: true };
+        let mut entries = vec![item(NAME, if named { "Rename…" } else { "Name this Range…" })];
+        if named { entries.push(item(APPS, "Show when an app opens…")); }
+        if several { entries.push(item(DELETE, "Delete Range…")); }
+        if named { entries.push(Entry::Sep); }
         entries.extend(choices.iter().enumerate().map(|(i, (text, _, checked, enabled))| Entry::Item {
             id: SHORTCUT + i,
             text: text.clone(),
@@ -2776,6 +2785,16 @@ fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
         match show_corral_menu(hwnd, &entries, anchor) {
             None => return,
             Some(NAME) => {}
+            Some(DELETE) => {
+                let Some(light) = state_mut(hwnd).map(|st| st.theme.light) else { return };
+                let question = super::ranges::delete_question(&super::ranges::list(), number);
+                if crate::dialog::show(hwnd, light, question).action != crate::dialog::Action::Primary { return; }
+                edit = Some(RangeEdit::Delete);
+            }
+            Some(APPS) => {
+                edit = pick_range_app(hwnd, &ranges, number, anchor);
+                if edit.is_none() { return; }
+            }
             Some(id) => {
                 let Some((_, value, checked, _)) = id.checked_sub(SHORTCUT).and_then(|i| choices.get(i)) else { return };
                 if *checked { return; }
@@ -2791,6 +2810,38 @@ fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
         },
     };
     send_range_edit(hwnd, number, label, edit);
+}
+
+/// "Show when an app opens…": the apps of this Range to remove, open ones to add, or any program.
+fn pick_range_app(hwnd: HWND, ranges: &[crate::range_names::NamedRange], number: i32, anchor: (i32, i32)) -> Option<crate::desk_setup::RangeEdit> {
+    use crate::desk_setup::RangeEdit;
+    const CHOOSE: usize = 1;
+    const FIRST: usize = 100;
+    let open = crate::app_process::open_apps(crate::range_names::app_name);
+    let choices = super::ranges::app_choices(ranges, number, &open);
+    let mut entries: Vec<Entry> = choices.iter().enumerate()
+        .map(|(i, (text, _, checked, enabled))| Entry::Item { id: FIRST + i, text: text.clone(), checked: *checked, enabled: *enabled }).collect();
+    entries.push(Entry::Item { id: CHOOSE, text: "Choose a program…".into(), checked: false, enabled: true });
+    match show_corral_menu(hwnd, &entries, anchor)? {
+        CHOOSE => pick_program(hwnd).map(|exe| RangeEdit::App { exe, on: true }),
+        id => choices.get(id.checked_sub(FIRST)?).map(|(_, exe, on, _)| RangeEdit::App { exe: exe.clone(), on: !on }),
+    }
+}
+
+/// The Windows file dialog, for programs.
+fn pick_program(owner: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetTitle(w!("Choose a program")).ok()?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Programs"), pszSpec: w!("*.exe") }]).ok()?;
+        dialog.Show(owner).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        path
+    }
 }
 
 /// Settings > Ranges, "Add…": a Range after the last one.

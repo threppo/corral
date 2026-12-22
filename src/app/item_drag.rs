@@ -2,7 +2,7 @@
 //! external drops from Explorer.
 
 #[path = "drop_grid.rs"]
-mod drop_grid;
+pub(super) mod drop_grid;
 
 use crate::geometry::{Rect, to_dip, to_px};
 use crate::model::{self, GroupContent};
@@ -1170,7 +1170,7 @@ impl App {
     /// Make `name` a loose icon whose cell origin is `cell_origin` (parent-client px). The cell
     /// belongs to the monitor containing its origin; an origin on no monitor is pulled into the
     /// work area of the nearest one, so an icon is never saved where it cannot be seen.
-    fn place_loose_item(&mut self, name: &str, cell_origin: (i32, i32)) {
+    pub(super) fn place_loose_item(&mut self, name: &str, cell_origin: (i32, i32)) {
         let (ox, oy) = self.origin();
         let bounds: Vec<Rect> = self.monitors.iter().map(|m| m.bounds).collect();
         let screen_origin = (cell_origin.0 + ox, cell_origin.1 + oy);

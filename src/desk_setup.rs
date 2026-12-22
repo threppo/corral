@@ -84,7 +84,7 @@ pub enum Action { Forget{id:String}, SwapMonitors, EditRange{number:i32,label:St
 /// named-ranges-spec 3: what Settings changes about a Range.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum RangeEdit { Name(String), Shortcut(Option<u32>), New(String) }
+pub enum RangeEdit { Name(String), Shortcut(Option<u32>), New(String), App{exe:String,on:bool}, Delete }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestResult { pub nonce:u64, pub ok:bool, pub message:String }
 

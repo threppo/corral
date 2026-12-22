@@ -15,7 +15,10 @@ pub struct NamedRange {
     /// Stored like the Glance shortcuts: modifiers << 16 | key.
     #[serde(default, deserialize_with = "lenient_shortcut", skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<u32>,
-    /// Keys of a later build (apps) are carried through a load and save.
+    /// File names of the programs that switch to this Range when they start.
+    #[serde(default, deserialize_with = "lenient_apps", skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+    /// Keys of a later build are carried through a load and save.
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
@@ -34,6 +37,19 @@ pub enum ShortcutError {
     /// What uses it already.
     Taken(String),
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppError {
+    /// Only a named Range can have apps.
+    NoName,
+    /// Not a program, or one that never closes (Windows' own desktop, Corral).
+    Invalid,
+    Full,
+    /// Name of the Range it switches to already.
+    Taken(String),
+}
+
+pub const MAX_APPS: usize = 16;
 
 const CTRL_ALT: u32 = ((MOD_CTRL | MOD_ALT) as u32) << 16;
 const SHIFT: u32 = (MOD_SHIFT as u32) << 16;
@@ -97,6 +113,54 @@ pub fn set_shortcut(ranges: &mut [NamedRange], number: i32, shortcut: Option<u32
 fn lenient_shortcut<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(value.as_u64().and_then(|v| u32::try_from(v).ok()).filter(|v| combo(*v).is_some_and(|c| reserved(c).is_none())))
+}
+
+/// The file name of a program from a path or a name, if it can switch Ranges.
+pub fn app_name(path: &str) -> Option<String> {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or("").trim();
+    let lower = name.to_lowercase();
+    let stem = lower.strip_suffix(".exe")?;
+    let usable = !stem.is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
+        && !matches!(stem, "explorer" | "applicationframehost" | "corral");
+    usable.then(|| name.to_string())
+}
+
+/// "witcher3" for "witcher3.exe"
+pub fn app_label(exe: &str) -> &str {
+    let at = exe.len().saturating_sub(4);
+    if exe.get(at..).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) { &exe[..at] } else { exe }
+}
+
+/// The Range `exe` switches to.
+pub fn range_of_app(ranges: &[NamedRange], exe: &str) -> Option<i32> {
+    ranges.iter().find(|r| r.apps.iter().any(|a| same(a, exe))).map(|r| r.number)
+}
+
+/// Add an app to the named Range `number`, or take it away. `Ok(false)` = nothing changed.
+pub fn set_app(ranges: &mut [NamedRange], number: i32, exe: &str, on: bool) -> Result<bool, AppError> {
+    let Some(at) = ranges.iter().position(|r| r.number == number) else { return Err(AppError::NoName) };
+    let has = ranges[at].apps.iter().position(|a| same(a, exe));
+    match (has, on) {
+        (Some(i), false) => { ranges[at].apps.remove(i); Ok(true) }
+        (Some(_), true) | (None, false) => Ok(false),
+        (None, true) => {
+            let exe = app_name(exe).ok_or(AppError::Invalid)?;
+            if let Some(other) = range_of_app(ranges, &exe) { return Err(AppError::Taken(label(ranges, other))); }
+            if ranges[at].apps.len() >= MAX_APPS { return Err(AppError::Full); }
+            ranges[at].apps.push(exe);
+            Ok(true)
+        }
+    }
+}
+
+/// Entries that are not usable programs are dropped; the Range keeps its name.
+fn lenient_apps<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let mut apps: Vec<String> = Vec::new();
+    for app in value.as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter_map(app_name) {
+        if apps.len() < MAX_APPS && !apps.iter().any(|a| same(a, &app)) { apps.push(app); }
+    }
+    Ok(apps)
 }
 
 /// The name as it is stored: one line, no surrounding or repeated spaces. Empty = no name.
@@ -166,6 +230,7 @@ pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<NamedRange>, D::Er
                 && !out.iter().any(|r| r.number == range.number || same(&r.name, &range.name));
             if !valid { continue; }
             if out.iter().any(|r| r.shortcut == range.shortcut) { range.shortcut = None; }
+            range.apps.retain(|a| range_of_app(&out, a).is_none());
             out.push(range);
         }
     }
@@ -261,12 +326,44 @@ mod tests {
 
     #[test]
     fn keys_of_a_later_build_survive_a_rename_and_a_round_trip() {
-        let mut layout = layout_with(r#"[{"number":1,"name":"Gaming","apps":["game.exe"]}]"#);
+        let mut layout = layout_with(r#"[{"number":1,"name":"Gaming","look":["dark"]}]"#);
         set_name(&mut layout.ranges, 1, "Games").unwrap();
         let back: Layout = serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
         assert_eq!(back.ranges, layout.ranges);
-        assert_eq!(back.ranges[0].extra["apps"], serde_json::json!(["game.exe"]));
+        assert_eq!(back.ranges[0].extra["look"], serde_json::json!(["dark"]));
         assert_eq!(back.ranges[0].name, "Games");
+    }
+
+    #[test]
+    fn an_app_belongs_to_one_named_range() {
+        let mut r = ranges(&[(0, "Work"), (1, "Gaming")]);
+        assert_eq!(set_app(&mut r, 2, "game.exe", true), Err(AppError::NoName));
+        assert_eq!(set_app(&mut r, 1, r"C:\Games\Game.exe", true), Ok(true));
+        assert_eq!(r[1].apps, ["Game.exe"]);
+        assert_eq!(set_app(&mut r, 1, "GAME.EXE", true), Ok(false));
+        assert_eq!(set_app(&mut r, 0, "game.exe", true), Err(AppError::Taken("Gaming".into())));
+        assert_eq!((range_of_app(&r, "game.EXE"), range_of_app(&r, "other.exe")), (Some(1), None));
+        for bad in ["", "game", ".exe", r"C:\Windows\explorer.exe", "ApplicationFrameHost.exe", "corral.exe"] {
+            assert_eq!(set_app(&mut r, 0, bad, true), Err(AppError::Invalid), "{bad}");
+        }
+        assert_eq!(set_app(&mut r, 1, "game.exe", false), Ok(true));
+        assert_eq!(set_app(&mut r, 1, "game.exe", false), Ok(false));
+        for n in 0..MAX_APPS { assert_eq!(set_app(&mut r, 0, &format!("a{n}.exe"), true), Ok(true)); }
+        assert_eq!(set_app(&mut r, 0, "more.exe", true), Err(AppError::Full));
+        assert_eq!((app_label("Game.EXE"), app_label("é"), app_label("x")), ("Game", "é", "x"));
+    }
+
+    #[test]
+    fn broken_and_doubled_apps_are_dropped_and_apps_leave_with_the_name() {
+        let mut layout = layout_with(r#"[{"number":0,"name":"Work","apps":["a.exe",7,"A.EXE","readme.txt","b.exe"]},
+            {"number":1,"name":"Gaming","apps":["b.exe","c.exe"]},{"number":2,"name":"Late","apps":"d.exe"}]"#);
+        let apps = |l: &Layout| l.ranges.iter().map(|r| r.apps.join(" ")).collect::<Vec<_>>();
+        assert_eq!(apps(&layout), ["a.exe b.exe", "c.exe", ""]);
+        set_name(&mut layout.ranges, 0, "Office").unwrap();
+        let back: Layout = serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(apps(&back), ["a.exe b.exe", "c.exe", ""]);
+        set_name(&mut layout.ranges, 0, "").unwrap();
+        assert_eq!(range_of_app(&layout.ranges, "a.exe"), None);
     }
 
     const NO_GLANCE: peek_keys::Config = peek_keys::Config { enabled: false, toggle: None, hold: None };

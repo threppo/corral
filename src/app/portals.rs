@@ -689,6 +689,8 @@ impl App {
             }
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::FIND as usize {
             self.open_group_search(id);
+        } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::OPEN_ALL as usize {
+            self.open_all(id);
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::RENAME as usize {
             self.portal_rename(id);
         } else if choice == group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize {

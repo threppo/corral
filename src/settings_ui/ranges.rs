@@ -1,6 +1,7 @@
 //! Settings > Ranges: the list of Ranges (named-ranges-spec 3). The layout is only read here; edits go to the
 //! running Corral as a request.
 
+use crate::dialog::{DialogRow, DialogSpec, RowKind};
 use crate::model::Layout;
 use crate::range_names::{self, NamedRange};
 use std::cell::RefCell;
@@ -20,14 +21,17 @@ pub struct List {
     pub ranges: Vec<NamedRange>,
     /// Bit = number of a Range whose shortcut another program holds.
     blocked: u32,
+    /// Range and title of every Corral that is on one Range only.
+    corrals: Vec<(i32, String)>,
 }
 
 thread_local! {
-    static LIST: RefCell<List> = const { RefCell::new(List { count: 1, ranges: Vec::new(), blocked: 0 }) };
+    static LIST: RefCell<List> = const { RefCell::new(List { count: 1, ranges: Vec::new(), blocked: 0, corrals: Vec::new() }) };
 }
 
 fn read(layout: &Layout, blocked: u32) -> List {
-    List { count: (layout.range_count().max(1) as usize).min(TITLES.len()), ranges: layout.ranges.clone(), blocked }
+    let corrals = layout.groups.iter().filter(|g| !g.all_pages).map(|g| (g.swipe_index, g.title.clone())).collect();
+    List { count: (layout.range_count().max(1) as usize).min(TITLES.len()), ranges: layout.ranges.clone(), blocked, corrals }
 }
 
 /// Read the list again. True when it changed.
@@ -70,7 +74,55 @@ fn describe(list: &List, number: i32) -> String {
         Some(s) => s,
         None => "No shortcut".into(),
     };
-    format!("{} · {shortcut}", range.name)
+    let apps = match range.apps.as_slice() {
+        [] => String::new(),
+        [one] => format!(" · shows with {}", range_names::app_label(one)),
+        [one, two] => format!(" · shows with {} and {}", range_names::app_label(one), range_names::app_label(two)),
+        [one, rest @ ..] => format!(" · shows with {} and {} more", range_names::app_label(one), rest.len()),
+    };
+    format!("{} · {shortcut}{apps}", range.name)
+}
+
+/// The question before Range `number` is deleted (named-ranges-spec 10).
+pub fn delete_question(list: &List, number: i32) -> DialogSpec {
+    const LISTED: usize = 8;
+    let to = range_names::label(&list.ranges, if number > 0 { number - 1 } else { 1 });
+    let titles: Vec<&str> = list.corrals.iter().filter(|(n, _)| *n == number).map(|(_, t)| t.as_str()).collect();
+    let what = match titles.as_slice() { [] => "Icons on it", _ => "These and any icons on it" };
+    let mut spec = DialogSpec::new(
+        format!("Delete {}?", range_names::label(&list.ranges, number)),
+        format!("{what} move to {to}. No files are deleted. Ctrl+Z on the desktop brings it back."),
+        "Delete",
+    );
+    spec.primary.danger = true;
+    let shown = if titles.len() <= LISTED + 1 { titles.len() } else { LISTED };
+    spec.rows = titles[..shown].iter().map(|t| DialogRow::new(RowKind::Item, *t)).collect();
+    if shown < titles.len() { spec.rows.push(DialogRow::new(RowKind::Caption, format!("and {} more", titles.len() - shown))); }
+    spec
+}
+
+/// One line of the app menu: label, file name, already on the list, enabled.
+pub type AppChoice = (String, String, bool, bool);
+
+/// The apps of Range `number`, then the ones that are open now. An app of another Range is shown but cannot be
+/// picked.
+pub fn app_choices(ranges: &[NamedRange], number: i32, open: &[crate::app_process::App]) -> Vec<AppChoice> {
+    let mine = ranges.iter().find(|r| r.number == number).map_or(&[][..], |r| &r.apps);
+    let text = |app: &crate::app_process::App| {
+        let file = range_names::app_label(&app.exe);
+        let mut name: String = app.name.chars().take(40).collect();
+        if name.len() < app.name.len() { name.push('…'); }
+        if name.eq_ignore_ascii_case(file) { name } else { format!("{name} ({file})") }
+    };
+    let named = |exe: &str| open.iter().find(|a| a.exe.eq_ignore_ascii_case(exe));
+    let mut out: Vec<AppChoice> = mine.iter()
+        .map(|exe| (format!("Remove {}", named(exe).map_or_else(|| range_names::app_label(exe).to_string(), text)), exe.clone(), true, true)).collect();
+    for app in open.iter().filter(|a| !mine.iter().any(|m| m.eq_ignore_ascii_case(&a.exe))) {
+        let other = range_names::range_of_app(ranges, &app.exe).map(|n| range_names::label(ranges, n));
+        let label = other.as_ref().map_or_else(|| text(app), |range| format!("{}: {range}", text(app)));
+        out.push((label, app.exe.clone(), false, other.is_none()));
+    }
+    out
 }
 
 /// One line of the shortcut menu: label, stored value (0 = none), checked, enabled.
@@ -102,11 +154,46 @@ mod tests {
 
     #[test]
     fn rows_say_name_shortcut_and_when_another_program_has_it() {
-        let list = List { count: 3, ranges: vec![named(1, "Gaming", Some(SHORTCUTS[1])), named(2, "Work", None)], blocked: 0 };
+        let list = List { count: 3, ranges: vec![named(1, "Gaming", Some(SHORTCUTS[1])), named(2, "Work", None)], blocked: 0, corrals: vec![] };
         assert_eq!(describe(&list, 0), "No name yet");
         assert_eq!(describe(&list, 1), "Gaming · Ctrl + Alt + 2");
         assert_eq!(describe(&list, 2), "Work · No shortcut");
         assert_eq!(describe(&List { blocked: 1 << 1, ..list }, 1), "Gaming · Ctrl + Alt + 2 is used by another program");
+    }
+
+    #[test]
+    fn rows_name_the_apps_and_the_menu_lists_own_open_and_taken_ones() {
+        let mut ranges = vec![named(0, "Work", None), named(1, "Gaming", None)];
+        range_names::set_app(&mut ranges, 0, "winword.exe", true).unwrap();
+        let mut says = vec![];
+        for exe in ["doom.exe", "witcher3.exe", "portal.exe"] {
+            range_names::set_app(&mut ranges, 1, exe, true).unwrap();
+            says.push(describe(&List { count: 2, ranges: ranges.clone(), blocked: 0, corrals: vec![] }, 1));
+        }
+        assert_eq!(says, ["Gaming · No shortcut · shows with doom", "Gaming · No shortcut · shows with doom and witcher3",
+            "Gaming · No shortcut · shows with doom and 2 more"]);
+        let app = |exe: &str, name: &str| crate::app_process::App { exe: exe.into(), name: name.into() };
+        let open = [app("Doom.exe", "DOOM Eternal"), app("notepad.exe", "Notepad"), app("WINWORD.EXE", "Microsoft Word")];
+        let c = app_choices(&ranges, 1, &open);
+        let line = |i: usize| (c[i].0.as_str(), c[i].2, c[i].3);
+        assert_eq!(line(0), ("Remove DOOM Eternal (Doom)", true, true));
+        assert_eq!((line(1), line(2)), (("Remove witcher3", true, true), ("Remove portal", true, true)));
+        assert_eq!(line(3), ("Notepad", false, true));
+        assert_eq!(line(4), ("Microsoft Word (WINWORD): Work", false, false));
+    }
+
+    #[test]
+    fn the_delete_question_says_what_moves_where() {
+        let corrals = |n: usize| (0..n).map(|i| (1, format!("C{i}"))).chain([(0, "Other".into())]).collect();
+        let list = |n| List { count: 3, ranges: vec![named(0, "Work", None), named(1, "Gaming", None)], blocked: 0, corrals: corrals(n) };
+        let q = delete_question(&list(1), 1);
+        assert_eq!((q.title.as_str(), q.primary.danger), ("Delete Gaming?", true));
+        assert!(q.body.starts_with("These and any icons on it move to Work."));
+        assert_eq!(q.rows, [DialogRow::new(RowKind::Item, "C0")]);
+        assert_eq!(delete_question(&list(12), 1).rows.last().unwrap().text, "and 4 more");
+        let q = delete_question(&list(0), 2);
+        assert!(q.rows.is_empty() && q.title == "Delete Range 3?" && q.body.starts_with("Icons on it move to Gaming."));
+        assert!(delete_question(&list(0), 0).body.contains("move to Gaming."), "the first goes to the next one");
     }
 
     #[test]

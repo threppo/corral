@@ -34,6 +34,8 @@ mod portal_menu;
 mod profile_store;
 mod quick_hide;
 mod range_names;
+mod range_apps;
+mod app_process;
 mod render;
 mod round_up;
 mod item_facts;

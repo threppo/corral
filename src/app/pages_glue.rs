@@ -40,7 +40,7 @@ pub(super) struct State {
     pub(super) snapshotting: bool,
     animation: Option<Animation>,
     /// Ranges that exist: the highest used number + 1, or more while an added Range is still empty.
-    count: i32,
+    pub(super) count: i32,
     rec: Recognizer,
     carry: Carry,
     touch_pan: TouchPan,
@@ -54,6 +54,8 @@ pub(super) struct State {
     pub(super) dots: Option<super::range_dots::Dots>,
     /// The Range shortcuts Corral asked Windows for (`range_keys.rs`).
     pub(super) keys: Vec<super::range_keys::Key>,
+    /// Listed apps that are running (`range_apps.rs`).
+    pub(super) apps: super::range_apps::State,
     chord_until: u64,
     edge_capture: bool,
     gate_cache: Option<(u64, bool)>,
@@ -61,6 +63,10 @@ pub(super) struct State {
     pub(super) drag_names: Vec<String>,
     touches: HashMap<u32, (i32, i32)>,
 }
+
+/// Who asked for a switch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cause { User, App }
 
 impl State {
     pub(super) fn moving(&self) -> bool { self.animation.is_some() }
@@ -135,7 +141,7 @@ impl App {
     }
 
     /// The Range a step starts from: the shown one, or the target of the running transition.
-    fn pages_target(&self) -> i32 {
+    pub(super) fn pages_target(&self) -> i32 {
         self.pages.animation.as_ref().map_or(self.pages.current, |a| a.target)
     }
 
@@ -299,15 +305,22 @@ impl App {
     /// Show Range `target` (a neighbour of the effective current one), by the stored transition. A switch
     /// while a transition runs is accepted at once.
     pub(super) fn page_to(&mut self, target: i32) {
+        self.page_go(target, Cause::User);
+    }
+
+    pub(super) fn page_go(&mut self, target: i32, cause: Cause) {
         self.finish_note_edit(true);
         if target < 0 || target >= self.pages_count() { return; }
+        if cause == Cause::User && target != self.pages_target() { self.pages.apps.forget(); }
         self.cancel_title_press();
         self.end_header_press(false);
         if self.pages.animation.is_some() { self.page_retarget(target); return; }
         if target == self.pages.current { return; }
         self.dots_show(target);
-        // SwipeShowIcons: any switch first ends Clear view, so its fade-in runs with the slide (spec 3.6)
-        if self.settings.swipe_show_icons_on_initiate { self.qh_end_hidden(); }
+        // SwipeShowIcons: any switch by hand first ends Clear view, so its fade-in runs with the slide (spec 3.6)
+        if cause == Cause::User && self.settings.swipe_show_icons_on_initiate { self.qh_end_hidden(); }
+        // nobody sees a slide behind a full-screen app
+        if cause == Cause::App && !self.desk_gate_open() { self.page_finish(target); return; }
         let (style, animate) = (self.settings.swipe_animation_style, motion::animations_enabled());
         if pages::transition(style, animate).is_none() { self.page_finish(target); return; }
         let at = self.range_pointer().unwrap_or(self.origin());
@@ -672,6 +685,7 @@ impl App {
         for g in &mut self.layout.groups { g.swipe_index = pages::renumber(g.swipe_index, &removed); }
         for v in self.layout.icon_pages.values_mut() { *v = pages::renumber(*v, &removed); }
         crate::range_names::renumber(&mut self.layout.ranges, &removed);
+        self.pages.apps.renumber(&removed);
         self.pages.current = pages::renumber(self.pages.current, &removed);
         self.pages.count = count - removed.len() as i32;
         log(&format!("pages: removed empty Ranges {removed:?}, {} left", self.pages.count));
@@ -685,6 +699,7 @@ impl App {
     /// must be one that exists. The view stays on the Range called `shown` when its number changed.
     pub(super) fn pages_after_history(&mut self, shown: Option<&str>) {
         self.pages.replaced += 1;
+        self.pages.apps.forget();
         self.pages.count = self.pages_derived_count();
         let named = shown.and_then(|name| self.layout.ranges.iter().find(|r| r.name == name)).map(|r| r.number);
         let current = named.unwrap_or(self.pages.current).clamp(0, self.pages.count - 1);

@@ -23,7 +23,7 @@ pub(super) fn actionable_keys<'a>(selected: impl Iterator<Item = &'a str>, ok: i
 }
 
 /// Rectangles are half open, like `Rect::contains`. Use the exact centre, including half pixels.
-fn cell_covered(cell: Rect, covering: &[Rect]) -> bool {
+pub(super) fn cell_covered(cell: Rect, covering: &[Rect]) -> bool {
     let (x, y) = (i64::from(cell.left) + i64::from(cell.right), i64::from(cell.top) + i64::from(cell.bottom));
     covering.iter().any(|r| 2 * i64::from(r.left) <= x && x < 2 * i64::from(r.right)
         && 2 * i64::from(r.top) <= y && y < 2 * i64::from(r.bottom))
@@ -55,7 +55,7 @@ impl App {
         }).collect()
     }
 
-    fn loose_cell_rect(&self, item: &Item) -> Rect {
+    pub(super) fn loose_cell_rect(&self, item: &Item) -> Rect {
         let (cw, ch) = self.loose_cell();
         Rect::new(item.pos.0, item.pos.1, item.pos.0 + cw, item.pos.1 + ch)
     }

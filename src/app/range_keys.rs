@@ -3,7 +3,7 @@
 use super::{App, Drag, log};
 use crate::desk_setup::RangeEdit;
 use crate::peek_keys::{Combo, Config, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
-use crate::range_names::{self, NameError, ShortcutError};
+use crate::range_names::{self, AppError, NameError, ShortcutError};
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse as kb;
@@ -111,9 +111,19 @@ impl App {
         if stale(&self.layout, self.pages_count(), number, label) {
             return Err("Your Ranges changed in the meantime. Please try again.".into());
         }
+        if edit == RangeEdit::Delete {
+            if !matches!(self.drag, Drag::None) { return Err("Finish the drag on the desktop first.".into()); }
+            return self.delete_range(number);
+        }
         let mut ranges = self.layout.ranges.clone();
         let changed = match edit {
-            RangeEdit::New(_) => false, // done above
+            RangeEdit::New(_) | RangeEdit::Delete => false, // done above
+            RangeEdit::App { exe, on } => range_names::set_app(&mut ranges, number, &exe, on).map_err(|e| match e {
+                AppError::NoName => "Name this Range first.".to_string(),
+                AppError::Invalid => "That program cannot switch Ranges.".to_string(),
+                AppError::Full => format!("A Range can have {} apps.", range_names::MAX_APPS),
+                AppError::Taken(by) => format!("{} already switches to {by}.", range_names::app_label(&exe)),
+            })?,
             RangeEdit::Name(name) => range_names::set_name(&mut ranges, number, &name).map_err(|e| name_error(e).to_string())?,
             RangeEdit::Shortcut(shortcut) => {
                 let glance = Config::from_stored(self.settings.hotkeys_glance_enabled, self.settings.hotkeys_combo_glance_toggle, self.settings.hotkeys_combo_glance_hold);
@@ -178,7 +188,7 @@ mod tests {
     #[test]
     fn a_range_edit_survives_the_settings_file() {
         use crate::desk_setup::Action;
-        for edit in [RangeEdit::New("Work".into()), RangeEdit::Name("Gaming".into()), RangeEdit::Shortcut(Some(7)), RangeEdit::Shortcut(None)] {
+        for edit in [RangeEdit::New("Work".into()), RangeEdit::Name("Gaming".into()), RangeEdit::Shortcut(Some(7)), RangeEdit::Shortcut(None), RangeEdit::App { exe: "game.exe".into(), on: true }, RangeEdit::Delete] {
             let action = Action::EditRange { number: 1, label: "Range 2".into(), edit };
             assert_eq!(serde_json::from_str::<Action>(&serde_json::to_string(&action).unwrap()).unwrap(), action);
         }

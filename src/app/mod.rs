@@ -24,6 +24,9 @@ mod pages_glue;
 mod peek;
 mod portals;
 mod preview_desktop;
+mod open_all;
+mod range_apps;
+mod range_delete;
 mod range_dots;
 mod range_keys;
 mod range_menu;
@@ -1028,6 +1031,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     }
     if msg == range_menu::WM_NAME_RANGE {
         range_menu::dispatch(wparam.0 != 0, HWND(lparam.0 as *mut _));
+        return LRESULT(0);
+    }
+    if msg == open_all::WM_OPEN_ALL {
+        open_all::dispatch(wparam.0 as u64);
         return LRESULT(0);
     }
     if msg == WM_FIRST_RUN {
@@ -2350,6 +2357,7 @@ impl App {
         self.color_overlay.forget();
         self.page_finish_motion();
         let shown = self.layout.range_name(self.pages.current).map(str::to_string);
+        let was = std::mem::take(&mut self.layout.loose);
         self.layout = crate::undo::merge_restored(&self.layout, restored);
         self.pages_after_history(shown.as_deref());
         self.sync_range_keys();
@@ -2359,8 +2367,22 @@ impl App {
         self.record_desk_edit();
         self.save();
         self.sync_group_windows();
+        self.loose_after_history(&was);
         self.arrange_loose();
         self.refresh_all();
+    }
+
+    /// Loose icons go to their restored places at once. One without a place of its own any more is where Explorer
+    /// has it, which only the next read of the desktop tells.
+    fn loose_after_history(&mut self, was: &std::collections::BTreeMap<String, model::LoosePosition>) {
+        for at in 0..self.items.len() {
+            if self.items[at].gate.is_some() { continue; }
+            if let Some(pos) = self.loose_client_position(&self.items[at].shell.parsing_name) {
+                self.items[at].pos = pos;
+                self.items[at].placed = true;
+            }
+        }
+        if was.keys().any(|name| !self.layout.loose.contains_key(name)) { self.schedule_item_reload(); }
     }
 
     pub(super) fn open_settings_window(&self) {

@@ -74,6 +74,9 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
 - **Fold**: roll a corral up to just its title bar.
 - **Ranges**: separate desktop pages you switch between. Give one a name and a keyboard shortcut to
   jump straight to it. **New Range...** in a Corral's **Move to Range** menu makes one.
+  A Range can also show by itself while an app runs: start a game and your Gaming Range is there, close it
+  and you are back.
+- **Open all**: open everything in a Corral at once, for example the apps and files you start work with.
 - **Glance**: bring all corrals above your windows with a hotkey.
 
 Sorting, arranging items in corrals and Round-up never move, rename or delete your files; corrals only
@@ -170,6 +173,9 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
+- In the source but not in v0.5.0: Ranges that follow an app, **Open all**, and deleting
+  a Range in Settings. Not tried yet with Store apps or
+  games that have anti-cheat.
 - New in v0.5 and tried on sample files, mostly without a real mouse and keyboard: arrow keys in icon view,
   checkboxes while editing a Note, Look presets as pictures, **New Range...** in the menu, a free spot for a
   Corral moved to another Range, and the shorter menu.

@@ -285,7 +285,7 @@ impl App {
         if geo.below { Rect { bottom: r.bottom + strip, ..r } } else { Rect { top: r.top - strip, ..r } }
     }
 
-    fn make_room_on_range(&mut self, id: u64, target: i32) {
+    pub(super) fn make_room_on_range(&mut self, id: u64, target: i32) {
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id) else { return };
         if group.dock_edge().is_some() { return; } // its place is the screen edge
         let own = tabs::collect(&self.layout.groups, id).map_or_else(|| vec![id], |v| v.members);

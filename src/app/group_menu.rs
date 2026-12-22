@@ -50,6 +50,7 @@ pub(super) mod corral_cmd {
     #[cfg(test)]
     pub const ICON_SIZE_EXTRA_LARGE: u32 = 31;
     pub const FIND: u32 = 32;
+    pub const OPEN_ALL: u32 = 33;
 }
 use corral_cmd::*;
 
@@ -638,6 +639,7 @@ impl App {
         use windows::Win32::UI::WindowsAndMessaging::{CheckMenuItem, CheckMenuRadioItem, MF_CHECKED, MF_POPUP};
         const RENAME_ID: usize = BASE + RENAME as usize;
         const FIND_ID: usize = BASE + FIND as usize;
+        const OPEN_ALL_ID: usize = BASE + OPEN_ALL as usize;
         const CONFIGURE_ID: usize = BASE + CONFIGURE as usize;
         const REVERSE_ID: usize = BASE + REVERSE as usize;
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id).cloned() else { return };
@@ -696,6 +698,7 @@ impl App {
         match choice {
             RENAME_ID => self.begin_naming(id),
             FIND_ID => self.open_group_search(id),
+            OPEN_ALL_ID => self.open_all(id),
             CONFIGURE_ID => self.open_settings_window(),
             REVERSE_ID => self.set_group_sort(id, None, sorting::FLAG_REVERSE),
             c if c.checked_sub(BASE).and_then(|id| sort_method_for_command(id as u32)).is_some() => {
@@ -715,6 +718,7 @@ impl App {
         unsafe {
             let _ = AppendMenuW(menu, MF_STRING, BASE + RENAME as usize, w!("Rename Corral"));
             let _ = AppendMenuW(menu, MF_STRING, BASE + FIND as usize, w!("Find...\tCtrl+F"));
+            self.append_open_all(menu, id, BASE + OPEN_ALL as usize);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             append_entries(menu, fold_entry(state).as_slice());
             let tabs = self.append_tabs_menu(menu, None, id);

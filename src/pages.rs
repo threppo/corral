@@ -740,6 +740,12 @@ pub fn renumber(n: i32, removed: &[i32]) -> i32 {
     n - removed.iter().filter(|&&k| k < n).count() as i32
 }
 
+/// Where Range `n`'s things are after the user deleted Range `deleted`: its own go to the Range before it, or to
+/// the next one when it was the first; the Ranges above it move down by one.
+pub fn after_delete(n: i32, deleted: i32) -> i32 {
+    if n >= deleted { (n - 1).max(0) } else { n }
+}
+
 /// The transition position `s` (Range `i` sits at `(i - s) x W`) after Range `k` was deleted: continuous,
 /// so nothing jumps. Removal runs only when no transition is in flight, so the engine does not need it today.
 #[cfg(test)]
@@ -1449,6 +1455,9 @@ mod tests {
         // a Range holding only pinned Corrals is empty: the caller leaves pinned ones out of the numbers
         let unpinned_only = occupancy(3, [0]);
         assert_eq!(plan_prune(&unpinned_only, 0, &[]), [2, 1]);
+        // a Range the user deletes hands its things to a neighbour
+        assert_eq!([0, 1, 2, 3].map(|n| after_delete(n, 2)), [0, 1, 1, 2]);
+        assert_eq!([0, 1, 2].map(|n| after_delete(n, 0)), [0, 0, 1]);
         // the last remaining Range is never removed
         assert_eq!(plan_prune(&occupancy(1, []), 0, &[]), Vec::<i32>::new());
     }
