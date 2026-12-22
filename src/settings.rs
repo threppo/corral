@@ -1050,10 +1050,9 @@ pub fn set_layout_flags(flags: LayoutFlags) {
 // ---------------------------------------------------------------------------------------------
 // Persistence
 
-/// `%APPDATA%\Corral\settings.json` (temp dir when APPDATA is unset).
+/// `%APPDATA%\Corral\settings.json`, or in the portable folder.
 pub fn default_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Corral").join("settings.json")
+    crate::home::folder().join("settings.json")
 }
 
 fn backup_path(path: &Path) -> PathBuf {

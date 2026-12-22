@@ -125,7 +125,8 @@ fn install_target_for(exe: &Path, default_layout: bool, install_exe: Option<Path
 /// back to `exe` if the copy fails so handover is never blocked. An existing installed copy is never
 /// replaced: it may be newer than this download, and it may be the one Start with Windows runs.
 fn resolve_handover_exe(exe: &Path, layout: &Path) -> PathBuf {
-    let default_layout = crate::default_layout_path() == layout;
+    // a portable Corral runs where it is
+    let default_layout = crate::default_layout_path() == layout && !crate::home::is_portable();
     let Some(dest) = install_target_for(exe, default_layout, crate::removal::install_exe()) else {
         return exe.to_path_buf();
     };
@@ -144,6 +145,9 @@ fn resolve_handover_exe(exe: &Path, layout: &Path) -> PathBuf {
     let copied = std::fs::copy(exe, &tmp).is_ok() && !dest.exists() && std::fs::rename(&tmp, &dest).is_ok();
     if copied {
         log(&format!("preview handover: installed standalone copy to {}", dest.display()));
+        if let Err(e) = crate::install::add_to_start_menu(&dest) {
+            log(&format!("start menu: {e}"));
+        }
         dest
     } else {
         let _ = std::fs::remove_file(&tmp);

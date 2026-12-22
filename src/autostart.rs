@@ -23,12 +23,14 @@ pub fn cached() -> bool {
 }
 
 pub fn refresh() {
-    ENABLED.store(task_exists(), Ordering::Relaxed);
+    // a task that starts another Corral (an installed one beside a portable one) is not this one's
+    let ours = task_exists() && std::env::current_exe().is_ok_and(|exe| starts_this(&exe).unwrap_or(true));
+    ENABLED.store(ours, Ordering::Relaxed);
 }
 
 /// Turn it on for the running exe, or off.
 pub fn set(on: bool) -> Result<(), String> {
-    if on { register()? } else { unregister()? }
+    if on { register()? } else { remove_for(&std::env::current_exe().map_err(|e| e.to_string())?)? }
     ENABLED.store(on, Ordering::Relaxed);
     Ok(())
 }
@@ -49,9 +51,6 @@ fn task_exists() -> bool {
 }
 
 fn unregister() -> Result<(), String> {
-    if !task_exists() {
-        return Ok(());
-    }
     schtasks(&["/Delete", "/TN", TASK_NAME, "/F"])
 }
 
@@ -60,11 +59,16 @@ pub fn remove_for(exe: &Path) -> Result<(), String> {
     if !task_exists() {
         return Ok(());
     }
+    if starts_this(exe)? { unregister() } else { Ok(()) }
+}
+
+/// Whether the task starts `exe`.
+fn starts_this(exe: &Path) -> Result<bool, String> {
     let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
     // schtasks prints paths in the console's code page; the file itself is exact
     let bytes = std::fs::read(system.join("System32").join("Tasks").join(TASK_NAME)).map_err(|e| e.to_string())?;
     let units: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-    if starts(&String::from_utf16_lossy(&units), exe) { unregister() } else { Ok(()) }
+    Ok(starts(&String::from_utf16_lossy(&units), exe))
 }
 
 fn starts(xml: &str, exe: &Path) -> bool {
@@ -143,9 +147,7 @@ pub fn start_logs() {
     }
 }
 
-pub fn log_folder() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Corral").join("logs"))
-}
+pub use crate::home::log_folder;
 
 const LOGS: [&str; 2] = ["corral.log", "stderr.log"];
 

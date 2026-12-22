@@ -65,6 +65,11 @@ fn windows_of(class: PCWSTR, pids: &[u32]) -> Vec<(HWND, u32)> {
     found
 }
 
+/// Whether another process of `exe` runs Corral, on the desktop or in a preview.
+pub fn is_running(exe: &Path) -> bool {
+    !windows_of(w!("CorralMessage"), &others(exe)).is_empty()
+}
+
 fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + limit;
     loop {

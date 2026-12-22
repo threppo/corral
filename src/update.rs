@@ -256,7 +256,7 @@ fn store(exe: &Path, data: &[u8], release: &Release) -> Result<PathBuf, String> 
 }
 
 /// Swap the program and start it as it ran before; back to the old one if it does not come up.
-fn replace(exe: &Path, new: &Path, layout: &Path, settings: &Path) -> Result<(), String> {
+pub fn replace(exe: &Path, new: &Path, layout: &Path, settings: &Path) -> Result<(), String> {
     let was = instance::quit(exe)?;
     let restart = |why: String| -> String {
         match instance::start(exe, was, layout, settings) {

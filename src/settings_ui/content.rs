@@ -619,7 +619,7 @@ pub fn content(page: Page) -> PageContent {
         Page::About => PageContent {
             // Replacement identity.
             title: "Corral",
-            subtitle: concat!("Version ", env!("CARGO_PKG_VERSION")),
+            subtitle: crate::home::version(),
             master: None,
             sections: vec![
                 sec("", vec![card_l("An independent desktop organizer for Windows: Corrals, Folder Gates, Tabs, Ranges and more.", "Free software under the GNU General Public License, version 3 or later.")]),

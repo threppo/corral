@@ -44,6 +44,28 @@ A program inside a `target` folder is a developer's build: it shows the release 
 - **The log itself is never included**: it holds file names. A crash gives its place in the source and the message only when it is one of Rust's own
   standard sentences, which cannot contain a name.
 
-## 5. Not in this step
+## 5. Portable (`src/home.rs`)
 
-Portable version, winget, signing, a check in the background, Polish.
+- **A folder named `corral-data` beside `corral.exe` makes it portable.** Settings, layout, backups and logs are then in that folder and nowhere else. The
+  name is not just `data`, which a Downloads folder could already have. Decided once, at the start.
+- "Use on my desktop" starts Corral from where it is: no copy, no Start menu shortcut, no entry in Windows' Apps.
+- Updates replace the program in its folder. `corral-data` stays.
+- Start with Windows works, because the user asks for it. It is the one thing Corral leaves outside the folder, and Remove Corral takes it away.
+- Remove Corral does not offer the Recycle Bin: a USB drive may not have one. It says where the two things to delete are.
+- It can run beside an installed Corral, but only one of them can be on the desktop.
+- **Limit:** a layout names files by their full path, so Corrals with files from one PC's desktop do not follow to another PC.
+
+## 6. Without questions, for winget (`src/install.rs`)
+
+- `corral.exe --install` copies the program to `%LOCALAPPDATA%\Programs\Corral`, writes the Apps entry and a Start menu shortcut. An installed Corral
+  that differs is replaced as in section 2, from step 4 on, with the same way back. The download itself stays.
+- `corral.exe --uninstall --quiet` removes as in section 3, without a question, and **always keeps Corrals and settings**.
+- Both end with 0, or with 1 and the reason on stderr.
+- The Start menu shortcut is made at the first install only, so a user who deletes it is not overruled by updates. A shortcut of that name that starts
+  something else is left alone, also when Corral is removed.
+- `scripts/package.ps1` makes the portable zip and the winget manifests from a finished program. The manifests forbid administrator rights: Corral would be
+  restarted with them and could not take drops from File Explorer.
+
+## 7. Not in this step
+
+Signing, a check in the background, Polish.

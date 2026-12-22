@@ -15,12 +15,16 @@ pub fn install_exe() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Programs").join("Corral").join("corral.exe"))
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
 fn is_installed(exe: &Path) -> bool {
     install_exe().is_some_and(|i| same_path(&i, exe))
+}
+
+pub fn write_own_entry(exe: &Path) -> windows::core::Result<()> {
+    write_entry(KEY, exe)
 }
 
 /// Put this Corral in Settings > Apps, or bring its entry up to date. Call when it starts on the real desktop.
@@ -45,6 +49,7 @@ fn write_entry(key: &str, exe: &Path) -> windows::core::Result<()> {
         ("DisplayIcon", program.clone()),
         ("InstallLocation", folder),
         ("UninstallString", format!("\"{program}\" --uninstall")),
+        ("QuietUninstallString", format!("\"{program}\" --uninstall --quiet")),
         ("URLInfoAbout", update::PROJECT.to_string()),
     ] {
         let text: Vec<u16> = value.encode_utf16().chain([0]).collect();
@@ -91,7 +96,9 @@ fn question(can_remove_settings: bool) -> dialog::DialogSpec {
 /// Ask, then remove. `true` = done: the caller must end without saving anything.
 pub fn run(owner: HWND, light: bool, layout: &Path, settings: &Path) -> bool {
     // Files given on the command line can lie in any folder, so only Corral's own folder is ever offered.
-    let own_folder = layout == crate::default_layout_path() && settings == crate::settings::default_path();
+    // A portable folder can be on a drive without a Recycle Bin, so it is left to the user.
+    let portable = crate::home::is_portable();
+    let own_folder = layout == crate::default_layout_path() && settings == crate::settings::default_path() && !portable;
     let answer = dialog::show(owner, light, question(own_folder));
     if answer.action != dialog::Action::Primary {
         return false;
@@ -100,7 +107,11 @@ pub fn run(owner: HWND, light: bool, layout: &Path, settings: &Path) -> bool {
     let outcome = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| remove(&exe, own_folder && !keep));
     match outcome {
         Ok(left) => {
-            let mut text = String::from(if keep { "Your Corrals and settings are kept for the next time." } else { "Your settings are in the Recycle Bin." });
+            let mut text = String::from(match (portable, keep) {
+                (true, _) => "Your Corrals and settings are still in the corral-data folder beside the program.",
+                (false, true) => "Your Corrals and settings are kept for the next time.",
+                (false, false) => "Your settings are in the Recycle Bin.",
+            });
             for line in left {
                 text.push('\n');
                 text.push_str(&line);
@@ -113,6 +124,15 @@ pub fn run(owner: HWND, light: bool, layout: &Path, settings: &Path) -> bool {
             false
         }
     }
+}
+
+/// Remove without a question, for package managers. Corrals and settings are kept.
+pub fn run_quiet() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    for line in remove(&exe, false)? {
+        eprintln!("corral: {line}");
+    }
+    Ok(())
 }
 
 /// `Ok` holds what the user has to know or do by hand.
@@ -136,6 +156,9 @@ fn remove(exe: &Path, settings_too: bool) -> Result<Vec<String>, String> {
     }
     if let Err(e) = delete_entry(KEY, exe) {
         left.push(format!("The entry in Windows' list of apps could not be removed: {e}"));
+    }
+    if let Err(e) = crate::install::remove_from_start_menu(exe) {
+        left.push(format!("The Start menu shortcut could not be deleted: {e}"));
     }
     if let Err(e) = remove_program(exe, &std::env::temp_dir()) {
         left.push(format!("The program could not be removed: {e}. Delete it yourself: {}", exe.display()));
@@ -219,6 +242,7 @@ mod tests {
         write_entry(&key, &exe).unwrap();
         assert_eq!(read_entry(&key, "DisplayVersion").as_deref(), Some(env!("CARGO_PKG_VERSION")));
         assert_eq!(read_entry(&key, "UninstallString"), Some(format!("\"{}\" --uninstall", exe.display())));
+        assert_eq!(read_entry(&key, "QuietUninstallString"), Some(format!("\"{}\" --uninstall --quiet", exe.display())));
         delete_entry(&key, Path::new(r"C:\Other\corral.exe")).unwrap();
         assert!(read_entry(&key, "DisplayName").is_some(), "another program's entry stays");
         delete_entry(&key, &exe).unwrap();

@@ -175,6 +175,15 @@ and run it. There is no setup program.
 
 From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
+The next two are in the source and come with the version after v0.7.0:
+
+**Without questions:** `corral.exe --install` installs, and `corral.exe --uninstall --quiet` removes it again and keeps
+your Corrals and settings.
+
+**Portable:** put an empty folder named `corral-data` beside `corral.exe`. Settings, layout, backups and logs then stay
+in that folder, and nothing is installed. A layout names files by their full path, so Corrals holding files from one
+PC's desktop don't follow you to another.
+
 Settings > About has the rest:
 
 - **Check for updates** looks at this page's releases and installs a newer one after asking. Corral goes online
@@ -186,8 +195,10 @@ Settings > About has the rest:
 
 ## Known issues
 
-- New in v0.7: **Check for updates**, **Report a problem** and **Remove Corral**. Tried in the preview and with
-  sample folders, including a real update from GitHub, but not yet with Corral on a real desktop.
+- In the source but not in v0.7.0: the portable folder, `--install` and `--uninstall --quiet`. Tried in the preview and
+  with sample folders, not yet on a real desktop.
+- New in v0.7: **Check for updates**, **Report a problem** and **Remove Corral**. Updating has been done once on a real
+  desktop; removing Corral and going back after a failed update were only tried with sample folders.
 - New in v0.6 and tried on sample files, mostly without a real mouse and keyboard: **Sections**, **Privacy
   mode**, Ranges that follow an app, **Open all**, and deleting a Range. Ranges that follow an app work with
   a real game, but were not tried with Store apps or games that have anti-cheat.
@@ -211,7 +222,7 @@ Settings > About has the rest:
 
 ## Settings and layouts
 
-Settings and corral layouts are stored in a `Corral` folder under `%APPDATA%`
+Settings and corral layouts are stored in a `Corral` folder under `%APPDATA%`, or in `corral-data` for a portable Corral
 (`settings.json`, `layout.json`, backups). The About page in the settings window shows the
 exact locations in use.
 

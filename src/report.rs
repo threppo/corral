@@ -46,7 +46,7 @@ fn facts(layout: &Path) -> Vec<String> {
     let displays: Vec<_> = crate::desktop::monitors().iter()
         .map(|m| format!("{} x {} at {} %", m.bounds.width(), m.bounds.height(), m.dpi * 100 / 96)).collect();
     let mut facts = vec![
-        format!("Corral {}", env!("CARGO_PKG_VERSION")),
+        crate::home::version().replace("Version", "Corral"),
         format!("Windows {}, build {build}", if build >= 22000 { 11 } else { 10 }),
         format!("Displays: {}", displays.join(", ")),
         counted(model::load_with_backup(layout).ok().as_ref()),

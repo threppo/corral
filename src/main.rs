@@ -19,10 +19,12 @@ mod look_presets;
 mod geometry;
 mod glyphs;
 mod group_paint;
+mod home;
 mod icon_metrics;
 mod icon_zoom;
 mod instance;
 mod icon_overlay;
+mod install;
 mod menu_theme;
 mod model;
 mod motion;
@@ -103,6 +105,9 @@ fn main() {
             open_settings(&path, &layout, page);
         }
         // Windows' list of apps starts this one.
+        Some("--uninstall") if args.iter().any(|a| a == "--quiet") => finish(removal::run_quiet()),
+        // Package managers start this one.
+        Some("--install") => finish(install::run()),
         Some("--uninstall") => {
             removal::run(windows::Win32::Foundation::HWND::default(), dialog::system_light(), &default_layout_path(), &settings::default_path());
         }
@@ -118,9 +123,11 @@ fn main() {
             // A preview on the real layout beside another Corral: two processes would save one file. Previews on
             // their own layout files stay free to run.
             let _preview_lock = if options.mode == app::Mode::Preview && options.layout_path == default_layout_path() {
-                let desktop_running = matches!(desktop::take_desktop_lock(), desktop::LockOutcome::Taken);
+                // a portable Corral shares no files with one that runs from another place
+                let shared = !home::is_portable() || std::env::current_exe().is_ok_and(|exe| instance::is_running(&exe));
+                let desktop_running = shared && matches!(desktop::take_desktop_lock(), desktop::LockOutcome::Taken);
                 let preview = desktop::take_preview_lock();
-                match preview_start(desktop_running, matches!(preview, desktop::LockOutcome::Taken)) {
+                match preview_start(desktop_running, shared && matches!(preview, desktop::LockOutcome::Taken)) {
                     PreviewStart::OpenSettings => open_settings(&options.settings_path, &options.layout_path, None),
                     PreviewStart::RaisePreview => {
                         desktop::raise_preview();
@@ -156,6 +163,14 @@ fn main() {
             std::process::exit(app::run(options));
         }
     }
+}
+
+/// End a command nobody watches: 0, or 1 with the reason on stderr.
+fn finish(result: Result<(), String>) -> ! {
+    if let Err(why) = &result {
+        eprintln!("corral: {why}");
+    }
+    std::process::exit(result.is_err() as i32);
 }
 
 /// `--desktop` while another Corral runs on this desktop: nothing was touched.
@@ -255,8 +270,7 @@ fn parse_options(args: &[String]) -> app::Options {
 }
 
 pub(crate) fn default_layout_path() -> std::path::PathBuf {
-    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Corral").join("layout.json")
+    home::folder().join("layout.json")
 }
 
 /// Read-only: Explorer's current desktop icon positions and view metrics.
