@@ -22,10 +22,6 @@ pub enum Was {
     Desktop,
 }
 
-fn same_file(a: &str, b: &Path) -> bool {
-    a.to_lowercase() == b.to_string_lossy().to_lowercase()
-}
-
 /// Every other process that runs from `exe`, the watchdog included.
 fn others(exe: &Path) -> Vec<u32> {
     let Some(name) = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { return Vec::new() };
@@ -43,7 +39,7 @@ fn others(exe: &Path) -> Vec<u32> {
         }
         let _ = CloseHandle(snapshot);
     }
-    pids.retain(|pid| Process::open(*pid).and_then(|p| p.path()).is_some_and(|path| same_file(&path, exe)));
+    pids.retain(|pid| Process::open(*pid).and_then(|p| p.path()).is_some_and(|path| crate::removal::same_path(Path::new(&path), exe)));
     pids
 }
 

@@ -15,8 +15,11 @@ pub fn install_exe() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Programs").join("Corral").join("corral.exe"))
 }
 
+/// One file can have two names: a folder's short name (`RUNNER~1`) comes from the environment, while Windows puts the
+/// long one in shortcuts and in the list of processes.
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    let text = |p: &Path| p.to_string_lossy().to_lowercase();
+    text(a) == text(b) || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if text(&a) == text(&b))
 }
 
 fn is_installed(exe: &Path) -> bool {
@@ -224,6 +227,24 @@ mod tests {
         remove_program(&dir.join("corral.exe"), &temp).unwrap();
         assert!(!dir.exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_short_folder_name_is_the_same_place() {
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+        let dir = std::env::temp_dir().join(format!("corral-short-name-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, other) = (dir.join("corral.exe"), dir.join("other.exe"));
+        std::fs::write(&exe, "x").unwrap();
+        std::fs::write(&other, "x").unwrap();
+        let mut short = [0u16; 512];
+        let len = unsafe { GetShortPathNameW(&HSTRING::from(dir.as_os_str()), Some(&mut short)) } as usize;
+        let short = PathBuf::from(String::from_utf16_lossy(&short[..len])); // the long name when the drive has no short ones
+        assert!(same_path(&short.join("Corral.EXE"), &exe));
+        assert!(!same_path(&short.join("corral.exe"), &other));
+        assert!(!same_path(&exe, &dir.join("missing.exe")));
+        assert!(same_path(&dir.join("missing.exe"), &dir.join("Missing.exe")), "gone files compare by name");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

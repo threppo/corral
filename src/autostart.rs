@@ -73,8 +73,8 @@ fn starts_this(exe: &Path) -> Result<bool, String> {
 
 fn starts(xml: &str, exe: &Path) -> bool {
     let command = xml.split_once("<Command>").and_then(|(_, rest)| rest.split_once("</Command>")).map(|(command, _)| command);
-    let plain = |t: &str| t.replace("&quot;", "").replace('"', "").replace("&apos;", "'").trim().to_lowercase();
-    command.is_some_and(|c| plain(c) == plain(&xml_text(&exe.to_string_lossy())))
+    let plain = |t: &str| t.replace("&quot;", "").replace('"', "").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    command.is_some_and(|c| crate::removal::same_path(Path::new(plain(c).trim()), exe))
 }
 
 fn register() -> Result<(), String> {
