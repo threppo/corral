@@ -32,6 +32,7 @@ const MENU_SHOW: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_HIDE: usize = 3;
 const MENU_FIND: usize = 4;
+const MENU_PRIVACY: usize = 5;
 const MENU_PRESET_FIRST: usize = 0x20;
 const MENU_PRESET_REVERT: usize = 0x2F;
 /// Ranges submenu (`range_menu.rs`), `RANGE_COMMANDS` ids.
@@ -490,6 +491,8 @@ impl App {
             let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, show);
             if !off {
                 let _ = AppendMenuW(menu, MF_STRING, MENU_FIND, w!("Find anything...\tCtrl+Alt+F"));
+                let checked = if self.settings.privacy_mode { MF_CHECKED } else { MF_UNCHECKED };
+                let _ = AppendMenuW(menu, MF_STRING | checked, MENU_PRIVACY, &self.privacy_menu_text());
                 if let Ok(preset_menu) = CreatePopupMenu() {
                     for (i, preset) in crate::look_presets::LookPreset::ALL.iter().enumerate() {
                         let label = windows::core::HSTRING::from(preset.label());
@@ -522,6 +525,7 @@ impl App {
         match choice {
             MENU_SHOW => self.taskbar_flip(),
             MENU_FIND => self.open_find_overlay(None),
+            MENU_PRIVACY => self.toggle_privacy(),
             c if (MENU_PRESET_FIRST..MENU_PRESET_FIRST + crate::look_presets::LookPreset::ALL.len()).contains(&c) => {
                 let preset = crate::look_presets::LookPreset::ALL[c - MENU_PRESET_FIRST];
                 self.apply_look_preset(preset);

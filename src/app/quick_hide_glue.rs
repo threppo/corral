@@ -208,11 +208,6 @@ impl App {
         let (cw, ch) = (cell.0 as f32, cell.1 as f32);
         let icon = self.icon_px as f32;
         let opacity = alpha as f32 / 255.0;
-        if let Some(bitmap) = &item.icon {
-            let left = x + (cw - icon) / 2.0;
-            let top = y + 4.0 * dpi as f32 / 96.0;
-            ctx.draw_bitmap(&bitmap.bgra_premultiplied, bitmap.width, bitmap.height, RectF::new(left, top, left + icon, top + icon), opacity)?;
-        }
         let label_top = y + icon + 8.0 * dpi as f32 / 96.0;
         let label_rect = RectF::new(x + 2.0, label_top, x + cw - 2.0, y + ch);
         // same style as `App::label_style`, colours scaled by the fade
@@ -224,7 +219,15 @@ impl App {
             align: Align::Center,
             shadow: Some((Self::qh_scaled(style::LABEL_SHADOW, alpha), 1.0, 1.0)),
         };
-        ctx.draw_label(&item.shell.display_name, label_rect, &text, if item.selected { 6 } else { 2 }).map(|_| ())
+        let left = x + (cw - icon) / 2.0;
+        let top = y + 4.0 * dpi as f32 / 96.0;
+        let dest = RectF::new(left, top, left + icon, top + icon);
+        if self.settings.privacy_mode {
+            crate::privacy::draw_icon(ctx, item.shell.is_folder, dest, &text)?;
+        } else if let Some(bitmap) = &item.icon {
+            ctx.draw_bitmap(&bitmap.bgra_premultiplied, bitmap.width, bitmap.height, dest, opacity)?;
+        }
+        ctx.draw_label(&self.private_text(&item.shell.display_name), label_rect, &text, if item.selected { 6 } else { 2 }).map(|_| ())
     }
 
     /// Start-up (spec 5.7): the persisted `Hidden(Manual)` is restored without a fade unless `AutoShowOnBoot`,

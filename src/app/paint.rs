@@ -77,6 +77,7 @@ impl App {
     /// Format a Corral/Gate/Note title with its optional glyph prefix and optional item count badge.
     pub(super) fn formatted_group_title(&self, m: &model::Group) -> String {
         let base = self.portal_title(m);
+        if self.settings.privacy_mode { return crate::privacy::mask(&base); }
         let badge = self.settings.show_item_counts.then(|| match &m.content {
             GroupContent::Notes { text } => {
                 let lines = super::notes::parse_lines(text);
@@ -230,7 +231,7 @@ impl App {
         let Some(view) = self.portals.get(&id) else { return Vec::new() };
         if let Some((kind, path)) = &view.error {
             let Some((title, detail)) = crate::portal::error_text(*kind) else { return Vec::new() };
-            return vec![(title, true), (detail, false), (path.clone(), false)];
+            return vec![(title, true), (detail, false), (self.private_text(path), false)];
         }
         if !view.loaded { return vec![("Opening folder...".to_string(), false)]; }
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id) else { return Vec::new() };
@@ -481,7 +482,7 @@ impl App {
         for cell in grid.headers.iter().flatten().skip(1) {
             let Some(r) = grid.column_rect(cell.key, slot) else { continue };
             text.align = if cell.key == crate::view_state::ColumnKey::Size { Align::Right } else { Align::Left };
-            ctx.draw_text(item.details.get(cell.key), RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32), &text)?;
+            ctx.draw_text(&self.private_text(item.details.get(cell.key)), RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32), &text)?;
         }
         Ok(())
     }
@@ -498,6 +499,13 @@ impl App {
 
     pub(super) fn draw_list_slot(&self, ctx: &crate::render::Ctx, item: &Item, slot: super::metrics::Slot, dpi: u32, group_id: u64, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         let rect = |r: Rect| RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
+        let mut text = self.label_style(dpi);
+        text.align = Align::Left;
+        Self::apply_label_fx(&mut text, fx);
+        if self.settings.privacy_mode {
+            crate::privacy::draw_icon(ctx, item.shell.is_folder, rect(slot.icon), &text)?;
+            return ctx.draw_text(&crate::privacy::mask(&item.shell.display_name), rect(slot.label), &text);
+        }
         let bitmap = self.group_icon_bitmap(item, dpi, group_id);
         if let Some(bitmap) = bitmap.as_deref().or(item.icon.as_ref()) {
             match fx.filter(|f| f.effects.icons > 0.0) {
@@ -514,19 +522,21 @@ impl App {
                 Self::draw_pin_badge(ctx, rect(slot.icon), dpi)?;
             }
         }
-        let mut text = self.label_style(dpi);
-        text.align = Align::Left;
-        Self::apply_label_fx(&mut text, fx);
         ctx.draw_text(&item.shell.display_name, rect(slot.label), &text)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn draw_cell_raster(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), dpi: u32, icon: f32, bitmap: Option<&crate::shell::IconBitmap>, fx: Option<&CellFx<'_>>) -> windows::core::Result<()> {
         let (cw, ch) = (cell.0 as f32, cell.1 as f32);
-        if let Some(bitmap) = bitmap {
-            let left = x + (cw - icon) / 2.0;
-            let top = y + 4.0 * dpi as f32 / 96.0;
-            let dest = RectF::new(left, top, left + icon, top + icon);
+        let mut text_style=self.label_style(dpi);
+        // camouflage-spec 3.5: only the Auto choice changes label colour; glyphs are never recoloured.
+        Self::apply_label_fx(&mut text_style, fx);
+        let left = x + (cw - icon) / 2.0;
+        let top = y + 4.0 * dpi as f32 / 96.0;
+        let dest = RectF::new(left, top, left + icon, top + icon);
+        if self.settings.privacy_mode {
+            crate::privacy::draw_icon(ctx, item.shell.is_folder, dest, &text_style)?;
+        } else if let Some(bitmap) = bitmap {
             match fx.filter(|f| f.effects.icons > 0.0) {
                 Some(f) => {
                     let ambient = Self::icon_ambient(f, left + icon * 0.5, top + icon * 0.5);
@@ -540,10 +550,7 @@ impl App {
         let label_rect = RectF::new(x + 2.0, label_top, x + cw - 2.0, y + ch);
         // Explorer shows up to two lines (full text when selected).
         let lines = if item.selected { 6 } else { 2 };
-        let mut text_style=self.label_style(dpi);
-        // camouflage-spec 3.5: only the Auto choice changes label colour; glyphs are never recoloured.
-        Self::apply_label_fx(&mut text_style, fx);
-        ctx.draw_label(&item.shell.display_name,label_rect,&text_style,lines).map(|_| ())
+        ctx.draw_label(&self.private_text(&item.shell.display_name),label_rect,&text_style,lines).map(|_| ())
     }
 
     /// Where the Corral is; its open size while it folds or unfolds.
@@ -1009,7 +1016,7 @@ impl App {
                 if let GroupContent::Notes { text } = &group.content {
                     let (r, g, b) = colorref(fx.label);
                     let scroll_px = to_px(group.scroll, geo.dpi);
-                    super::notes::draw_notes_body(ctx, body, geo.dpi, scroll_px, text, Rgba::new(r, g, b, 255))?;
+                    super::notes::draw_notes_body(ctx, body, geo.dpi, scroll_px, text, Rgba::new(r, g, b, 255), self.settings.privacy_mode)?;
                 } else {
                 let clip = RectF::new(body.left as f32, grid.body.top.max(body.top).min(body.bottom) as f32, body.right as f32, body.bottom as f32);
                 let members = self.group_members(&group);

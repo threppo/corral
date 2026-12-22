@@ -375,6 +375,7 @@ pub(super) fn draw_notes_body(
     scroll_px: i32,
     text: &str,
     text_color: Rgba,
+    private: bool,
 ) -> windows::core::Result<()> {
     let pad_x = to_px(PAD_X_DIP, dpi) as f32;
     let pad_y = to_px(PAD_Y_DIP, dpi) as f32;
@@ -422,6 +423,7 @@ pub(super) fn draw_notes_body(
             if y1 < body.top as f32 || y0 > body.bottom as f32 {
                 continue;
             }
+            let shown = if private { crate::privacy::mask(line.text.trim()) } else { line.text.to_string() };
             match line.kind {
                 LineKind::Todo { checked } => {
                     let box_left = body.left as f32 + pad_x;
@@ -453,8 +455,8 @@ pub(super) fn draw_notes_body(
                         align: Align::Left,
                         shadow: if checked { None } else { shadow },
                     };
-                    ctx.draw_text(&line.text, tr, &st)?;
-                    if checked && !line.text.is_empty() {
+                    ctx.draw_text(&shown, tr, &st)?;
+                    if checked && !private && !line.text.is_empty() {
                         let w = measure_text(&line.text, style::FONT, base_font, 400)
                             .map(|(w, _)| w)
                             .unwrap_or(0.0)
@@ -478,7 +480,7 @@ pub(super) fn draw_notes_body(
                         align: Align::Left,
                         shadow,
                     };
-                    ctx.draw_text(&line.text, tr, &st)?;
+                    ctx.draw_text(&shown, tr, &st)?;
                 }
                 LineKind::Plain => {
                     let tr = RectF::new(
@@ -495,7 +497,7 @@ pub(super) fn draw_notes_body(
                         align: Align::Left,
                         shadow,
                     };
-                    ctx.draw_text(&line.text, tr, &st)?;
+                    ctx.draw_text(&shown, tr, &st)?;
                 }
             }
         }
@@ -759,6 +761,7 @@ impl App {
         let GroupContent::Notes { text } = &group.content else {
             return;
         };
+        if !text.trim().is_empty() && self.privacy_refuses("edit notes") { return; }
         let Some(gw) = self.groups.iter().find(|w| w.id == group_id) else {
             return;
         };
@@ -925,6 +928,7 @@ impl App {
             return false;
         }
         if let Some(line_idx) = self.note_checkbox_line(group_id, point) {
+            if self.privacy_refuses("tick a task") { return true; }
             let Some(text) = self.layout.groups.iter().find(|g| g.id == group_id).and_then(|g| {
                 match &g.content {
                     GroupContent::Notes { text } => Some(text.clone()),

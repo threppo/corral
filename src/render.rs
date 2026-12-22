@@ -512,6 +512,9 @@ impl Ctx<'_> {
         if text.is_empty() || width <= 0.0 || height <= 0.0 {
             return Ok(0.0);
         }
+        if let Some(bar) = crate::privacy::bar_width(text, style.size_px) {
+            return self.draw_bar(bar, RectF::new(rect.left, rect.top, rect.right, rect.top + line_h), style).map(|_| line_h);
+        }
         let layout = make_layout(&self.factories.dwrite, text, style.family, style.size_px, style.weight, width, height)?;
         unsafe {
             let format = layout.cast::<windows::Win32::Graphics::DirectWrite::IDWriteTextFormat>()?;
@@ -538,6 +541,18 @@ impl Ctx<'_> {
         Ok(height)
     }
 
+    /// The bar Privacy mode shows in place of a text, vertically centred in `rect`.
+    fn draw_bar(&self, width: f32, rect: RectF, style: &TextStyle) -> Result<()> {
+        let room = rect.right - rect.left;
+        let (width, height) = (width.min(room), (style.size_px * 0.6).round().max(2.0));
+        let left = rect.left + match style.align { Align::Left => 0.0, Align::Center => (room - width) / 2.0, Align::Right => room - width };
+        let top = (rect.top + rect.bottom - height) / 2.0;
+        let bar = |dx: f32, dy: f32| RectF::new(left + dx, top + dy, left + width + dx, top + height + dy);
+        let share = |c: Rgba| Rgba { a: (c.a as f32 * 0.45).round() as u8, ..c };
+        if let Some((shadow, dx, dy)) = style.shadow { self.fill_rounded_rect(bar(dx, dy), height / 2.0, share(shadow))?; }
+        self.fill_rounded_rect(bar(0.0, 0.0), height / 2.0, share(style.color))
+    }
+
     pub fn draw_text(&self, text: &str, rect: RectF, style: &TextStyle) -> Result<()> {
         self.draw_text_impl(text,rect,style,false,false)
     }
@@ -556,6 +571,7 @@ impl Ctx<'_> {
         if text.is_empty() || width <= 0.0 || height <= 0.0 {
             return Ok(());
         }
+        if let Some(bar) = crate::privacy::bar_width(text, style.size_px) { return self.draw_bar(bar, rect, style); }
         let layout = if cached { cached_layout(&self.factories.dwrite,text,style,width,height)? }
             else { make_layout_styled(&self.factories.dwrite,text,style.family,style.size_px,style.weight,italic,width,height)? };
         // SAFETY: layout is trimmed/aligned before use; drawing is inside Begin/End with a balanced clip.
@@ -685,6 +701,7 @@ pub fn measure_text(text: &str, family: &str, size_px: f32, weight: u16) -> Resu
 
 /// As [`measure_text`] with the italic flag, so a title is measured with the font it is drawn with.
 pub fn measure_text_styled(text: &str, family: &str, size_px: f32, weight: u16, italic: bool) -> Result<(f32, f32)> {
+    if let Some(bar) = crate::privacy::bar_width(text, size_px) { return Ok((bar, size_px * 1.33)); }
     let key = MeasureKey { text: text.into(), family: family.into(), size: size_px.to_bits(), weight, italic };
     if let Some(metrics) = TEXT_MEASUREMENTS.with(|cache| cache.borrow().get(&key).copied()) {
         return Ok(metrics);

@@ -1053,7 +1053,7 @@ fn layout_page_with(
             let enabled = enabled
                 && (row.kind == RowKind::Expander
                     || page == Page::Camouflage && settings.is_on(Field::BlendOptionsVisible)
-                    || (page == Page::Hide && row.bind == Some(Field::QuickHideWhat))
+                    || (page == Page::Hide && matches!(row.bind, Some(Field::QuickHideWhat | Field::PrivacyMode | Field::PrivacyShortcut)))
                     || data.master.is_none_or(|f| settings.is_on(f)));
             let mut row = *row;
             if row.bind == Some(Field::AutoShowOnBoot) && settings.is_on(Field::AutoHideIdle) {

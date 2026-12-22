@@ -31,6 +31,7 @@ const MENU_QUICK_LOOK: u32 = 0x9007;
 const MENU_PIN_TO_TOP: u32 = 0x9008;
 const MENU_FIND: u32 = 0x9009;
 const MENU_NEW_NOTE: u32 = 0x900A;
+const MENU_PRIVACY: u32 = 0x900B;
 const MENU_PRESET_FIRST: u32 = 0x9010;
 const MENU_PRESET_REVERT: u32 = 0x901F;
 /// Ranges submenu (`range_menu.rs`), `RANGE_COMMANDS` ids.
@@ -747,6 +748,8 @@ impl App {
             if target.is_none() && !self.settings.disabled && !self.layout.desktop_locked {
                 let _ = AppendMenuW(hmenu, MF_STRING, MENU_NEW_NOTE as usize, w!("New Note Corral"));
             }
+            let checked = if self.settings.privacy_mode { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(hmenu, MF_STRING | checked, MENU_PRIVACY as usize, &self.privacy_menu_text());
             if let Ok(preset_menu) = CreatePopupMenu() {
                 for (i, preset) in crate::look_presets::LookPreset::ALL.iter().enumerate() {
                     let _ = AppendMenuW(
@@ -773,6 +776,7 @@ impl App {
             Some(MENU_PASTE) => self.paste_files(target, Some(screen)),
             Some(MENU_FIND) => self.open_find_overlay(None),
             Some(MENU_NEW_NOTE) => self.create_note_corral_quick(),
+            Some(MENU_PRIVACY) => self.toggle_privacy(),
             Some(c) if (MENU_PRESET_FIRST..MENU_PRESET_FIRST + crate::look_presets::LookPreset::ALL.len() as u32).contains(&c) => {
                 let preset = crate::look_presets::LookPreset::ALL[(c - MENU_PRESET_FIRST) as usize];
                 self.apply_look_preset(preset);

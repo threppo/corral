@@ -71,6 +71,8 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
 - **Turn Corral off**: from Settings, which hides Corrals and Gates and gives the desktop icons back to Windows.
   Turn it back on from the notification-area icon or Settings; your layout and files are not touched.
 - **Clear view**: double-click the desktop to hide corrals and icons, and again to bring them back.
+- **Privacy mode**: `Ctrl+Alt+P` turns names, icons and notes into plain bars and shapes while you share
+  your screen. Everything stays in place and still opens. Menus and other windows are not covered.
 - **Fold**: roll a corral up to just its title bar.
 - **Ranges**: separate desktop pages you switch between. Give one a name and a keyboard shortcut to
   jump straight to it. **New Range...** in a Corral's **Move to Range** menu makes one.
@@ -173,8 +175,8 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
-- In the source but not in v0.5.0: Ranges that follow an app, **Open all**, and deleting
-  a Range. Not tried yet with Store apps or
+- In the source but not in v0.5.0: **Privacy mode**, Ranges that follow an app,
+  **Open all**, and deleting a Range. Ranges that follow an app are not tried yet with Store apps or
   games that have anti-cheat.
 - New in v0.5 and tried on sample files, mostly without a real mouse and keyboard: arrow keys in icon view,
   checkboxes while editing a Note, Look presets as pictures, **New Range...** in the menu, a free spot for a

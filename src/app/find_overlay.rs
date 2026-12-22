@@ -109,6 +109,7 @@ const PAD_DIP: i32 = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaletteAction {
     ToggleClearView,
+    TogglePrivacy,
     FoldAll,
     UnfoldAll,
     ToggleCamouflage,
@@ -321,6 +322,7 @@ impl App {
     /// Collect every searchable item across all Corrals, Folder Gates, and loose desktop items.
     fn collect_search_candidates(&self) -> Vec<Candidate> {
         let mut out = Vec::new();
+        if self.settings.privacy_mode { return out; } // commands only
         let mut seen_desktop: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         // 1. Corrals and Folder Gates (all Ranges and inactive tabs included).
@@ -411,6 +413,13 @@ impl App {
                 glyph: "\u{ED1A}",
                 keywords: "clear view hide desktop toggle",
                 action: PaletteAction::ToggleClearView,
+            },
+            CommandEntry {
+                title: if self.settings.privacy_mode { "Turn Privacy mode off".into() } else { "Turn Privacy mode on (hide names and icons)".into() },
+                category: "View",
+                glyph: "\u{E72E}",
+                keywords: "privacy hide names icons mask share screen presentation toggle",
+                action: PaletteAction::TogglePrivacy,
             },
         ];
         if self.settings.rollup_enabled {
@@ -597,6 +606,8 @@ impl App {
     pub(super) fn open_find_overlay(&mut self, initial: Option<&str>) {
         self.type_ahead.clear();
         self.close_quick_look();
+        // nothing to list by name: start with the commands
+        let initial = initial.or(self.settings.privacy_mode.then_some(">"));
         let candidates = self.collect_search_candidates();
         let modified_secs = vec![None; candidates.len()];
         let recents_job_id = self.queue_recents_stat(&candidates);
@@ -719,6 +730,7 @@ impl App {
     }
 
     fn render_find_overlay(&mut self) {
+        let private = self.settings.privacy_mode;
         let Some(overlay) = self.find_overlay.as_mut() else { return };
         let cmd_mode = is_command_query(&overlay.query);
         let row_count = Self::visible_find_count(overlay);
@@ -779,7 +791,7 @@ impl App {
         };
 
         let drawn = overlay.surface.draw(|ctx| {
-            draw_overlay(ctx, &lay, dpi, &query, &rows, selected, hovered, total, cmd_mode, showing_recent, place)
+            draw_overlay(ctx, &lay, dpi, &query, &rows, selected, hovered, total, cmd_mode, showing_recent, private, place)
         });
         if drawn.is_ok() {
             let _ = present_layered(overlay.hwnd, &overlay.surface, overlay.origin, 255);
@@ -1008,6 +1020,7 @@ impl App {
     fn execute_palette_action(&mut self, action: PaletteAction) {
         match action {
             PaletteAction::ToggleClearView => self.qh_toggle(),
+            PaletteAction::TogglePrivacy => self.toggle_privacy(),
             PaletteAction::FoldAll => {
                 if self.layout.desktop_locked || !self.settings.rollup_enabled {
                     return;
@@ -1180,6 +1193,7 @@ fn draw_overlay(
     total_candidates: usize,
     cmd_mode: bool,
     showing_recent: bool,
+    private: bool,
     place: ListPlace,
 ) -> windows::core::Result<()> {
     let scale = dpi as f32 / 96.0;
@@ -1247,7 +1261,7 @@ fn draw_overlay(
         let msg = if cmd_mode {
             "No matching commands."
         } else if total_candidates == 0 {
-            "No desktop or Gate items available."
+            if private { "Privacy mode hides your files. Type > for commands." } else { "No desktop or Gate items available." }
         } else {
             "No matching items."
         };

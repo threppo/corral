@@ -13,6 +13,8 @@ use windows::core::w;
 
 pub(super) const TIMER_DOTS: usize = 0x5305;
 const DOTS_MS: f64 = 1200.0;
+/// A sentence takes longer to read than a name.
+const SAY_MS: f64 = 2600.0;
 
 const DOT: f32 = 10.0;
 const DOT_GAP: f32 = 8.0;
@@ -20,6 +22,7 @@ const PAD: f32 = 12.0;
 const HEIGHT: f32 = 32.0;
 const NAME_GAP: f32 = 12.0;
 const NAME_MAX: f32 = 240.0;
+const SAY_MAX: f32 = 480.0;
 const BOTTOM: f32 = 48.0;
 
 /// Pill geometry in physical pixels.
@@ -33,12 +36,14 @@ struct Pill {
     name: Option<(f32, f32)>,
 }
 
+/// `count` 0 = only text, a sentence.
 fn pill(count: i32, name_width: Option<f32>, scale: f32) -> Pill {
     let count = count.max(0);
     let dots = (0..count).map(|i| (PAD + i as f32 * (DOT + DOT_GAP)) * scale).collect();
     let end = PAD + count as f32 * DOT + (count - 1).max(0) as f32 * DOT_GAP;
     // one spare pixel: a name measured exactly must not be cut by rounding
-    let name = name_width.map(|w| ((end + NAME_GAP) * scale, w.ceil().min(NAME_MAX * scale) + 1.0));
+    let (gap, max) = if count == 0 { (0.0, SAY_MAX) } else { (NAME_GAP, NAME_MAX) };
+    let name = name_width.map(|w| ((end + gap) * scale, w.ceil().min(max * scale) + 1.0));
     let right = name.map_or(end * scale, |(left, w)| left + w);
     Pill { width: (right + PAD * scale).ceil() as i32, height: (HEIGHT * scale).round() as i32, dots, name }
 }
@@ -86,18 +91,27 @@ impl App {
     pub(super) fn dots_show(&mut self, current: i32) {
         let count = self.pages_count();
         if count < 2 || self.settings.disabled || !self.settings.swipe_enabled { self.dots_hide(); return; }
+        let name = self.layout.range_name(current).filter(|_| !self.settings.privacy_mode).unwrap_or_default().to_string();
+        self.pill_show(count, current, &name, DOTS_MS);
+    }
+
+    /// Show a sentence in the same pill.
+    pub(super) fn pill_say(&mut self, text: &str) {
+        self.pill_show(0, 0, text, SAY_MS);
+    }
+
+    fn pill_show(&mut self, count: i32, current: i32, name: &str, stay_ms: f64) {
         // the monitor list has no order: its first entry need not be the main screen
         let primary = self.display_snapshot.as_ref().and_then(|s| s.displays().iter().find(|d| d.primary)).map(|d| (d.work, d.dpi));
         let Some((work, dpi)) = primary.or_else(|| self.monitors.first().map(|m| (m.work, m.dpi))) else { return };
         let scale = dpi as f32 / 96.0;
         let theme = Theme::new(crate::dialog::system_light());
         let style = TextStyle { align: Align::Left, ..Type::BodyStrong.style(dpi, theme.text) };
-        let name = self.layout.range_name(current).unwrap_or_default().to_string();
         let name_width = (!name.is_empty())
-            .then(|| measure_text(&name, style.family, style.size_px, style.weight).map_or(NAME_MAX * scale, |m| m.0));
+            .then(|| measure_text(name, style.family, style.size_px, style.weight).map_or(NAME_MAX * scale, |m| m.0));
         let pill = pill(count, name_width, scale);
         let Ok(mut surface) = Surface::new(pill.width as u32, pill.height as u32) else { return };
-        if let Err(e) = draw(&mut surface, &pill, current, &name, &style, &theme, scale) {
+        if let Err(e) = draw(&mut surface, &pill, current, name, &style, &theme, scale) {
             log(&format!("range dots: drawing failed: {e}"));
             return;
         }
@@ -108,7 +122,7 @@ impl App {
         let Some(hwnd) = self.dots_window() else { return };
         let now = motion::now_ms();
         alpha.retarget_scaled(now, 255.0, motion::CLEAR_VIEW_IN_MS, Curve::Out, 255.0, motion::animations_enabled());
-        self.pages.dots = Some(Dots { hwnd, surface, at, alpha, until: now + DOTS_MS });
+        self.pages.dots = Some(Dots { hwnd, surface, at, alpha, until: now + stay_ms });
         self.dots_present(now);
         self.dots_place(hwnd);
         drop(shown);
@@ -212,6 +226,13 @@ mod tests {
         assert_eq!(p.name, Some((52.0, 52.0)));
         assert_eq!(p.width, 116);
         assert_eq!(pill(2, Some(5000.0), 1.0).name, Some((52.0, NAME_MAX + 1.0)));
+    }
+
+    #[test]
+    fn a_sentence_has_the_same_room_on_both_sides() {
+        let p = pill(0, Some(100.0), 1.0);
+        assert_eq!((p.width, p.name, p.dots.len()), (125, Some((12.0, 101.0)), 0));
+        assert_eq!(pill(0, Some(5000.0), 1.0).name, Some((12.0, SAY_MAX + 1.0)));
     }
 
     #[test]

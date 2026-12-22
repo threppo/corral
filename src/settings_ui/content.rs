@@ -486,6 +486,10 @@ pub fn content(page: Page) -> PageContent {
                     Row::new(RowKind::Toggle, "Show icons while you drop files on the desktop", Some("So you can see where a dragged item will land.")).b(Field::AutoShowOnDrag).g(&[Gate::Enable(Field::QuickHideEnabled), Gate::Show(Field::AutoShow), Gate::Enable(Field::AutoShow)]),
                     Row::new(RowKind::Toggle, "Start with icons visible", None).b(Field::AutoShowOnBoot).g(&[Gate::Enable(Field::QuickHideEnabled), Gate::EnableNot(Field::AutoHideIdle)]),
                 ]),
+                sec("Privacy mode", vec![
+                    Row::new(RowKind::Toggle, "Hide names and icons", Some("For when you share your screen. Everything stays in place and still opens; files, titles and notes show as plain bars and shapes.")).b(Field::PrivacyMode),
+                    Row::new(RowKind::Dropdown, "Shortcut", Some("Turns Privacy mode on and off from any app.")).b(Field::PrivacyShortcut),
+                ]),
             ],
         },
         Page::Rollup => PageContent {
@@ -728,6 +732,7 @@ pub fn combo_choices_for_build(field: Field, current: i64, build: u32) -> Vec<(S
             .filter(|(_, v)| *v as i64 == current || crate::peek_keys::decode_stored(*v) != crate::peek_keys::Stored::Invalid)
             .map(|(t, v)| (t.replace("Control", "Ctrl"), *v as i64))
             .collect(),
+        Field::PrivacyShortcut => list(crate::privacy::SHORTCUTS),
         Field::HotkeyDesktopToggle | Field::HotkeyDesktopHold => HOTKEY_CHOICES
             .iter()
             .map(|(t, v)| (t.replace("Control", "Ctrl"), *v as i64))
@@ -1149,6 +1154,7 @@ mod tests {
         for on in [0, 1] {
             s.set(Field::QuickHideEnabled, on);
             assert!(enabled(Page::Hide, &s, "Hide"));
+            assert!(enabled(Page::Hide, &s, "Hide names and icons") && enabled(Page::Hide, &s, "Shortcut"));
             for label in [
                 "Hide when the desktop is idle",
                 "Show icons when you click the desktop",

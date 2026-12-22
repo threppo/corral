@@ -1219,7 +1219,7 @@ impl App {
         }
     }
 
-    fn finish_naming(&mut self, commit: bool) {
+    pub(super) fn finish_naming(&mut self, commit: bool) {
         log(&format!("finish_naming commit={commit} active={}", self.naming.is_some()));
         let Some((edit, id, font)) = self.naming.take() else { return };
         if commit {

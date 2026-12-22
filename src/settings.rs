@@ -246,6 +246,12 @@ settings_storage_schema! {
     pub hotkeys_combo_desktop_toggle: u32,
     #[serde(rename = "HotkeysComboDesktopHold")]
     pub hotkeys_combo_desktop_hold: u32,
+    /// Names, icons and notes are masked (privacy-mode-spec). Kept over a restart, so a crash shows nothing.
+    #[serde(rename = "CorralPrivacyMode")]
+    pub privacy_mode: bool,
+    /// Same form as the Glance shortcuts; 0 = none.
+    #[serde(rename = "CorralPrivacyShortcut")]
+    pub hotkeys_combo_privacy: u32,
     // Hide / quick-hide (4.6)
     #[serde(rename = "QuickHideEnabled")]
     pub quick_hide_enabled: bool,
@@ -482,6 +488,8 @@ impl Default for Settings {
             peek_keep_open: false,
             hotkeys_combo_glance_toggle: 65568, // Win + Space
             hotkeys_combo_glance_hold: 327712,  // Win + Control + Space
+            privacy_mode: false,
+            hotkeys_combo_privacy: crate::privacy::DEFAULT_SHORTCUT,
             hotkeys_desktop_enabled: false,
             hotkeys_combo_desktop_toggle: 65604, // Win + D
             hotkeys_combo_desktop_hold: 327748,  // Win + Control + D
@@ -603,6 +611,8 @@ pub enum Field {
     /// (virtual) checked when value is 0 or 2.
     AutoShowOnDrag,
     AutoShowOnBoot,
+    PrivacyMode,
+    PrivacyShortcut,
     RollupEnabled,
     RollupDoubleClick,
     RollupOnDock,
@@ -726,6 +736,8 @@ impl Settings {
             AutoShow => b(self.quick_hide_auto_show_when_active != 0),
             AutoShowOnDrag => b(self.quick_hide_auto_show_when_active == 0 || self.quick_hide_auto_show_when_active == 2),
             AutoShowOnBoot => b(self.quick_hide_auto_show_on_boot),
+            PrivacyMode => b(self.privacy_mode),
+            PrivacyShortcut => self.hotkeys_combo_privacy as i64,
             RollupEnabled => b(self.rollup_enabled),
             RollupDoubleClick => b(self.rollup_double_click_to_toggle),
             RollupOnDock => b(self.rollup_on_dock_to_edge),
@@ -845,6 +857,8 @@ impl Settings {
             }
             AutoShowOnDrag => self.quick_hide_auto_show_when_active = if on { 2 } else { 1 },
             AutoShowOnBoot => self.quick_hide_auto_show_on_boot = on,
+            PrivacyMode => self.privacy_mode = on,
+            PrivacyShortcut => self.hotkeys_combo_privacy = v as u32,
             RollupEnabled => self.rollup_enabled = on,
             RollupDoubleClick => self.rollup_double_click_to_toggle = on,
             RollupOnDock => self.rollup_on_dock_to_edge = on,

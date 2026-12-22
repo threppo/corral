@@ -31,6 +31,7 @@ mod peek_keys;
 mod persistence;
 mod portal;
 mod portal_menu;
+mod privacy;
 mod profile_store;
 mod quick_hide;
 mod range_names;

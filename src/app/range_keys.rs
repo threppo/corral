@@ -22,8 +22,8 @@ pub(super) fn blocked() -> u32 {
 /// A shortcut Corral asked Windows for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Key {
-    shortcut: u32,
-    held: bool,
+    pub(super) shortcut: u32,
+    pub(super) held: bool,
 }
 
 fn register(hwnd: HWND, id: i32, combo: Combo) -> bool {
@@ -63,11 +63,19 @@ pub(super) fn name_error(e: NameError) -> &'static str {
 }
 
 impl App {
-    /// Hold exactly the shortcuts of the named Ranges. Also run by the settings timer, which retries the ones
+    /// Hold exactly the shortcuts of the named Ranges and of Privacy mode. Also run by the settings timer, which retries the ones
     /// another program held.
     pub(super) fn sync_range_keys(&mut self) {
         let wanted = wanted(&self.layout.ranges, self.settings.swipe_enabled && !self.settings.disabled);
         let window = self.message_window;
+        let privacy = Some(self.settings.hotkeys_combo_privacy).filter(|k| *k != 0 && !self.settings.disabled);
+        if self.pages.privacy_key.map(|k| k.shortcut) != privacy {
+            unregister(window, super::HOTKEY_PRIVACY);
+            self.pages.privacy_key = privacy.map(|shortcut| Key { shortcut, held: false });
+        }
+        if let Some(key) = self.pages.privacy_key.as_mut().filter(|k| !k.held) {
+            key.held = crate::privacy::shortcut(key.shortcut).is_some_and(|c| register(window, super::HOTKEY_PRIVACY, c));
+        }
         if !self.pages.keys.iter().map(|k| k.shortcut).eq(wanted.iter().copied()) {
             for i in 0..self.pages.keys.len() { unregister(window, FIRST_ID + i as i32); }
             self.pages.keys = wanted.into_iter().map(|shortcut| Key { shortcut, held: false }).collect();

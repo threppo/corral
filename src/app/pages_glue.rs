@@ -54,6 +54,7 @@ pub(super) struct State {
     pub(super) dots: Option<super::range_dots::Dots>,
     /// The Range shortcuts Corral asked Windows for (`range_keys.rs`).
     pub(super) keys: Vec<super::range_keys::Key>,
+    pub(super) privacy_key: Option<super::range_keys::Key>,
     /// Listed apps that are running (`range_apps.rs`).
     pub(super) apps: super::range_apps::State,
     chord_until: u64,

@@ -24,6 +24,7 @@ mod pages_glue;
 mod peek;
 mod portals;
 mod preview_desktop;
+mod privacy_glue;
 mod open_all;
 mod range_apps;
 mod range_delete;
@@ -131,6 +132,7 @@ const WM_FIRST_RUN: u32 = WM_APP + 0x24;
 
 const HOTKEY_QUIT: i32 = 1;
 const HOTKEY_FIND: i32 = 2;
+pub(crate) const HOTKEY_PRIVACY: i32 = 3;
 const EM_SETSEL: u32 = 0x00B1;
 
 struct Item {
@@ -2228,6 +2230,10 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            WM_HOTKEY if wparam.0 == HOTKEY_PRIVACY as usize => {
+                self.toggle_privacy();
+                Some(LRESULT(0))
+            }
             WM_HOTKEY if self.range_key(wparam.0 as i32) => Some(LRESULT(0)),
             WM_QUERYENDSESSION => Some(LRESULT(1)),
             WM_ENDSESSION => {
@@ -2266,6 +2272,7 @@ impl App {
         let title_edge_was = self.settings.title_edge_auto_adjust;
         let desk_was=self.settings.get(crate::settings::Field::LayoutPreserve);
         let off_was = self.settings.disabled;
+        let private_was = self.settings.privacy_mode;
         self.settings = settings_store::load_with_backup(&self.opts.settings_path);
         self.desk_mode_reloaded(desk_was==2);
         self.consume_desk_request();
@@ -2279,6 +2286,7 @@ impl App {
         self.taskbar_configure();
         self.corral_off_changed(off_was);
         self.sync_range_keys();
+        if self.settings.privacy_mode != private_was { self.privacy_changed(); }
         // colour-state-spec 6: a settings reload cancels the draft. The freshly loaded settings hold
         // the stored look already; the Corral part of the draft is taken off the layout.
         self.color_overlay.cancel_for_reload(&mut self.layout);

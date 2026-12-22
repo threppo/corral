@@ -241,6 +241,8 @@ pub(super) fn finish_restore(
 fn preserve_restore_preferences(target: &mut Settings, current: &Settings) {
     // Corral being on or off is the user's current choice: restoring a backup neither hides nor shows the desktop.
     target.disabled = current.disabled;
+    // nor may it uncover a desktop that is being shared
+    target.privacy_mode = current.privacy_mode;
     // Restore choices belong to the prompt session, not to the captured layout.
     for key in ["SnapshotBeforeRestore", "CorralSnapshotBackupFirst"] {
         if let Some(value) = current.tips.get(key) {
@@ -801,7 +803,7 @@ mod tests {
         let old = (marked_layout(3), marked_settings(false));
         let target = store.capture("Old", 1, &old.0, &old.1).unwrap();
         // the live state differs; a request is pending inside the live settings
-        let live = (marked_layout(8), marked_settings(true));
+        let live = (marked_layout(8), Settings { privacy_mode: true, ..marked_settings(true) });
         model::save(&scratch.layout_path(), &live.0).unwrap();
         settings_store::save(&scratch.settings_path(), &live.1).unwrap();
 
@@ -818,6 +820,7 @@ mod tests {
         assert_eq!(model::load(&scratch.layout_path()).unwrap().next_id, 3);
         let back = settings_store::load_with_backup(&scratch.settings_path());
         assert!(!back.auto_take_snapshots && back.snapshot_request.is_none() && back.snapshot_result.is_none());
+        assert!(back.privacy_mode, "a restore keeps the names hidden");
         store.clear_journal().unwrap();
         assert!(store.read_journal().unwrap().is_none());
         store.clear_journal().unwrap(); // absent is fine

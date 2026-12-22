@@ -573,6 +573,7 @@ impl App {
     }
 
     pub(super) fn open_quick_look(&mut self, target: Option<u64>, gate: Option<u64>, parsing_name: &str) {
+        if self.privacy_refuses("preview files") { return; }
         let Some((parsing_name, display_name, is_folder, is_link, icon)) = self
             .items
             .iter()
