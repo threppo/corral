@@ -99,11 +99,21 @@ impl App {
         if self.layout.desktop_locked { return Err("The desktop is locked. Unlock it to change your Ranges.".into()); }
         if super::range_menu::naming() { return Err("Close the Range name window on the desktop first.".into()); }
         self.page_finish_motion();
+        if let RangeEdit::New(name) = edit {
+            let count = self.pages_count();
+            if count >= crate::pages::MAX_RANGES { return Err("There are 8 Ranges already.".into()); }
+            let mut ranges = self.layout.ranges.clone();
+            if range_names::set_name(&mut ranges, count, &name).map_err(|e| name_error(e).to_string())? {
+                self.commit_ranges("New Range", ranges);
+            }
+            return Ok(());
+        }
         if stale(&self.layout, self.pages_count(), number, label) {
             return Err("Your Ranges changed in the meantime. Please try again.".into());
         }
         let mut ranges = self.layout.ranges.clone();
         let changed = match edit {
+            RangeEdit::New(_) => false, // done above
             RangeEdit::Name(name) => range_names::set_name(&mut ranges, number, &name).map_err(|e| name_error(e).to_string())?,
             RangeEdit::Shortcut(shortcut) => {
                 let glance = Config::from_stored(self.settings.hotkeys_glance_enabled, self.settings.hotkeys_combo_glance_toggle, self.settings.hotkeys_combo_glance_hold);
@@ -168,7 +178,7 @@ mod tests {
     #[test]
     fn a_range_edit_survives_the_settings_file() {
         use crate::desk_setup::Action;
-        for edit in [RangeEdit::Name("Gaming".into()), RangeEdit::Shortcut(Some(7)), RangeEdit::Shortcut(None)] {
+        for edit in [RangeEdit::New("Work".into()), RangeEdit::Name("Gaming".into()), RangeEdit::Shortcut(Some(7)), RangeEdit::Shortcut(None)] {
             let action = Action::EditRange { number: 1, label: "Range 2".into(), edit };
             assert_eq!(serde_json::from_str::<Action>(&serde_json::to_string(&action).unwrap()).unwrap(), action);
         }

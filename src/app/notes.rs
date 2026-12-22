@@ -34,6 +34,11 @@ const EM_GETSEL: u32 = 0x00B0;
 const EM_REPLACESEL: u32 = 0x00C2;
 const EM_SETLIMITTEXT: u32 = 0x00C5;
 const EM_GETLINECOUNT: u32 = 0x00BA;
+const EM_POSFROMCHAR: u32 = 0x00D6;
+const EM_CHARFROMPOS: u32 = 0x00D7;
+/// The checkboxes the editor shows; the note itself is stored with `- [ ] ` and `- [x] `.
+const OPEN_BOX: char = '\u{2610}';
+const DONE_BOX: char = '\u{2611}';
 const SUBCLASS_ID: usize = 0x4E4F_5445;
 
 thread_local! {
@@ -63,9 +68,9 @@ pub(super) struct NoteEditor {
     bg_brush: HBRUSH,
     bg_color: COLORREF,
     fg_color: COLORREF,
-    /// If opened via "+ Add task", holds the unedited pre-filled template so clicking away
-    /// without typing a task discards the blank `- [ ] ` cleanly.
-    prefilled_template: Option<String>,
+    /// The text the editor opened with: closing it unchanged saves nothing, neither other spellings of a
+    /// checkbox (`* [X]`) nor the blank one "+ Add task" put there.
+    opened_with: String,
 }
 
 impl Drop for NoteEditor {
@@ -134,6 +139,74 @@ fn parse_todo_prefix(trimmed: &str) -> Option<(bool, &str)> {
     } else {
         None
     }
+}
+
+/// Split off the indent and a checkbox the editor shows: (indent, checked, text after the box and its space).
+fn parse_box(line: &str) -> Option<(&str, bool, &str)> {
+    let trimmed = line.trim_start();
+    let checked = trimmed.starts_with(DONE_BOX);
+    let rest = trimmed.strip_prefix([OPEN_BOX, DONE_BOX])?;
+    Some((&line[..line.len() - trimmed.len()], checked, rest.strip_prefix(' ').unwrap_or(rest)))
+}
+
+/// The stored text as the editor shows it: real checkboxes, `\r\n` line ends.
+fn to_editor(text: &str) -> String {
+    let lines: Vec<String> = text.split('\n').map(|raw| {
+        let line = raw.trim_end_matches('\r');
+        let trimmed = line.trim_start();
+        match parse_todo_prefix(trimmed) {
+            Some((checked, rest)) => format!("{}{} {rest}", &line[..line.len() - trimmed.len()], if checked { DONE_BOX } else { OPEN_BOX }),
+            None => line.to_string(),
+        }
+    }).collect();
+    lines.join("\r\n")
+}
+
+/// What the editor holds, in the stored form.
+fn from_editor(text: &str) -> String {
+    let lines: Vec<String> = text.replace("\r\n", "\n").replace('\r', "\n").split('\n').map(|line| match parse_box(line) {
+        Some((indent, checked, rest)) => format!("{indent}- [{}] {rest}", if checked { 'x' } else { ' ' }),
+        None => line.to_string(),
+    }).collect();
+    lines.join("\n")
+}
+
+/// UTF-16 range `(start, end)` of the line around `at`, without its line end.
+fn line_range(utf16: &[u16], at: usize) -> (usize, usize) {
+    let at = at.min(utf16.len());
+    let start = utf16[..at].iter().rposition(|&c| c == b'\n' as u16).map_or(0, |i| i + 1);
+    let end = utf16[at..].iter().position(|&c| c == b'\r' as u16 || c == b'\n' as u16).map_or(utf16.len(), |i| at + i);
+    (start, end)
+}
+
+/// The checkbox on the line around `at`: (its position, the one it becomes with a click).
+fn box_on_line(utf16: &[u16], at: usize) -> Option<(usize, char)> {
+    let (start, end) = line_range(utf16, at);
+    let line = String::from_utf16_lossy(&utf16[start..end]);
+    let (indent, checked, _) = parse_box(&line)?;
+    Some((start + indent.encode_utf16().count(), if checked { OPEN_BOX } else { DONE_BOX }))
+}
+
+/// The user just typed `- [ ] ` (or `[ ] `, `[] `, `- [x] `...) in front of the caret: the part to replace, and the
+/// checkbox that takes its place.
+fn typed_box(utf16: &[u16], caret: usize) -> Option<(usize, String)> {
+    let caret = caret.min(utf16.len());
+    let (start, _) = line_range(utf16, caret);
+    let before = String::from_utf16_lossy(&utf16[start..caret]);
+    let trimmed = before.trim_start();
+    let typed = trimmed.strip_suffix(' ')?;
+    let checked = match typed.strip_prefix("- ").or_else(|| typed.strip_prefix("* ")).unwrap_or(typed) {
+        "[ ]" | "[]" => false,
+        "[x]" | "[X]" => true,
+        _ => return None,
+    };
+    Some((start + before.encode_utf16().count() - trimmed.encode_utf16().count(), format!("{} ", if checked { DONE_BOX } else { OPEN_BOX })))
+}
+
+/// Backspace right behind a checkbox removes the whole box: where it starts.
+fn box_before(utf16: &[u16], caret: usize) -> Option<usize> {
+    let (at, _) = box_on_line(utf16, caret)?;
+    (caret == at + 2 && utf16.get(at + 1) == Some(&(b' ' as u16))).then_some(at)
 }
 
 /// Toggle checkbox state on line `line_index`; returns `Some(new_text)` when that line is a todo.
@@ -219,15 +292,18 @@ pub(crate) enum SmartEnter {
 /// Decide what a plain `Enter` press at UTF-16 offset `caret` inside `utf16` should do.
 pub(crate) fn plan_smart_enter(utf16: &[u16], caret: usize) -> SmartEnter {
     let caret = caret.min(utf16.len());
-    let mut line_start = caret;
-    while line_start > 0 && utf16[line_start - 1] != b'\n' as u16 {
-        line_start -= 1;
-    }
-    let mut line_end = caret;
-    while line_end < utf16.len() && utf16[line_end] != b'\r' as u16 && utf16[line_end] != b'\n' as u16 {
-        line_end += 1;
-    }
+    let (line_start, line_end) = line_range(utf16, caret);
     let line = String::from_utf16_lossy(&utf16[line_start..line_end]);
+    if let Some((indent, _, rest)) = parse_box(&line) {
+        let text_at = line_end - rest.encode_utf16().count();
+        return if rest.trim().is_empty() {
+            SmartEnter::ClearEmptyTodo { line_start, line_end }
+        } else if caret < text_at {
+            SmartEnter::PassThrough
+        } else {
+            SmartEnter::ContinueTodo { prefix: format!("{indent}{OPEN_BOX} ") }
+        };
+    }
     let indent_bytes = line.len() - line.trim_start().len();
     let indent = &line[..indent_bytes];
     let trimmed = &line[indent_bytes..];
@@ -466,38 +542,16 @@ unsafe extern "system" fn note_edit_subclass(
         EAT_NEXT_CR.with(|c| c.set(false));
     }
     if msg == WM_KEYDOWN && wparam.0 == VK_RETURN.0 as usize && !ctrl_down && !shift_down {
-        let mut sel_start: u32 = 0;
-        let mut sel_end: u32 = 0;
-        unsafe {
-            SendMessageW(
-                hwnd,
-                EM_GETSEL,
-                WPARAM(&mut sel_start as *mut u32 as usize),
-                LPARAM(&mut sel_end as *mut u32 as isize),
-            );
-        }
+        let (sel_start, sel_end) = edit_selection(hwnd);
         if sel_start == sel_end {
-            let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
-            let mut buf = vec![0u16; len + 1];
-            let got = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
-            match plan_smart_enter(&buf[..got], sel_start as usize) {
+            match plan_smart_enter(&edit_text(hwnd), sel_start) {
                 SmartEnter::ContinueTodo { prefix } => {
-                    let ins: Vec<u16> = format!("\r\n{prefix}")
-                        .encode_utf16()
-                        .chain(std::iter::once(0))
-                        .collect();
-                    unsafe {
-                        SendMessageW(hwnd, EM_REPLACESEL, WPARAM(1), LPARAM(ins.as_ptr() as isize));
-                    }
+                    replace_in_edit(hwnd, sel_start, sel_end, &format!("\r\n{prefix}"));
                     EAT_NEXT_CR.with(|c| c.set(true));
                     return LRESULT(0);
                 }
                 SmartEnter::ClearEmptyTodo { line_start, line_end } => {
-                    let empty: [u16; 1] = [0];
-                    unsafe {
-                        SendMessageW(hwnd, EM_SETSEL, WPARAM(line_start), LPARAM(line_end as isize));
-                        SendMessageW(hwnd, EM_REPLACESEL, WPARAM(1), LPARAM(empty.as_ptr() as isize));
-                    }
+                    replace_in_edit(hwnd, line_start, line_end, "");
                     EAT_NEXT_CR.with(|c| c.set(true));
                     return LRESULT(0);
                 }
@@ -505,6 +559,31 @@ unsafe extern "system" fn note_edit_subclass(
                     EAT_NEXT_CR.with(|c| c.set(false));
                 }
             }
+        }
+    }
+    // A click on a checkbox ticks it and leaves the caret where it was.
+    if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+        let point = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+        if let Some((at, next)) = box_under(hwnd, point) {
+            let (start, end) = edit_selection(hwnd);
+            replace_in_edit(hwnd, at, at + 1, &next.to_string());
+            unsafe { SendMessageW(hwnd, EM_SETSEL, WPARAM(start), LPARAM(end as isize)); }
+            return LRESULT(0);
+        }
+    }
+    if msg == WM_SETCURSOR && lparam.0 as u32 & 0xffff == HTCLIENT {
+        let mut p = windows::Win32::Foundation::POINT::default();
+        let known = unsafe { GetCursorPos(&mut p).is_ok() && windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut p).as_bool() };
+        if known && box_under(hwnd, (p.x, p.y)).is_some() {
+            unsafe { if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) { SetCursor(arrow); } }
+            return LRESULT(1);
+        }
+    }
+    if msg == WM_CHAR && wparam.0 == 0x08 {
+        let (start, end) = edit_selection(hwnd);
+        if let Some(at) = (start == end).then(|| box_before(&edit_text(hwnd), start)).flatten() {
+            replace_in_edit(hwnd, at, start, "");
+            return LRESULT(0);
         }
     }
     let finish = match msg {
@@ -544,8 +623,51 @@ unsafe extern "system" fn note_edit_subclass(
         return LRESULT(0);
     }
     let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if msg == WM_CHAR && wparam.0 == b' ' as usize {
+        let caret = edit_selection(hwnd).1;
+        if let Some((start, shown)) = typed_box(&edit_text(hwnd), caret) { replace_in_edit(hwnd, start, caret, &shown); }
+    }
     if matches!(msg, WM_CHAR | WM_KEYDOWN | WM_PASTE | WM_SETFONT | EM_REPLACESEL) { fit_scroll_bar(hwnd); }
     result
+}
+
+fn edit_text(hwnd: HWND) -> Vec<u16> {
+    let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
+    let mut buf = vec![0u16; len + 1];
+    let got = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
+    buf.truncate(got);
+    buf
+}
+
+/// Selected UTF-16 range of the editor; both ends are the caret when nothing is selected.
+fn edit_selection(hwnd: HWND) -> (usize, usize) {
+    let (mut start, mut end) = (0u32, 0u32);
+    unsafe { SendMessageW(hwnd, EM_GETSEL, WPARAM(&mut start as *mut u32 as usize), LPARAM(&mut end as *mut u32 as isize)); }
+    (start as usize, end as usize)
+}
+
+fn replace_in_edit(hwnd: HWND, start: usize, end: usize, with: &str) {
+    let with: Vec<u16> = with.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        SendMessageW(hwnd, EM_SETSEL, WPARAM(start), LPARAM(end as isize));
+        SendMessageW(hwnd, EM_REPLACESEL, WPARAM(1), LPARAM(with.as_ptr() as isize));
+    }
+}
+
+/// The checkbox under a client `point` of the editor, as [`box_on_line`].
+fn box_under(hwnd: HWND, point: (i32, i32)) -> Option<(usize, char)> {
+    let place = |at: usize| {
+        let r = unsafe { SendMessageW(hwnd, EM_POSFROMCHAR, WPARAM(at), LPARAM(0)) }.0;
+        (r != -1).then_some((r as i16 as i32, (r >> 16) as i16 as i32))
+    };
+    let packed = (point.1 as i16 as u16 as isize) << 16 | point.0 as i16 as u16 as isize;
+    let near = unsafe { SendMessageW(hwnd, EM_CHARFROMPOS, WPARAM(0), LPARAM(packed)) }.0;
+    if near == -1 { return None; }
+    let (at, next) = box_on_line(&edit_text(hwnd), near as usize & 0xffff)?;
+    let ((x0, y0), (x1, _)) = (place(at)?, place(at + 1)?);
+    // boxes are about as high as they are wide; the first line is where `y0` is
+    let height = (x1 - x0) * 3 / 2;
+    ((x0 - 2..x1).contains(&point.0) && (y0..y0 + height).contains(&point.1)).then_some((at, next))
 }
 
 /// Show the scroll bar only while the text is longer than the editor.
@@ -656,7 +778,7 @@ impl App {
         let edit_rect = Rect::new(x0, y0, x0 + w, y0 + h);
 
         let initial_text = prefill.as_deref().unwrap_or(text.as_str());
-        let crlf = initial_text.replace("\r\n", "\n").replace('\n', "\r\n");
+        let crlf = to_editor(initial_text);
         let extra_style = WINDOW_STYLE(
             WS_VSCROLL.0
                 | (ES_MULTILINE as u32)
@@ -696,7 +818,8 @@ impl App {
                 0,
                 5,
                 0,
-                w!("Segoe UI"),
+                // Segoe UI's letters plus both checkboxes; from Segoe UI the ticked one would be an emoji
+                w!("Segoe UI Symbol"),
             )
         };
         unsafe {
@@ -718,7 +841,7 @@ impl App {
             bg_brush,
             bg_color,
             fg_color,
-            prefilled_template: prefill,
+            opened_with: crlf,
         });
     }
 
@@ -727,23 +850,13 @@ impl App {
             return;
         };
         let group_id = editor.group_id;
-        let prefilled_template = editor.prefilled_template.clone();
         // Verify the EDIT HWND is still alive before reading: a destroyed window returns 0
         // length and would otherwise overwrite the note with an empty string.
         let new_text = if commit
             && !editor.hwnd.0.is_null()
             && unsafe { IsWindow(editor.hwnd) }.as_bool()
         {
-            unsafe {
-                let len = GetWindowTextLengthW(editor.hwnd).max(0) as usize;
-                let mut buf = vec![0u16; len + 1];
-                let got = GetWindowTextW(editor.hwnd, &mut buf).max(0) as usize;
-                Some(
-                    String::from_utf16_lossy(&buf[..got])
-                        .replace("\r\n", "\n")
-                        .replace('\r', "\n"),
-                )
-            }
+            Some(String::from_utf16_lossy(&edit_text(editor.hwnd))).filter(|shown| *shown != editor.opened_with).map(|shown| from_editor(&shown))
         } else {
             None
         };
@@ -751,12 +864,6 @@ impl App {
         drop(editor);
 
         if let Some(text) = new_text {
-            // If the user clicked "+ Add task" and immediately clicked away without typing,
-            // discard the blank `- [ ] ` template instead of saving an empty checkbox.
-            if prefilled_template.as_deref() == Some(text.as_str()) {
-                self.rerender_group(group_id);
-                return;
-            }
             let changed = self
                 .layout
                 .groups
@@ -954,6 +1061,47 @@ mod tests {
         let r_two = add_task_rect(body, 96, 0, two_lines);
         assert!(r_two.top > r_empty.top);
         assert!(hit_add_task(body, 96, 0, two_lines, (r_two.left + 10, r_two.top + 10)));
+    }
+
+    #[test]
+    fn the_editor_shows_checkboxes_and_the_note_keeps_its_stored_form() {
+        let stored = "# Today\n- [ ] milk\n  - [x] eggs\n\nplain [ ] text\n- [ ] ";
+        let shown = to_editor(stored);
+        assert_eq!(shown, "# Today\r\n\u{2610} milk\r\n  \u{2611} eggs\r\n\r\nplain [ ] text\r\n\u{2610} ");
+        assert_eq!(from_editor(&shown), stored);
+        // other spellings come back in the usual one
+        assert_eq!(from_editor(&to_editor("* [X] a\n[ ] b\n[ ]c")), "- [x] a\n- [ ] b\n- [ ] c");
+        assert_eq!(from_editor(&to_editor("")), "");
+        // text typed in the stored form stays a checkbox
+        assert_eq!(from_editor("- [ ] typed"), "- [ ] typed");
+    }
+
+    #[test]
+    fn a_click_or_a_key_changes_one_checkbox() {
+        let u = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let text = u("Title\r\n  \u{2610} milk\r\n\u{2611} eggs");
+        assert_eq!(box_on_line(&text, 3), None);
+        assert_eq!(box_on_line(&text, 7), Some((9, DONE_BOX)), "from the start of the line");
+        assert_eq!(box_on_line(&text, 15), Some((9, DONE_BOX)), "from its end");
+        assert_eq!(box_on_line(&text, text.len()), Some((17, OPEN_BOX)));
+        assert_eq!(box_before(&text, 11), Some(9));
+        assert_eq!(box_before(&text, 12), None);
+        assert_eq!(box_before(&text, 10), None);
+        for (typed, shown) in [("- [ ] ", "\u{2610} "), ("* [ ] ", "\u{2610} "), ("[] ", "\u{2610} "), ("- [x] ", "\u{2611} ")] {
+            assert_eq!(typed_box(&u(typed), typed.len()), Some((0, shown.to_string())), "{typed}");
+        }
+        assert_eq!(typed_box(&u("a\r\n  [ ] "), 9), Some((5, "\u{2610} ".to_string())), "after the indent");
+        for typed in ["- ", "see [ ] ", "[ ] a ", "\u{2610} "] { assert_eq!(typed_box(&u(typed), u(typed).len()), None, "{typed}"); }
+    }
+
+    #[test]
+    fn smart_enter_works_with_the_shown_checkboxes() {
+        let u = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let s = u("  \u{2611} done");
+        assert_eq!(plan_smart_enter(&s, s.len()), SmartEnter::ContinueTodo { prefix: "  \u{2610} ".into() });
+        assert_eq!(plan_smart_enter(&s, 2), SmartEnter::PassThrough, "in front of the box");
+        let s = u("a\r\n\u{2610} ");
+        assert_eq!(plan_smart_enter(&s, s.len()), SmartEnter::ClearEmptyTodo { line_start: 3, line_end: 5 });
     }
 
     #[test]

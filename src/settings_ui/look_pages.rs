@@ -68,6 +68,10 @@ pub fn set_scope(title: Option<String>, own_titles: Vec<String>, own: bool) {
 pub fn scope() -> ScopeState {
     SCOPE.with(|s| s.borrow().clone())
 }
+thread_local! { static PRESET_UNDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// Whether the look from before the last preset is kept.
+pub fn set_preset_undo(value: bool) { PRESET_UNDO.set(value); }
+pub fn preset_undo() -> bool { PRESET_UNDO.get() }
 pub fn set_camouflage_override(value: Option<bool>) { CAMOUFLAGE.with(|v| v.set(value)); }
 pub fn camouflage_mode() -> i64 { CAMOUFLAGE.with(|v| match v.get() {None=>0,Some(true)=>1,Some(false)=>2}) }
 /// The values the colour rows show: the scope's effective values with any open draft on top.

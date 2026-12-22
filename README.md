@@ -44,8 +44,8 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
   files and folders show their contents, a PDF its first page and a video a frame when Windows has a
   picture of it; other files show their details.
 - **Notes**: a Corral for text and checklists. Tick tasks with a click, add one with **+ Add task**,
-  and press `Enter` while editing a checklist to start the next. Create a note with **New Note
-  Corral** in the desktop menu.
+  and press `Enter` while editing a checklist to start the next. Typing `[]` and a space makes a
+  checkbox. Create a note with **New Note Corral** in the desktop menu.
 - **Pin to top**: press `Ctrl+P` on an item to keep it first in its Corral or Gate, however the
   rest is sorted.
 - **Layout Undo / Redo**: press `Ctrl+Z` / `Ctrl+Y` to undo or redo arrangement changes (moves,
@@ -56,7 +56,7 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
   and Rounded give each tab its own full-width title bar with its own menu, close and Up buttons;
   Menu only lists the tabs from an arrow on the title. Single Corrals follow the same style, so
   they match. Pick a style in Settings or from a tab set's menu under Tabs > Tab style.
-- **Look presets**: change the whole look in one click. Adaptive Glass bends your wallpaper at its
+- **Look presets**: change the whole look in one click, from pictures of each one on your own wallpaper. Adaptive Glass bends your wallpaper at its
   polished edges, Frosted Dark is smoky and lit from above, Aurora glows in your wallpaper's colors,
   Quiet Fade melts into the desktop, Clear Minimal is just a fine outline and High Legibility is
   solid. The **Surface** setting picks the material on its own.
@@ -73,7 +73,7 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
 - **Clear view**: double-click the desktop to hide corrals and icons, and again to bring them back.
 - **Fold**: roll a corral up to just its title bar.
 - **Ranges**: separate desktop pages you switch between. Give one a name and a keyboard shortcut to
-  jump straight to it.
+  jump straight to it. **New Range...** in a Corral's **Move to Range** menu makes one.
 - **Glance**: bring all corrals above your windows with a hotkey.
 
 Sorting, arranging items in corrals and Round-up never move, rename or delete your files; corrals only
@@ -86,7 +86,7 @@ into that folder.
 
 | | |
 | --- | --- |
-| ![The Corral menu with its View submenu open](assets/screenshots/menu.png) | ![The Work corral folded to its title bar](assets/screenshots/fold.png) |
+| ![The Corral menu with its Look submenu open](assets/screenshots/menu.png) | ![The Work corral folded to its title bar](assets/screenshots/fold.png) |
 | The Corral menu | A folded Corral |
 | ![Settings: Welcome page](assets/screenshots/settings-welcome.png) | ![Settings: Round-up rules](assets/screenshots/settings-round-up.png) |
 | Settings: Welcome | Settings: Round-up rules for new icons |
@@ -170,10 +170,13 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
+- Newer than the v0.4.1 download, in the source only: arrow keys in icon view, checkboxes while editing a
+  Note, Look presets as pictures, **New Range...** in the menu, a free spot for a Corral moved to another
+  Range, and the shorter menu. They were tried on sample files, mostly without a real mouse and keyboard.
 - The features added in v0.3 and v0.4 were tried with real mouse and keyboard input on sample files for
   v0.4.1. Not covered: the notification-area menu, the Range shortcut keys, switching Ranges on the real
   desktop, a second monitor with these features, and 250 % display scaling.
-- The arrow keys move the selection in List and Details view, but not in icon view.
+- The arrow keys move the selection inside a Corral or Gate, but not between loose icons on the desktop.
 - With a live wallpaper, the glass and frosted looks blur the still picture Windows reports, not the
   moving one.
 - A look saved before v0.4 stays as it was. Apply the Look preset again to get the new version.

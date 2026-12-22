@@ -51,6 +51,13 @@ impl LookPreset {
         }
     }
 
+    /// Whether `settings` look exactly like this preset, so nothing was changed since.
+    pub fn is_current(self, settings: &Settings) -> bool {
+        let mut s = settings.clone();
+        self.apply(&mut s);
+        s == *settings
+    }
+
     /// Apply this preset cleanly to `settings`.
     pub fn apply(self, s: &mut Settings) {
         s.text_color_auto = true;
@@ -191,6 +198,17 @@ mod tests {
         LookPreset::QuietFade.apply(&mut quiet);
         assert!(quiet.desktop_blend_icons);
         assert_eq!(quiet.blend_style(), BlendStyle::QuietFade);
+    }
+
+    #[test]
+    fn only_the_applied_preset_is_current() {
+        for preset in LookPreset::ALL {
+            let mut s = Settings::default();
+            preset.apply(&mut s);
+            for other in LookPreset::ALL { assert_eq!(other.is_current(&s), other == preset, "{preset:?} {other:?}"); }
+            s.outline = !s.outline;
+            assert!(!preset.is_current(&s), "changed by hand");
+        }
     }
 
     #[test]

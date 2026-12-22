@@ -93,6 +93,8 @@ pub(super) struct State {
     pub anchor: Option<ItemKey>,
     /// The item with the keyboard focus (last clicked); F2 renames only this one.
     pub focus: Option<ItemKey>,
+    /// Outline `focus` in icon view even when it is not selected: Ctrl+arrows moved it there.
+    pub focus_cue: bool,
     /// Deferred effect of the current press, applied on release when no drag started.
     pub release: Option<(Release, ItemKey)>,
     /// `(gate, lower-case name)` entries that stay selected under a band (Ctrl/Shift held at its start).

@@ -244,6 +244,12 @@ impl App {
         vec![("This folder is empty.".to_string(), false)]
     }
 
+    /// What an empty Corral is for, unless something else explains it (a search, a locked desktop, a Gate, a note).
+    fn empty_corral_hint(&self, group: &model::Group) -> Option<&'static str> {
+        let empty = matches!(&group.content, GroupContent::Items { items } if items.is_empty());
+        (empty && !self.layout.desktop_locked && !self.group_search.is_filtered(group.id)).then_some("Drop files here")
+    }
+
     /// The Corral or Gate an item belongs to: a Corral by its stored list, a Gate by the folder it shows.
     pub(super) fn group_of(&self, name: &str) -> Option<u64> {
         self.layout.group_of(name).or_else(|| self.gate_index.get(&name.to_lowercase()).and_then(|v| v.last().copied()))
@@ -1025,6 +1031,10 @@ impl App {
                             let r = RectF::new(x as f32 + 1.0, y as f32 + 1.0, (x + cell.0) as f32 - 1.0, (y + cell.1) as f32 - 1.0);
                             ctx.fill_rect(r, style::SELECTION_FILL)?;
                             ctx.stroke_rounded_rect(r, 0.0, 1.0, style::SELECTION_BORDER)?;
+                        } else if !grid.is_list() && self.selection.focus_cue && self.selection.focus.as_ref().is_some_and(|key| key.matches(item.gate, &item.shell.parsing_name)) {
+                            // Ctrl+arrow moved here without selecting: an outline, so Ctrl+Space has a visible target.
+                            let r = RectF::new(x as f32 + 1.0, y as f32 + 1.0, (x + cell.0) as f32 - 1.0, (y + cell.1) as f32 - 1.0);
+                            ctx.stroke_rounded_rect(r, 0.0, 1.0, style::SELECTION_BORDER)?;
                         }
                         if grid.is_list() {
                             self.draw_list_slot(ctx, item, grid.slot(slot), geo.dpi, group.id, cell_fx.as_ref())?;
@@ -1043,16 +1053,21 @@ impl App {
                     if lines.is_empty() && members.is_empty() && self.group_search.is_filtered(group.id) {
                         lines.push(("No matching items.".to_string(), false));
                     }
+                    if lines.is_empty() && members.is_empty() {
+                        lines.extend(self.empty_corral_hint(&group).map(|text| (text.to_string(), false)));
+                    }
                     let line_h = 22.0 * geo.dpi as f32 / 96.0;
                     let buttons = self.portals.get(&group.id).filter(|v| v.error.is_some())
                         .map(|_| crate::portal::error_buttons(body, geo.dpi));
                     let mut y = buttons.map_or((body.top + body.bottom) as f32 / 2.0 - line_h * lines.len() as f32 / 2.0,
                         |b| b[0].top as f32 - 12.0 * geo.dpi as f32 / 96.0 - line_h * lines.len() as f32);
                     let (r, g, b) = colorref(fx.label);
+                    // dark text on a light Corral only gets smudged by a dark shadow
+                    let shadow = (r as u32 + g as u32 + b as u32 > 3 * 127).then_some((Rgba::new(0, 0, 0, 140), 1.0, 1.0));
                     for (text, strong) in &lines {
                         let style = crate::render::TextStyle { family: style::FONT, size_px: (if *strong { 14.0 } else { 12.0 }) * geo.dpi as f32 / 96.0,
                             weight: if *strong { 600 } else { 400 }, color: Rgba::new(r, g, b, 255), align: crate::render::Align::Center,
-                            shadow: Some((Rgba::new(0, 0, 0, 140), 1.0, 1.0)) };
+                            shadow };
                         let inset = 12.0 * geo.dpi as f32 / 96.0;
                         ctx.draw_text(text, RectF::new(body.left as f32 + inset, y, body.right as f32 - inset, y + line_h), &style)?;
                         y += line_h;
@@ -1061,7 +1076,7 @@ impl App {
                         let scale = geo.dpi as f32 / 96.0;
                         let style = crate::render::TextStyle { family: style::FONT, size_px: 12.0 * scale,
                             weight: 400, color: Rgba::new(r, g, b, 255), align: crate::render::Align::Center,
-                            shadow: Some((Rgba::new(0, 0, 0, 140), 1.0, 1.0)) };
+                            shadow };
                         for (button, text) in buttons.into_iter().zip(["Try again", "Choose a different folder..."]) {
                             let rect = RectF::new(button.left as f32, button.top as f32, button.right as f32, button.bottom as f32);
                             ctx.stroke_rounded_rect(rect, 4.0 * scale, 1.0, style.color)?;

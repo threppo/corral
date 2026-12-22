@@ -2134,6 +2134,7 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
         }
         Hit::SavedDeskSetups => show_desk_setups(hwnd),
         Hit::EditRange { number, anchor } => edit_range(hwnd, number, anchor),
+        Hit::NewRange => new_range(hwnd),
         Hit::ColorTarget { anchor } => select_color_target(hwnd, anchor),
         Hit::StyleMenu { .. } => {} // Legacy IDs are no longer reachable from the redesigned pages.
         Hit::Help(label) => {
@@ -2266,7 +2267,8 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
         }
         Hit::SaveBackup => save_backup(hwnd),
         Hit::ShortcutArrows { anchor } => shortcut_arrows_menu(hwnd, anchor),
-        Hit::LookPresets { anchor } => look_presets_menu(hwnd, anchor),
+        Hit::LookPreset(index) => pick_look_preset(hwnd, Some(index)),
+        Hit::RevertPreset => pick_look_preset(hwnd, None),
         Hit::BackupRestore(index) => open_tile(hwnd, index),
         Hit::BackupMore(index) => backup_more(hwnd, index, point),
         Hit::RuleAction(action) => rules_action(hwnd, action),
@@ -2756,7 +2758,7 @@ fn show_desk_setups(hwnd: HWND) {
 
 /// Settings > Ranges, "Edit…": the name, and once there is one the shortcut (named-ranges-spec 3, 4).
 fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
-    use crate::desk_setup::{Action, RangeEdit};
+    use crate::desk_setup::RangeEdit;
     const NAME: usize = 1;
     const SHORTCUT: usize = 100;
     let ranges = super::ranges::list().ranges;
@@ -2783,12 +2785,26 @@ fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
     }
     let edit = match edit {
         Some(edit) => edit,
-        None => match ask_range_name(hwnd, &ranges, number, &label) {
+        None => match ask_range_name(hwnd, &ranges, number, &label, false) {
             Some(name) => RangeEdit::Name(name),
             None => return,
         },
     };
-    let result = run_desk_request(hwnd, Action::EditRange { number, label, edit });
+    send_range_edit(hwnd, number, label, edit);
+}
+
+/// Settings > Ranges, "Add…": a Range after the last one.
+fn new_range(hwnd: HWND) {
+    let ranges = super::ranges::list().ranges;
+    let number = super::ranges::count() as i32;
+    let label = crate::range_names::label(&ranges, number);
+    if let Some(name) = ask_range_name(hwnd, &ranges, number, &label, true) {
+        send_range_edit(hwnd, number, label, crate::desk_setup::RangeEdit::New(name));
+    }
+}
+
+fn send_range_edit(hwnd: HWND, number: i32, label: String, edit: crate::desk_setup::RangeEdit) {
+    let result = run_desk_request(hwnd, crate::desk_setup::Action::EditRange { number, label, edit });
     if let Some(st) = state_mut(hwnd) {
         super::ranges::refresh(&st.layout_path);
         clamp_scroll(st, hwnd);
@@ -2800,12 +2816,12 @@ fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
 }
 
 /// The new name, checked against the names shown here; `None` = cancelled or unchanged.
-fn ask_range_name(hwnd: HWND, ranges: &[crate::range_names::NamedRange], number: i32, label: &str) -> Option<String> {
+fn ask_range_name(hwnd: HWND, ranges: &[crate::range_names::NamedRange], number: i32, label: &str, new: bool) -> Option<String> {
     let light = state_mut(hwnd)?.theme.light;
     let mut value = crate::range_names::name_of(ranges, number).unwrap_or_default().to_string();
     let mut error = None;
     loop {
-        let answer = crate::dialog::show(hwnd, light, crate::app::range_name_spec(false, label, &value, error));
+        let answer = crate::dialog::show(hwnd, light, crate::app::range_name_spec(new, label, &value, error));
         if answer.action != crate::dialog::Action::Primary {
             return None;
         }
@@ -3410,46 +3426,25 @@ pub(super) fn show_corral_menu(hwnd: HWND, entries: &[Entry], anchor: (i32, i32)
     show_choice_items(hwnd, choices, enabled, checked, anchor, system_theme()).map(|v| v as usize)
 }
 
-/// Look presets popup menu anchored under Personalization -> Look presets.
-fn look_presets_menu(hwnd: HWND, anchor: (i32, i32)) {
+/// Personalization: a click on a preset tile, or (`None`) "Revert".
+fn pick_look_preset(hwnd: HWND, picked: Option<usize>) {
     use crate::look_presets::LookPreset;
-    const REVERT_ID: i64 = -1;
-    let (has_prev, theme) = {
-        let st = unsafe { &*state_ptr(hwnd) };
-        (st.previous_look_settings.is_some(), st.theme)
-    };
-    let mut choices: Vec<(String, i64)> = LookPreset::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (format!("{} — {}", p.label(), p.description()), i as i64))
-        .collect();
-    let mut enabled = vec![true; choices.len()];
-    let mut checked = vec![false; choices.len()];
-    if has_prev {
-        choices.push(("Revert last preset".to_string(), REVERT_ID));
-        enabled.push(true);
-        checked.push(false);
-    }
-    let Some(picked) = show_choice_items(hwnd, choices, enabled, checked, anchor, theme) else {
-        return;
-    };
-    if let Some(st) = state_mut(hwnd) {
-        if picked == REVERT_ID {
-            if let Some(prev) = st.previous_look_settings.take() {
-                LookPreset::restore_fields(&mut st.settings, &prev);
-            } else {
-                return;
-            }
-        } else if let Some(&preset) = LookPreset::ALL.get(picked as usize) {
+    let Some(st) = state_mut(hwnd) else { return };
+    match picked {
+        Some(index) => {
+            let Some(preset) = LookPreset::ALL.get(index).filter(|p| !p.is_current(&st.settings)) else { return };
             st.previous_look_settings = Some(st.settings.clone());
             preset.apply(&mut st.settings);
-        } else {
-            return;
         }
-        flush_look_globals(st);
-        reload_color_target(st);
-        invalidate(hwnd);
+        None => {
+            let Some(prev) = st.previous_look_settings.take() else { return };
+            LookPreset::restore_fields(&mut st.settings, &prev);
+        }
     }
+    look_pages::set_preset_undo(st.previous_look_settings.is_some());
+    flush_look_globals(st);
+    reload_color_target(st);
+    invalidate(hwnd);
 }
 
 /// Shortcut-arrow menu.

@@ -9,23 +9,41 @@ pub(super) fn owns(page: Page) -> bool {
     )
 }
 pub(super) fn grid(kind: RowKind) -> bool {
-    matches!(kind, RowKind::ExploreTile | RowKind::TabStyleTile)
+    matches!(kind, RowKind::ExploreTile | RowKind::TabStyleTile | RowKind::PresetTile)
 }
 pub(super) fn custom(kind: RowKind) -> bool {
     grid(kind) || matches!(kind, RowKind::Status | RowKind::NumberedStep)
+}
+/// The Look preset a tile stands for.
+pub(super) fn preset(row: &Row) -> Option<crate::look_presets::LookPreset> {
+    crate::look_presets::LookPreset::ALL.get(usize::try_from(row.value).ok()?).copied()
 }
 pub(super) fn columns(kind: RowKind, width: f32) -> usize {
     // Four 132-DIP tab tiles cannot fit the minimum content width without cutting their labels.
     // Keep Welcome in two columns; tab previews wrap to two columns below 564 DIPs.
     if kind == RowKind::TabStyleTile && width >= 564.0 {
         4
+    } else if kind == RowKind::PresetTile && width >= 480.0 {
+        3
     } else {
         2
     }
 }
+/// The picture on a preset tile, and the DPI at which the sample Corral fits it with a margin.
+fn preset_picture(x: f32, y: f32, w: f32, dpi: u32) -> (RectF, u32) {
+    let (inset, margin) = (scf(8.0, dpi), scf(10.0, dpi));
+    let width = (w - 2.0 * inset).round();
+    let scale = (width - 2.0 * margin) / super::sample_corral::WIDTH;
+    let height = (super::sample_corral::HEIGHT * scale + 2.0 * margin).round();
+    let (left, top) = ((x + inset).round(), (y + inset).round());
+    (RectF::new(left, top, left + width, top + height), (scale * 96.0).floor().max(1.0) as u32)
+}
 pub(super) fn row_height(row: &Row, width: f32, dpi: u32) -> Result<f32> {
     if row.kind == RowKind::TabStyleTile {
         return Ok(scf(120.0, dpi));
+    }
+    if row.kind == RowKind::PresetTile {
+        return Ok(preset_picture(0.0, 0.0, width, dpi).0.bottom + scf(36.0, dpi));
     }
     let reserved = match row.kind {
         RowKind::ExploreTile => 102.0,
@@ -96,23 +114,26 @@ pub(super) fn draw(
     let px = |v| scf(v, dpi);
     if grid(row.kind) {
         let bounds = RectF::new(x, y, x + w, y + h);
-        let hovered = CONTROL_POINTER.with(|p| {
-            p.get()
-                .is_some_and(|(a, b, _)| a >= x && a < x + w && b >= y && b < y + h)
-        });
+        let hovered = control_pointer_state(bounds).0;
         ctx.fill_rounded_rect(
             bounds,
             px(8.0),
             if hovered { t.control_hover } else { t.surface },
         )?;
-        let selected =
-            row.kind == RowKind::TabStyleTile && settings.get(Field::TabsStyle) == row.value;
+        let selected = row.kind == RowKind::TabStyleTile && settings.get(Field::TabsStyle) == row.value
+            || row.kind == RowKind::PresetTile && preset(row).is_some_and(|p| p.is_current(settings));
         ctx.stroke_rounded_rect(
             bounds,
             px(8.0),
             px(if selected { 2.0 } else { 1.0 }),
             if selected { t.accent } else { t.border },
         )?;
+        if let Some(preset) = preset(row).filter(|_| row.kind == RowKind::PresetTile) {
+            let (picture, small) = preset_picture(x, y, w, dpi);
+            super::sample_corral::draw_preset(ctx, picture, small, settings, preset, theme)?;
+            let label = RectF::new(picture.left + px(2.0), picture.bottom + px(7.0), picture.right, picture.bottom + px(27.0));
+            return text(ctx, row.text, label, 14.0, if selected { 600 } else { 400 }, t.text, dpi);
+        }
     }
     if row.kind == RowKind::TabStyleTile {
         let preview = RectF::new(x + px(11.0), y + px(11.0), x + w - px(11.0), y + px(75.0));

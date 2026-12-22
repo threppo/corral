@@ -254,3 +254,9 @@ backdrop goes in as a list-view watermark image of the list's client size (fixed
 background image. The browser control's border is removed before the browser is first sized. Column headers are
 hidden outside Details (`FWF_NOHEADERINALLVIEWS`); Details keeps its header unless the user hides it. The list never
 shows a selected (shaded) sort column, so labels stay readable on the backdrop; sorting is unchanged.
+
+## Amendment 4 (2026-12-22): one menu for Corrals and Gates
+
+Replaces the order in section 5; ids and rules stay. On top: Open folder, then "Folder >" with Navigate up, Navigate to root, Allow navigation,
+Refresh, Choose a different folder... and Configure folder. Below a separator comes the menu every Corral has (`append_common_menu`), with the
+Gate's View, Sort by and Filter in it. Models: `folder_items` and `content_items`.

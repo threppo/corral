@@ -6,7 +6,8 @@ use crate::dialog::{self, Action, DialogSpec, Field};
 use crate::pages::MAX_RANGES;
 use crate::tabs;
 use crate::range_names::{self, MAX_NAME_CHARS, NameError};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::geometry::{Rect, to_px};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -16,6 +17,8 @@ use windows::core::{HSTRING, PCWSTR, w};
 pub(super) const WM_NAME_RANGE: u32 = WM_APP + 0x26;
 /// The name dialog is open: one at a time, and Ranges keep their numbers until it closes.
 static NAMING: AtomicBool = AtomicBool::new(false);
+/// Corral that moves to the Range the open dialog makes ("New Range..." under Move to Range), 0 = none.
+static MOVING: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn naming() -> bool {
     NAMING.load(Ordering::Relaxed)
@@ -24,6 +27,8 @@ pub(super) fn naming() -> bool {
 /// What the open dialog is about.
 struct Ask {
     new: bool,
+    /// This Corral goes to the new Range.
+    moving: Option<u64>,
     number: i32,
     label: String,
     /// `State::replaced` when the dialog opened.
@@ -37,7 +42,7 @@ pub(super) fn dispatch(new: bool, back: HWND) {
         let app = guard.as_ref()?;
         let number = app.pages.current;
         let value = if new { "" } else { app.layout.range_name(number).unwrap_or_default() }.to_string();
-        Some((Ask { new, number, label: app.layout.range_label(number), replaced: app.pages.replaced }, value, app.preview_host.unwrap_or_default()))
+        Some((Ask { new, moving: Some(MOVING.load(Ordering::Relaxed)).filter(|id| new && *id != 0), number, label: app.layout.range_label(number), replaced: app.pages.replaced }, value, app.preview_host.unwrap_or_default()))
     });
     if let Some((ask, mut value, owner)) = start {
         let mut error = None;
@@ -68,6 +73,7 @@ const NEW: usize = 0x1E;
 const RENAME: usize = 0x1F;
 /// "Move to Range" commands of the Corral and Gate menus (`group_menu.rs` ends at 0x54F).
 const MOVE_FIRST: usize = 0x560;
+const MOVE_NEW: usize = MOVE_FIRST + NEW;
 /// Ranges a menu can list. Corral makes at most `MAX_RANGES`; older layouts may have a few more.
 const LISTED: i32 = SETTINGS as i32;
 
@@ -113,6 +119,28 @@ pub(crate) fn name_spec(new: bool, label: &str, value: &str, error: Option<NameE
     spec
 }
 
+/// Shortest move that puts `me` on a free part of `work`, at least `gap` from the rectangles in its way.
+/// `None` = `me` is free already, or there is no room for it. Overlaps up to `slack` do not count.
+fn free_spot(me: Rect, work: Rect, others: &[Rect], gap: i32, slack: i32) -> Option<(i32, i32)> {
+    let taken = |r: Rect| others.iter().any(|o| {
+        r.right.min(o.right) - r.left.max(o.left) > slack && r.bottom.min(o.bottom) - r.top.max(o.top) > slack
+    });
+    if !taken(me) { return None; }
+    let (w, h) = (me.width(), me.height());
+    let mut xs = vec![me.left, work.left + gap, work.right - gap - w];
+    let mut ys = vec![me.top, work.top + gap, work.bottom - gap - h];
+    for o in others {
+        xs.extend([o.right + gap, o.left - gap - w]);
+        ys.extend([o.bottom + gap, o.top - gap - h]);
+    }
+    // on an axis that does not change, a Corral may stay as far over the edge as it was
+    xs.retain(|&x| x == me.left || (x >= work.left && x + w <= work.right));
+    ys.retain(|&y| y == me.top || (y >= work.top && y + h <= work.bottom));
+    xs.iter().flat_map(|&x| ys.iter().map(move |&y| (x - me.left, y - me.top)))
+        .filter(|&(dx, dy)| !taken(me.offset(dx, dy)))
+        .min_by_key(|&(dx, dy)| (dx as i64).pow(2) + (dy as i64).pow(2))
+}
+
 impl App {
     /// Append "Ranges >" to a desktop or tray menu. Ids run from `base` for `RANGE_COMMANDS`.
     pub(super) fn append_ranges_menu(&self, menu: HMENU, base: usize) {
@@ -146,18 +174,19 @@ impl App {
     pub(super) fn ranges_menu_command(&mut self, offset: usize, owner: HWND) {
         match command(offset) {
             Some(Command::Switch(n)) => self.page_to(n),
-            Some(Command::New) => self.open_name_dialog(true, owner),
-            Some(Command::Rename) => self.open_name_dialog(false, owner),
+            Some(Command::New) => self.open_name_dialog(true, None, owner),
+            Some(Command::Rename) => self.open_name_dialog(false, None, owner),
             Some(Command::Settings) => self.open_settings_page(Some("Ranges")),
             None => {}
         }
     }
 
     /// Ask for a name through a posted message, so the dialog runs without the `APP` borrow of the menu.
-    fn open_name_dialog(&mut self, new: bool, back: HWND) {
+    fn open_name_dialog(&mut self, new: bool, moving: Option<u64>, back: HWND) {
         if self.layout.desktop_locked || NAMING.load(Ordering::Relaxed) || (new && self.pages_count() >= MAX_RANGES) { return; }
         self.page_finish_motion();
         self.peek_exit(super::peek::Cause::Settings); // Glance keeps the Corrals above the dialog
+        MOVING.store(moving.unwrap_or(0), Ordering::Relaxed);
         let sent = unsafe { PostMessageW(self.message_window, WM_NAME_RANGE, WPARAM(usize::from(new)), LPARAM(back.0 as isize)) };
         NAMING.store(sent.is_ok(), Ordering::Relaxed);
     }
@@ -171,24 +200,44 @@ impl App {
         if !valid || self.layout.desktop_locked || !self.settings.swipe_enabled { return Ok(()); }
         let mut ranges = self.layout.ranges.clone();
         if !range_names::set_name(&mut ranges, number, text)? { return Ok(()); }
+        if let Some(id) = ask.moving.filter(|id| self.layout.groups.iter().any(|g| g.id == *id)) {
+            // one undo step for the new Range and the move
+            self.commit_ranges("Move to new Range", ranges);
+            self.put_on_range(id, number);
+            return Ok(());
+        }
         self.commit_ranges(if ask.new { "New Range" } else { "Edit Range" }, ranges);
         if ask.new { self.page_to(number); } else if number == self.pages.current { self.dots_show(number); }
         Ok(())
     }
 
-    /// Append "Move to Range >" to a Corral's or Gate's menu, when there is a choice.
-    pub(super) fn append_move_to_range_menu(&self, menu: HMENU, id: u64) {
+    /// Append "Move to Range >" to a Corral's or Gate's menu: the Ranges, a new one, and `every` = "Show on every
+    /// Range" when that is offered.
+    pub(super) fn append_move_to_range_menu(&self, menu: HMENU, id: u64, every: Option<bool>) {
         let count = self.pages_count();
-        if !self.settings.swipe_enabled || count < 2 || self.layout.desktop_locked { return; }
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id) else { return };
+        let movable = self.settings.swipe_enabled && !self.layout.desktop_locked;
+        if !movable && every.is_none() { return; }
         unsafe {
             let Ok(sub) = CreatePopupMenu() else { return };
-            for n in 0..count.min(LISTED) {
-                let _ = AppendMenuW(sub, MF_STRING, MOVE_FIRST + n as usize, &menu_text(&self.layout.range_label(n)));
+            if movable {
+                if count > 1 {
+                    for n in 0..count.min(LISTED) {
+                        let _ = AppendMenuW(sub, MF_STRING, MOVE_FIRST + n as usize, &menu_text(&self.layout.range_label(n)));
+                    }
+                    if !group.all_pages && (0..count.min(LISTED)).contains(&group.swipe_index) {
+                        let item = (MOVE_FIRST + group.swipe_index as usize) as u32;
+                        let _ = CheckMenuRadioItem(sub, item, item, item, MF_BYCOMMAND.0);
+                    }
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+                }
+                let full = if count >= MAX_RANGES { MF_GRAYED } else { MF_STRING };
+                let _ = AppendMenuW(sub, MF_STRING | full, MOVE_NEW, w!("New Range..."));
             }
-            if !group.all_pages && (0..count.min(LISTED)).contains(&group.swipe_index) {
-                let item = (MOVE_FIRST + group.swipe_index as usize) as u32;
-                let _ = CheckMenuRadioItem(sub, item, item, item, MF_BYCOMMAND.0);
+            if let Some(checked) = every {
+                let flags = if checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let id = super::group_menu::MENU_BASE + super::group_menu::corral_cmd::ALL_PAGES as usize;
+                let _ = AppendMenuW(sub, flags, id, w!("Show on every Range"));
             }
             let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Move to Range"));
         }
@@ -196,15 +245,29 @@ impl App {
 
     /// Run a choice of [`App::append_move_to_range_menu`]; false when `choice` is another command.
     pub(super) fn move_to_range_command(&mut self, id: u64, choice: usize) -> bool {
-        let Some(target) = choice.checked_sub(MOVE_FIRST).filter(|n| *n < LISTED as usize).map(|n| n as i32) else { return false };
         // a tab set is one item: the shown tab speaks for all of them (tabs-spec 2.3)
-        let id = tabs::collect(&self.layout.groups, id).map_or(id, |v| v.active);
+        let shown = tabs::collect(&self.layout.groups, id).map_or(id, |v| v.active);
+        if choice == MOVE_NEW {
+            // the Corral's window hides with the move, so the desktop gets the keyboard
+            self.open_name_dialog(true, Some(shown), self.surface_hwnd);
+            return true;
+        }
+        let Some(target) = choice.checked_sub(MOVE_FIRST).filter(|n| *n < LISTED as usize).map(|n| n as i32) else { return false };
         if target >= self.pages_count() || self.layout.desktop_locked { return true; }
-        let before = self.layout_to_save().into_owned();
-        let Some(group) = self.layout.group_mut(id) else { return true };
-        if !group.move_to_range(target) { return true; }
+        let Some(group) = self.layout.groups.iter().find(|g| g.id == shown) else { return true };
+        if !group.all_pages && group.swipe_index == target { return true; }
+        self.push_undo_before("Move to Range");
+        self.put_on_range(shown, target);
+        true
+    }
+
+    /// Move Corral `id` (the shown tab of a set) to Range `target`, to a free spot when others are in its place
+    /// there. The caller made the undo step.
+    fn put_on_range(&mut self, id: u64, target: i32) {
+        let Some(group) = self.layout.group_mut(id) else { return };
+        group.move_to_range(target);
         let _ = self.layout.sync_tab_common(id);
-        self.undo.push_before("Move to Range", before);
+        self.make_room_on_range(id, target);
         log(&format!("group {id}: moved to range {target}"));
         self.record_desk_edit();
         self.save();
@@ -212,7 +275,33 @@ impl App {
         // The Corral is on another Range now and its window hidden. Without this the keyboard goes to the next
         // window, and Ctrl+Z pressed to undo the move would undo a file operation in Explorer instead.
         if self.layout.groups.iter().any(|g| g.id == id && !self.page_group_visible(g)) { self.peek_set_focus(self.surface_hwnd); }
-        true
+    }
+
+    /// What Corral `g` covers when it is open: body and title strip, in parent-client pixels.
+    fn open_rect(&self, g: &crate::model::Group) -> Rect {
+        let geo = self.group_geometry(g);
+        let strip = geo.metrics.title_h + geo.metrics.gap;
+        let r = geo.full_body;
+        if geo.below { Rect { bottom: r.bottom + strip, ..r } } else { Rect { top: r.top - strip, ..r } }
+    }
+
+    fn make_room_on_range(&mut self, id: u64, target: i32) {
+        let Some(group) = self.layout.groups.iter().find(|g| g.id == id) else { return };
+        if group.dock_edge().is_some() { return; } // its place is the screen edge
+        let own = tabs::collect(&self.layout.groups, id).map_or_else(|| vec![id], |v| v.members);
+        let others: Vec<Rect> = self.layout.groups.iter()
+            .filter(|g| !own.contains(&g.id) && tabs::body_visible(&self.layout.groups, g))
+            .filter(|g| crate::pages::group_visible(true, g.swipe_index, g.all_pages, target))
+            .map(|g| self.open_rect(g)).collect();
+        let Some(work) = self.monitor_for(&group.monitor).map(|m| m.work) else { return };
+        let (ox, oy) = self.origin();
+        let dpi = self.group_dpi(id);
+        let gap = self.snap_settings().gap_px(dpi).max(to_px(8, dpi));
+        let Some((dx, dy)) = free_spot(self.open_rect(group), work.offset(-ox, -oy), &others, gap, to_px(4, dpi)) else { return };
+        let Some(body) = self.requested_body(group) else { return };
+        let Some(moved) = crate::dpi_transition::RequestedBody::from_physical(body.physical().offset(dx, dy)) else { return };
+        self.apply_body_placement(id, moved);
+        log(&format!("group {id}: moved by {dx},{dy} to a free spot on range {target}"));
     }
 }
 
@@ -228,6 +317,31 @@ mod tests {
         assert_eq!((command(NEW), command(RENAME)), (Some(Command::New), Some(Command::Rename)));
         assert_eq!(command(RANGE_COMMANDS), None);
         assert!(LISTED >= MAX_RANGES);
+        assert!(MOVE_NEW >= MOVE_FIRST + LISTED as usize);
+    }
+
+    #[test]
+    fn a_corral_moves_as_little_as_needed_to_a_free_spot() {
+        let work = Rect::new(0, 0, 1000, 800);
+        let me = Rect::new(100, 100, 400, 300);
+        assert_eq!(free_spot(me, work, &[], 10, 4), None);
+        assert_eq!(free_spot(me, work, &[Rect::new(400, 100, 700, 300)], 10, 4), None, "side by side is free");
+        assert_eq!(free_spot(me, work, &[Rect::new(397, 100, 700, 300)], 10, 4), None, "a few pixels do not matter");
+        // the same place is taken: below is the shortest way
+        assert_eq!(free_spot(me, work, &[me], 10, 4), Some((0, 210)));
+        // below is taken too: to the right
+        assert_eq!(free_spot(me, work, &[me, Rect::new(100, 310, 400, 800)], 10, 4), Some((310, 0)));
+        // between two others that leave exactly enough room
+        let row = [me, Rect::new(0, 310, 1000, 800), Rect::new(720, 0, 1000, 300)];
+        assert_eq!(free_spot(me, work, &row, 10, 4), Some((310, 0)));
+        // no room at all: it stays where it is
+        assert_eq!(free_spot(me, work, &[work], 10, 4), None);
+        // whatever it finds is inside the work area and free
+        let many: Vec<Rect> = (0..6).map(|i| Rect::new(i * 160, i * 100, i * 160 + 200, i * 100 + 160)).collect();
+        let (dx, dy) = free_spot(me, work, &many, 10, 4).unwrap();
+        let r = me.offset(dx, dy);
+        assert!(r.left >= 0 && r.top >= 0 && r.right <= 1000 && r.bottom <= 800);
+        assert!(many.iter().all(|o| r.overlap_area(o) == 0));
     }
 
     #[test]

@@ -10,6 +10,9 @@ use std::path::Path;
 pub const TITLES: [&str; crate::pages::MAX_RANGES as usize] =
     ["Range 1", "Range 2", "Range 3", "Range 4", "Range 5", "Range 6", "Range 7", "Range 8"];
 pub const EDIT: &str = "Edit…";
+/// The row under the list.
+pub const NEW: &str = "New Range";
+pub const ADD: &str = "Add…";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
@@ -45,6 +48,10 @@ pub fn list() -> List {
 
 pub fn exists(number: u8) -> bool {
     LIST.with(|l| usize::from(number) < l.borrow().count)
+}
+
+pub fn count() -> usize {
+    LIST.with(|l| l.borrow().count)
 }
 
 /// The Range a row title stands for.

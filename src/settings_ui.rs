@@ -521,6 +521,8 @@ fn gates_state(gates: &[Gate], settings: &Settings) -> (bool, bool) {
                 visible &= settings.multi_monitor_options_visible(monitor_count())
             }
             Gate::Range(number) => visible &= ranges::exists(number),
+            Gate::PresetUndo => visible &= look_pages::preset_undo() && look_pages::scope().title.is_none(),
+            Gate::RangeFree => visible &= ranges::count() < ranges::TITLES.len(),
             Gate::Show(f) => visible &= settings.is_on(f),
             Gate::Enable(f) => enabled &= settings.is_on(f),
             Gate::EnableNot(f) => enabled &= !settings.is_on(f),
@@ -930,6 +932,10 @@ fn layout_page_with(
         if !gates_state(section.gates, settings).0 {
             continue;
         }
+        // a preset is for all Corrals, not for the one chosen above
+        if section.rows.first().is_some_and(|r| r.kind == RowKind::PresetTile) && look_pages::scope().title.is_some() {
+            continue;
+        }
         // Section headings carry their own 20/20/8-DIP spacing. Unlabelled cards use a 16-DIP gap.
         if section.header.is_empty()
             && (!sections.is_empty()
@@ -1192,6 +1198,8 @@ pub enum Hit {
         number: i32,
         anchor: (i32, i32),
     },
+    /// Settings > Ranges: "Add…".
+    NewRange,
     Nothing,
     Nav(Page),
     /// Link card that switches page (Welcome).
@@ -1216,10 +1224,10 @@ pub enum Hit {
     ShortcutArrows {
         anchor: (i32, i32),
     },
-    /// Personalization -> Look presets picker; menu anchored below that row.
-    LookPresets {
-        anchor: (i32, i32),
-    },
+    /// Personalization -> a Look preset, by its place in `LookPreset::ALL`.
+    LookPreset(usize),
+    /// Personalization -> the look from before the last preset.
+    RevertPreset,
 }
 
 /// A settings value changed by a click or a menu selection.
@@ -1284,6 +1292,7 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
                     RowKind::TabStyleTile => {
                         return Ok(Hit::Radio(Field::TabsStyle, row.row.value));
                     }
+                    RowKind::PresetTile => return Ok(Hit::LookPreset(row.row.value as usize)),
                     RowKind::Status => return Ok(Hit::Toggle(Field::EnableCorral)),
                     _ => {}
                 }
@@ -1323,6 +1332,12 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
             }
             if row.row.button_text == Some("Saved setups…") && inside(control_rect(row, dpi)?) {
                 return Ok(Hit::SavedDeskSetups);
+            }
+            if row.row.text == content::REVERT_PRESET && inside(control_rect(row, dpi)?) {
+                return Ok(Hit::RevertPreset);
+            }
+            if row.row.button_text == Some(ranges::ADD) && inside(control_rect(row, dpi)?) {
+                return Ok(Hit::NewRange);
             }
             if row.row.button_text == Some(ranges::EDIT) && inside(control_rect(row, dpi)?) {
                 if let Some(number) = ranges::number_of(row.row.text) {
@@ -1407,11 +1422,6 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
                     }
                     if inside(full) && row.row.text == "Reset all to default" {
                         return Ok(Hit::ResetAppearance);
-                    }
-                    if inside(full) && row.row.text == "Look presets" {
-                        return Ok(Hit::LookPresets {
-                            anchor: (row.x as i32, (row.y + row.h) as i32),
-                        });
                     }
                     if inside(full)
                         && (row.row.text == crate::icon_overlay::LINK_LABEL

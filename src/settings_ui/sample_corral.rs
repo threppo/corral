@@ -41,10 +41,15 @@ struct Prepared {
     key: Option<StyleKey>,
 }
 struct Cache {
+    /// The preset tiles, by their place in `LookPreset::ALL`.
+    presets: [Option<Prepared>; crate::look_presets::LookPreset::ALL.len()],
     source: Rc<tint::Wallpaper>,
     blurred: Option<(u32, Rc<tint::Wallpaper>)>,
     prepared: Option<Prepared>,
 }
+/// Size of the sample Corral, title included, in DIP.
+pub(super) const WIDTH: f32 = 320.0;
+pub(super) const HEIGHT: f32 = 150.0;
 thread_local! { static CACHE:RefCell<Option<Cache>>=const {RefCell::new(None)}; }
 
 /// Called on display/DPI changes and settings-window destruction, never on a slider tick.
@@ -126,22 +131,30 @@ fn cover(source: &tint::Wallpaper, w: u32, h: u32) -> tint::Wallpaper {
     let ox = (sw - w as f32 / scale) * 0.5;
     let oy = (sh - h as f32 / scale) * 0.5;
     let mut pixels = vec![0; (w * h * 4) as usize];
+    // A smaller picture averages the source pixels it covers; picking one of them makes a fine pattern grainy.
+    let n = if source.solid.is_some() { 1 } else { (1.0 / scale).ceil().clamp(1.0, 4.0) as u32 };
+    let step = 1.0 / (scale * n as f32);
     for y in 0..h {
         for x in 0..w {
-            let sx = (ox + (x as f32 + 0.5) / scale).floor() as i32;
-            let sy = (oy + (y as f32 + 0.5) / scale).floor() as i32;
-            let p = source
-                .solid
-                .map(color_argb)
-                .or_else(|| {
-                    source.pixel(
-                        sx.clamp(0, source.width.max(1) - 1),
-                        sy.clamp(0, source.height.max(1) - 1),
-                    )
-                })
-                .unwrap_or(0xff202830)
-                | 0xff000000;
-            pixels[((y * w + x) * 4) as usize..][..4].copy_from_slice(&p.to_le_bytes());
+            let mut sum = [0u32; 3];
+            for i in 0..n * n {
+                let sx = (ox + x as f32 / scale + ((i % n) as f32 + 0.5) * step).floor() as i32;
+                let sy = (oy + y as f32 / scale + ((i / n) as f32 + 0.5) * step).floor() as i32;
+                let p = source
+                    .solid
+                    .map(color_argb)
+                    .or_else(|| {
+                        source.pixel(
+                            sx.clamp(0, source.width.max(1) - 1),
+                            sy.clamp(0, source.height.max(1) - 1),
+                        )
+                    })
+                    .unwrap_or(0xff202830);
+                for (s, c) in sum.iter_mut().zip(p.to_le_bytes()) { *s += c as u32; }
+            }
+            let at = ((y * w + x) * 4) as usize;
+            for c in 0..3 { pixels[at + c] = ((sum[c] + n * n / 2) / (n * n)) as u8; }
+            pixels[at + 3] = 255;
         }
     }
     tint::Wallpaper {
@@ -213,8 +226,8 @@ fn prepare(cache: &mut Cache, w: u32, h: u32, dpi: u32, blur: u32) -> Result<()>
         prepared.key = None;
         return Ok(());
     }
-    let gw = scf(320.0, dpi).round().min(w as f32).max(1.0) as u32;
-    let gh = scf(150.0, dpi).round().min(h as f32).max(1.0) as u32;
+    let gw = scf(WIDTH, dpi).round().min(w as f32).max(1.0) as u32;
+    let gh = scf(HEIGHT, dpi).round().min(h as f32).max(1.0) as u32;
     let mut mask = Surface::new(w, h)?;
     mask.draw(|ctx| {
         ctx.clear(Rgba::TRANSPARENT);
@@ -524,6 +537,41 @@ fn draw_prepared(ctx: &Ctx, prepared: &Prepared, rect: RectF, theme: &Theme) -> 
     )
 }
 
+fn load() -> Cache {
+    let (source, real) = source();
+    PLACEHOLDER.set(if real { 0 } else { PLACEHOLDER.get().saturating_add(1).min(PICTURE_RETRIES + 1) });
+    if PLACEHOLDER.get() > PICTURE_RETRIES {
+        PLACEHOLDER.set(0); // give up: keep the colour
+    }
+    Cache { source, blurred: None, prepared: None, presets: Default::default() }
+}
+
+/// The sample Corral as `preset` would make it. Each tile keeps its own surfaces, so only the first paint and a
+/// new wallpaper or size cost anything.
+pub(super) fn draw_preset(ctx: &Ctx, rect: RectF, dpi: u32, settings: &Settings, preset: crate::look_presets::LookPreset, theme: &Theme) -> Result<()> {
+    let mut look = settings.clone();
+    preset.apply(&mut look);
+    let model = crate::color_state::effective_of(&look, &Default::default());
+    let (w, h) = ((rect.right - rect.left).round().max(1.0) as u32, (rect.bottom - rect.top).round().max(1.0) as u32);
+    let blur = tint::blur_gate(look.background_blur_enabled, look.background_blur_radius).map(f32::to_bits).unwrap_or(0);
+    let slot = crate::look_presets::LookPreset::ALL.iter().position(|p| *p == preset).unwrap_or(0);
+    CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let cache = cache.get_or_insert_with(load);
+        // the large sample's surfaces and blur stay out of the way
+        let kept = (cache.prepared.take(), cache.blurred.take());
+        cache.prepared = cache.presets[slot].take();
+        let drawn = prepare(cache, w, h, dpi, blur).and_then(|()| {
+            let p = cache.prepared.as_mut().unwrap();
+            paint(p, &look, &model)?;
+            draw_prepared(ctx, p, rect, theme)
+        });
+        cache.presets[slot] = cache.prepared.take();
+        (cache.prepared, cache.blurred) = kept;
+        drawn
+    })
+}
+
 pub(super) fn draw(
     ctx: &Ctx,
     rect: RectF,
@@ -540,14 +588,7 @@ pub(super) fn draw(
         if PLACEHOLDER.get() > 0 {
             *cache = None;
         }
-        let cache = cache.get_or_insert_with(|| {
-            let (source, real) = source();
-            PLACEHOLDER.set(if real { 0 } else { PLACEHOLDER.get().saturating_add(1).min(PICTURE_RETRIES + 1) });
-            if PLACEHOLDER.get() > PICTURE_RETRIES {
-                PLACEHOLDER.set(0); // give up: keep the colour
-            }
-            Cache { source, blurred: None, prepared: None }
-        });
+        let cache = cache.get_or_insert_with(load);
         let blur = tint::blur_gate(
             settings.background_blur_enabled,
             settings.background_blur_radius,
@@ -607,6 +648,7 @@ mod tests {
             source: Rc::new(fixture()),
             blurred: None,
             prepared: None,
+            presets: Default::default(),
         };
         prepare(&mut cache, 678, 200, 96, 0).unwrap();
         let source = cache.source.clone();
@@ -630,7 +672,7 @@ mod tests {
     }
     #[test]
     fn camouflage_preview_preserves_label_pixels() {
-        let mut cache=Cache{source:Rc::new(fixture()),blurred:None,prepared:None};
+        let mut cache=Cache{source:Rc::new(fixture()),blurred:None,prepared:None,presets:Default::default()};
         prepare(&mut cache,678,200,96,0).unwrap();
         let mut settings=Settings::default();
         settings.text_color_auto=false;
@@ -657,6 +699,7 @@ mod tests {
             source: Rc::new(fixture()),
             blurred: None,
             prepared: None,
+            presets: Default::default(),
         };
         prepare(&mut cache, 678, 200, 96, 0).unwrap();
         let mut settings = Settings::default();
@@ -714,6 +757,7 @@ mod tests {
             source: Rc::new(fixture()),
             blurred: None,
             prepared: None,
+            presets: Default::default(),
         };
         prepare(&mut cache, 678, 200, 96, 0).unwrap();
         let base = Settings::default();
@@ -747,6 +791,7 @@ mod tests {
                 source: Rc::new(fixture()),
                 blurred: None,
                 prepared: None,
+                presets: Default::default(),
             };
             prepare(&mut fresh, 678, 200, 96, 0).unwrap();
             let fresh = fresh.prepared.as_mut().unwrap();
@@ -793,6 +838,7 @@ mod tests {
                         source: Rc::new(fixture()),
                         blurred: None,
                         prepared: None,
+                        presets: Default::default(),
                     };
                     let w = scf(678.0, dpi) as u32;
                     let h = scf(200.0, dpi) as u32;

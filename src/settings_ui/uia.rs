@@ -119,7 +119,7 @@ fn control_type(kind: RowKind) -> UIA_CONTROLTYPE_ID {
         RowKind::CheckRow | RowKind::Toggle | RowKind::Status => {
             UIA_CheckBoxControlTypeId
         }
-        RowKind::RadioRow | RowKind::Segmented | RowKind::TabStyleTile => {
+        RowKind::RadioRow | RowKind::Segmented | RowKind::TabStyleTile | RowKind::PresetTile => {
             UIA_RadioButtonControlTypeId
         }
         RowKind::Dropdown => UIA_ComboBoxControlTypeId,
@@ -190,6 +190,7 @@ fn pattern_for(hit: Hit, row: &Row, settings: &Settings) -> Pattern {
         Hit::Nothing => Pattern::None,
         Hit::Toggle(f) => Pattern::Toggle(settings.is_on(f)),
         Hit::Radio(f, n) => Pattern::Select(settings.get(f) == n),
+        Hit::LookPreset(_) => Pattern::Select(super::desktop_pages::preset(row).is_some_and(|p| p.is_current(settings))),
         Hit::FoldMode(n) | Hit::AnimationMode(n) => {
             Pattern::Select(row.current_value(settings) == n)
         }
@@ -615,6 +616,7 @@ fn measure_page(
                         .map(|x| x.0)
                         .unwrap_or(row.row.text)
                         .into(),
+                    _ if row.row.text == super::ranges::NEW => "Add a Range".into(),
                     _ if super::ranges::number_of(row.row.text).is_some() => format!("Edit {}", row.row.text),
                     _ => row
                         .row
@@ -2271,6 +2273,7 @@ mod tests {
             (RowKind::NumberedStep, UIA_TextControlTypeId),
             (RowKind::ExploreTile, UIA_ButtonControlTypeId),
             (RowKind::TabStyleTile, UIA_RadioButtonControlTypeId),
+            (RowKind::PresetTile, UIA_RadioButtonControlTypeId),
             (RowKind::Color, UIA_ButtonControlTypeId),
             (RowKind::Expander, UIA_ButtonControlTypeId),
             (RowKind::InfoBox, UIA_TextControlTypeId),

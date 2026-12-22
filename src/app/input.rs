@@ -579,6 +579,7 @@ impl App {
     }
 
     pub(super) fn clear_selection(&mut self) {
+        self.selection.focus_cue = false;
         for item in &mut self.items {
             item.selected = false;
         }
@@ -929,7 +930,7 @@ impl App {
         if !ctrl && !shift && !key_down(VK_MENU) && vk == VK_SPACE.0 && self.toggle_quick_look(target) {
             return Some(LRESULT(0));
         }
-        if let Some(id) = target.filter(|id| self.group_view(*id) != crate::view_state::View::Icons) {
+        if let Some(id) = target.filter(|id| !self.body_hidden(*id)) {
             use windows::Win32::UI::Input::KeyboardAndMouse::{VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_SPACE};
             if [VK_UP.0, VK_DOWN.0, VK_LEFT.0, VK_RIGHT.0, VK_HOME.0, VK_END.0, VK_PRIOR.0, VK_NEXT.0, VK_SPACE.0].contains(&vk) {
                 let g = self.layout.groups.iter().find(|g| g.id == id)?;
@@ -942,8 +943,10 @@ impl App {
                     .and_then(|f| order.iter().position(|n| n.eq_ignore_ascii_case(&f.name)));
                 let at = focus.unwrap_or(0);
                 use super::metrics::Nav;
+                let icons = !grid.is_list();
                 let nav = if vk == VK_HOME.0 { Nav::First } else if vk == VK_END.0 { Nav::Last }
                     else if vk == VK_UP.0 { Nav::Previous } else if vk == VK_DOWN.0 { Nav::Next }
+                    else if vk == VK_LEFT.0 && icons { Nav::Left } else if vk == VK_RIGHT.0 && icons { Nav::Right }
                     else if vk == VK_PRIOR.0 { Nav::PageUp } else if vk == VK_NEXT.0 { Nav::PageDown } else { Nav::Stay };
                 let slot = grid.key_slot(focus, nav, order.len())?;
                 let before = self.selected_keys();
@@ -966,6 +969,7 @@ impl App {
                     self.selection.anchor = Some(ItemKey::new(gate, order[slot].clone()));
                 }
                 self.selection.focus = Some(ItemKey::new(gate, order[slot].clone()));
+                self.selection.focus_cue |= ctrl;
                 self.scroll_item_into_view(id, slot);
                 self.repaint_selection(&before, false, Some(id));
                 return Some(LRESULT(0));

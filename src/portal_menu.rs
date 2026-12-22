@@ -153,11 +153,6 @@ impl Item {
     }
 }
 
-/// The Gate menu above the shared Corral section (folder-gate-host-spec 5).
-#[cfg(test)]
-pub fn gate_menu(s: &GateMenuState) -> Vec<Item> {
-    gate_menu_columns(s, &crate::view_state::DetailsColumns::default())
-}
 pub fn column_menu(columns: &crate::view_state::DetailsColumns) -> Vec<Item> {
     use crate::view_state::ColumnKey;
     vec![Item::check(id::COLUMN_SIZE, "Size", columns.contains(ColumnKey::Size)),
@@ -226,7 +221,24 @@ pub fn icon_size_menu(view: crate::view_state::View, zoom: Option<u16>, first: u
     Item::submenu("Icon size", items).disabled(!enabled)
 }
 
-pub fn gate_menu_columns(s: &GateMenuState, columns: &crate::view_state::DetailsColumns) -> Vec<Item> {
+/// The commands on the Gate's folder, above the menu every Corral has.
+pub fn folder_items(s: &GateMenuState) -> Vec<Item> {
+    vec![
+        Item::command(id::OPEN_FOLDER, "Open folder"),
+        Item::submenu("Folder", vec![
+            Item::command(id::NAVIGATE_UP, "Navigate up").hidden(!s.allow).disabled(s.at_root),
+            Item::command(id::NAVIGATE_ROOT, "Navigate to root").hidden(!s.allow).disabled(s.at_root),
+            Item::check(id::ALLOW_NAVIGATION, "Allow navigation", s.allow),
+            Item::separator(),
+            Item::command(id::REFRESH, "Refresh"),
+            Item::command(id::CHOOSE_FOLDER, "Choose a different folder..."),
+            Item::command(id::CONFIGURE_FOLDER, "Configure folder"),
+        ]),
+    ]
+}
+
+/// View and Sort by of a Gate, where a Corral has its own.
+pub fn content_items(s: &GateMenuState, columns: &crate::view_state::DetailsColumns) -> Vec<Item> {
     let mode = crate::view_state::View::from_mode(s.mode);
     let mut view = vec![
         Item::radio(id::CLASSIC, "Icons", mode == crate::view_state::View::Icons),
@@ -241,19 +253,7 @@ pub fn gate_menu_columns(s: &GateMenuState, columns: &crate::view_state::Details
     let mut sort: Vec<Item> = SORTS.iter().map(|&(id, label, column)| Item::radio(id, label, s.sort.abs() == column)).collect();
     sort.push(Item::separator());
     sort.push(Item::check(id::REVERSE, "Reverse order", stored && s.sort < 0).disabled(!stored));
-    vec![
-        Item::command(id::OPEN_FOLDER, "Open folder"),
-        Item::command(id::CHOOSE_FOLDER, "Choose a different folder..."),
-        Item::command(id::CONFIGURE_FOLDER, "Configure folder"),
-        Item::separator(),
-        Item::command(id::REFRESH, "Refresh"),
-        Item::command(id::NAVIGATE_UP, "Navigate up").hidden(!s.allow).disabled(s.at_root),
-        Item::command(id::NAVIGATE_ROOT, "Navigate to root").hidden(!s.allow).disabled(s.at_root),
-        Item::check(id::ALLOW_NAVIGATION, "Allow navigation", s.allow),
-        Item::separator(),
-        Item::submenu("View", view),
-        Item::submenu("Sort by", sort),
-    ]
+    vec![Item::submenu("View", view), Item::submenu("Sort by", sort)]
 }
 
 /// Stored sort column (1..=4) of a Sort by command.
@@ -418,6 +418,14 @@ mod tests {
         }
     }
 
+    fn gate_menu_columns(s: &GateMenuState, columns: &crate::view_state::DetailsColumns) -> Vec<Item> {
+        folder_items(s).into_iter().chain(content_items(s, columns)).collect()
+    }
+
+    fn gate_menu(s: &GateMenuState) -> Vec<Item> {
+        gate_menu_columns(s, &crate::view_state::DetailsColumns::default())
+    }
+
     fn all(state: &GateMenuState) -> Vec<Item> {
         let menu = gate_menu(state);
         let mut flat = Vec::new();
@@ -439,23 +447,15 @@ mod tests {
     fn the_item_set_and_labels_follow_the_spec_table() {
         let menu = gate_menu(&state());
         let top: Vec<(u32, &str)> = menu.iter().map(|i| (i.id, i.label)).collect();
-        assert_eq!(top, [
-            (0x6101, "Open folder"),
-            (0x6102, "Choose a different folder..."),
-            (0x6103, "Configure folder"),
-            (0, ""),
-            (0x6104, "Refresh"),
-            (0x6105, "Navigate up"),
-            (0x6106, "Navigate to root"),
-            (0x6107, "Allow navigation"),
-            (0, ""),
-            (0, "View"),
-            (0, "Sort by"),
-        ]);
-        let Kind::Submenu(view) = &menu[9].kind else { panic!() };
+        assert_eq!(top, [(0x6101, "Open folder"), (0, "Folder"), (0, "View"), (0, "Sort by")]);
+        let Kind::Submenu(folder) = &menu[1].kind else { panic!() };
+        let folder: Vec<(u32, &str)> = folder.iter().map(|i| (i.id, i.label)).collect();
+        assert_eq!(folder, [(0x6105, "Navigate up"), (0x6106, "Navigate to root"), (0x6107, "Allow navigation"), (0, ""),
+            (0x6104, "Refresh"), (0x6102, "Choose a different folder..."), (0x6103, "Configure folder")]);
+        let Kind::Submenu(view) = &menu[2].kind else { panic!() };
         let view: Vec<(u32, &str)> = view.iter().map(|i| (i.id, i.label)).collect();
         assert_eq!(view, [(0x6113, "Icons"), (0x6114, "List"), (0x6115, "Details"), (0, ""), (0, "Icon size"), (0x6117, "Hide shortcut arrows")]);
-        let Kind::Submenu(sort) = &menu[10].kind else { panic!() };
+        let Kind::Submenu(sort) = &menu[3].kind else { panic!() };
         let sort: Vec<(u32, &str)> = sort.iter().map(|i| (i.id, i.label)).collect();
         assert_eq!(sort, [(0x6120, "Name"), (0x6121, "Size"), (0x6122, "Item type"), (0x6123, "Date modified"), (0, ""), (0x6124, "Reverse order")]);
     }
@@ -487,7 +487,7 @@ mod tests {
         columns.toggle(crate::view_state::ColumnKey::Type);
         for mode in [1,3,4,8] {
             let menu = gate_menu_columns(&GateMenuState { mode, ..state() }, &columns);
-            let Kind::Submenu(view) = &menu[9].kind else { panic!() };
+            let Kind::Submenu(view) = &menu[2].kind else { panic!() };
             let submenu = view.iter().find(|i| i.label == "Columns");
             if matches!(mode,4 | 8) {
                 let Kind::Submenu(items) = &submenu.unwrap().kind else { panic!() };
@@ -506,7 +506,7 @@ mod tests {
         for mode in [MODE_ICON, MODE_LIST, MODE_DETAILS] {
             for zoom in [None, Some(75), Some(100), Some(150), Some(200), Some(130)] {
                 let menu = gate_menu(&GateMenuState { mode, icon_zoom: zoom, ..state() });
-                let Kind::Submenu(view) = &menu[9].kind else { panic!() };
+                let Kind::Submenu(view) = &menu[2].kind else { panic!() };
                 assert_eq!(view[3].kind, Kind::Separator);
                 let sizes = &view[4];
                 assert_eq!(sizes.label, "Icon size");

@@ -16,6 +16,8 @@ pub enum RowKind {
     NumberedStep,
     ExploreTile,
     TabStyleTile,
+    /// A Look preset, shown as a picture; `value` = its place in `LookPreset::ALL`.
+    PresetTile,
     Toggle,
     Segmented,
     Dropdown,
@@ -47,6 +49,10 @@ pub enum Gate {
     MultiMonitor,
     /// Shown while the Range with this number exists.
     Range(u8),
+    /// Shown while the look from before the last preset can come back.
+    PresetUndo,
+    /// Shown while another Range fits.
+    RangeFree,
     /// Row is enabled only while the field is on.
     Enable(Field),
     /// Row is enabled only while the field is off.
@@ -301,6 +307,7 @@ static RANGE_GATES: [[Gate; 2]; super::ranges::TITLES.len()] = {
     gates
 };
 
+pub const REVERT_PRESET: &str = "Revert last preset";
 pub const TILES_ROW: Row = Row::new(RowKind::Tiles, "", None);
 
 const CORRAL_ON_DESC: &str = "Your Corrals, Gates and shortcuts are active. Turn Corral off to show the plain desktop.";
@@ -381,8 +388,13 @@ pub fn content(page: Page) -> PageContent {
             subtitle: "Choose how your Corrals look. Changes show on the desktop right away.",
             master: None,
             sections: vec![
+                sec("Look presets", crate::look_presets::LookPreset::ALL.iter().enumerate()
+                    .map(|(i, p)| Row { value: i as i64, ..Row::new(RowKind::PresetTile, p.label(), Some(p.description())) })
+                    .collect()),
+                sec("", vec![
+                    Row::new(RowKind::ButtonRow, REVERT_PRESET, Some("Go back to the look you had before it.")).button("Revert", false),
+                ]).when(&[Gate::PresetUndo]),
                 sec("Background", vec![
-                    Row::new(RowKind::Navigate, "Look presets", Some("Apply a complete look in one click: glass, frost, glow, or plain and clear.")),
                     Row::new(RowKind::Dropdown, "Surface", Some("What Corrals are made of.")).b(Field::SurfaceFinish),
                     Row::new(RowKind::Color, "Color", Some("Behind the icons and the titlebar.")),
                     Row::new(RowKind::ValueSlider, "See-through", Some("How much of the wallpaper shows through.")),
@@ -546,6 +558,8 @@ pub fn content(page: Page) -> PageContent {
                 ]),
                 sec("Your Ranges", (0..super::ranges::TITLES.len())
                     .map(|n| Row::new(RowKind::ButtonRow, super::ranges::TITLES[n], None).button(super::ranges::EDIT, false).g(&RANGE_GATES[n]))
+                    .chain([Row::new(RowKind::ButtonRow, super::ranges::NEW, Some("Another page for icons and Corrals.")).button(super::ranges::ADD, false)
+                        .g(&[Gate::RangeFree, Gate::Enable(Field::SwipeEnabled)])])
                     .collect()),
             ],
         },
@@ -1179,8 +1193,10 @@ mod tests {
             }
         }
         let ranges = &c.sections[3];
-        assert_eq!(ranges.rows.len(), crate::pages::MAX_RANGES as usize);
-        for (n, row) in ranges.rows.iter().enumerate() {
+        let (add, list) = ranges.rows.split_last().unwrap();
+        assert_eq!((add.text, add.button_text), (super::super::ranges::NEW, Some(super::super::ranges::ADD)));
+        assert_eq!(list.len(), crate::pages::MAX_RANGES as usize);
+        for (n, row) in list.iter().enumerate() {
             assert_eq!(super::super::ranges::number_of(row.text), Some(n as i32));
             assert_eq!(row.gates, &[Gate::Range(n as u8), Gate::Enable(Field::SwipeEnabled)]);
         }

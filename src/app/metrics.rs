@@ -24,7 +24,7 @@ pub(super) struct Slot {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Nav { Previous, Next, First, Last, PageUp, PageDown, Stay }
+pub(super) enum Nav { Previous, Next, Left, Right, First, Last, PageUp, PageDown, Stay }
 
 pub(super) fn effective_body(mut body: Rect, minimum: (i32, i32)) -> Rect {
     body.right = body.left + body.width().max(minimum.0);
@@ -147,17 +147,25 @@ impl Grid {
         self.slot_at(point).filter(|i| *i < count)
     }
 
+    /// Where a key moves the focus. Up, Down and the pages keep the column and stay put at the ends; a
+    /// shorter last row is reached at its last item. Left and Right walk through the rows.
     pub fn key_slot(&self, current: Option<usize>, nav: Nav, count: usize) -> Option<usize> {
         if count == 0 { return None; }
         let at = current.unwrap_or(0).min(count - 1);
-        let page = (self.body.height() / self.m.cell_h_px).max(1) as usize * self.cols as usize;
+        let cols = self.cols.max(1) as usize;
+        let page = (self.body.height() / self.m.cell_h_px).max(1) as usize * cols;
+        let last_row = (count - 1) / cols * cols;
+        let down = |by: usize| at.saturating_add(by).min(last_row + at % cols).min(count - 1);
         Some(match nav {
             Nav::First => 0,
             Nav::Last => count - 1,
-            Nav::Previous => at.saturating_sub(self.cols as usize),
-            Nav::Next => if current.is_none() { 0 } else { at.saturating_add(self.cols as usize).min(count - 1) },
-            Nav::PageUp => at.saturating_sub(page),
-            Nav::PageDown => at.saturating_add(page).min(count - 1),
+            Nav::Previous => at.checked_sub(cols).unwrap_or(at),
+            Nav::Next | Nav::Right if current.is_none() => 0,
+            Nav::Next => down(cols),
+            Nav::Left => at.saturating_sub(1),
+            Nav::Right => (at + 1).min(count - 1),
+            Nav::PageUp => at.checked_sub(page).unwrap_or(at % cols),
+            Nav::PageDown => down(page),
             Nav::Stay => at,
         })
     }
@@ -280,6 +288,29 @@ mod list_tests {
             assert_eq!(grid.key_slot(Some(4), Nav::First, 10), Some(0));
             assert_eq!(grid.key_slot(Some(4), Nav::Last, 10), Some(9));
             assert_eq!(grid.key_slot(None, Nav::Next, 0), None);
+        }
+    }
+
+    #[test]
+    fn icon_keys_keep_their_column_and_never_jump_sideways_at_the_ends() {
+        for dpi in [96, 120, 144, 240] {
+            let p = |d| to_px(d, dpi);
+            let m = CellMetrics { cell_w_px: p(75), cell_h_px: p(88), icon_px: p(48), label_lines: 2, pad_px: p(8) };
+            // four columns, two whole rows on screen; ten items: rows of 4, 4 and 2
+            let grid = Grid::for_view(View::Icons, m, dpi, Rect::new(10, 20, 10 + 2 * m.pad_px + 4 * m.cell_w_px, 20 + 2 * m.cell_h_px + p(8)), 0);
+            assert_eq!(grid.cols, 4);
+            let go = |from: usize, nav| grid.key_slot(Some(from), nav, 10).unwrap();
+            assert_eq!((go(1, Nav::Right), go(1, Nav::Left)), (2, 0));
+            assert_eq!((go(3, Nav::Right), go(4, Nav::Left)), (4, 3), "a row leads into the next");
+            assert_eq!((go(9, Nav::Right), go(0, Nav::Left)), (9, 0));
+            assert_eq!((go(1, Nav::Next), go(5, Nav::Previous)), (5, 1));
+            assert_eq!((go(2, Nav::Previous), go(8, Nav::Next)), (2, 8), "nothing above or below");
+            assert_eq!((go(5, Nav::Next), go(7, Nav::Next)), (9, 9), "the last row is shorter");
+            assert_eq!((go(1, Nav::PageDown), go(9, Nav::PageUp)), (9, 1));
+            assert_eq!((go(3, Nav::PageDown), go(6, Nav::PageUp), go(8, Nav::PageDown)), (9, 2, 8));
+            assert_eq!((go(5, Nav::First), go(5, Nav::Last), go(5, Nav::Stay)), (0, 9, 5));
+            for nav in [Nav::Previous, Nav::Next, Nav::Left, Nav::Right] { assert_eq!(grid.key_slot(None, nav, 10), Some(0)); }
+            for nav in [Nav::Right, Nav::PageDown, Nav::Last] { assert_eq!(grid.key_slot(Some(4), nav, 0), None); }
         }
     }
 

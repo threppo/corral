@@ -17,7 +17,7 @@ use super::portals::qa_portal_menu_choice;
 const BASE: usize = 0x100;
 /// Shared with the Gate menu, whose shared Corral section is appended unchanged.
 pub(super) const MENU_BASE: usize = BASE;
-// Corral menu numbering follows the fully expanded menu, from top to bottom.
+// Fixed command numbers; where an entry stands in the menu does not matter.
 pub(super) mod corral_cmd {
     pub const RENAME: u32 = 1;
     pub const ROLL_UP: u32 = 2;
@@ -125,7 +125,7 @@ const OPACITY_LABELS: [&str; 6] = ["0% (Visible only on mouseover)", "20%", "40%
 /// 0 = nothing copied.
 static COPIED_COLOR_SOURCE: AtomicU64 = AtomicU64::new(0);
 
-/// One entry of a menu description. The View submenu is described as data first (pure, unit-tested)
+/// One entry of a menu description. Fixed parts of the menu are described as data first (pure, unit-tested)
 /// and only then turned into an `HMENU`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Entry {
@@ -135,7 +135,7 @@ pub(super) enum Entry {
     Popup { label: &'static str, items: Vec<Entry> },
 }
 
-/// State the View submenu of an ordinary Corral depends on.
+/// State the entries that Corrals and Gates share depend on.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ViewMenuState {
     /// Setting `RollupEnabled`.
@@ -156,32 +156,22 @@ pub(super) struct ViewMenuState {
     /// Keep visible in Clear view (`QuickHideEnabled`): `Some(checked)` when offered, checked iff
     /// the group id is in the exclusion list.
     pub quick_hide_entry: Option<bool>,
-    /// Offered only when Pages is enabled and the used page range spans multiple pages.
+    /// Show on every Range, under Move to Range: offered only when there is more than one.
     pub all_pages_entry: Option<bool>,
 }
 
-/// Content of the View submenu in its fixed order and wording. Entries
-/// include only supported actions.
-/// The separator after Fold / Keep visible / Show on every Range requires a preceding item, so with all
-/// three absent it does not become the first item.
-pub(super) fn view_menu_entries(s: &ViewMenuState) -> Vec<Entry> {
-    let mut v = Vec::new();
-    if s.rollup_enabled {
-        v.push(Entry::Item { cmd: ROLL_UP, label: "Fold", checked: s.rolled });
-    }
-    if let Some(checked) = s.quick_hide_entry {
-        v.push(Entry::Item { cmd: QUICK_HIDE, label: "Keep visible in Clear view", checked });
-    }
-    if let Some(checked) = s.all_pages_entry {
-        v.push(Entry::Item { cmd: ALL_PAGES, label: "Show on every Range", checked });
-    }
-    if s.rollup_enabled || s.quick_hide_entry.is_some() || s.all_pages_entry.is_some() {
-        v.push(Entry::Separator);
-    }
-    v.push(Entry::Popup {
-        label: "Titlebar position",
-        items: vec![Entry::Item { cmd: TITLE_EDGE, label: "Place title below Corrals near the screen top", checked: s.title_edge_auto_adjust }],
-    });
+/// "Fold", the first of the entries that act on the Corral itself.
+fn fold_entry(s: &ViewMenuState) -> Option<Entry> {
+    s.rollup_enabled.then_some(Entry::Item { cmd: ROLL_UP, label: "Fold", checked: s.rolled })
+}
+
+/// "Keep visible in Clear view", the last of them.
+fn clear_view_entry(s: &ViewMenuState) -> Option<Entry> {
+    s.quick_hide_entry.map(|checked| Entry::Item { cmd: QUICK_HIDE, label: "Keep visible in Clear view", checked })
+}
+
+/// The part of the Look submenu that concerns this Corral, in its fixed order and wording.
+fn look_menu_entries(s: &ViewMenuState) -> Vec<Entry> {
     let mut opacity: Vec<Entry> = OPACITY_LABELS
         .iter()
         .zip(model::OPACITY_STEPS)
@@ -192,16 +182,22 @@ pub(super) fn view_menu_entries(s: &ViewMenuState) -> Vec<Entry> {
         opacity.push(Entry::Separator);
         opacity.push(Entry::Item { cmd: DISABLE_TRANSPARENCY, label: "Ignore individual Corral opacity", checked: s.transparency_disabled });
     }
-    v.push(Entry::Popup { label: "Opacity", items: opacity });
-    v.push(Entry::Separator);
-    v.push(Entry::Item { cmd: COPY_COLOR, label: "Copy color", checked: false });
+    let mut v = vec![
+        Entry::Popup { label: "Opacity", items: opacity },
+        Entry::Popup {
+            label: "Titlebar position",
+            items: vec![Entry::Item { cmd: TITLE_EDGE, label: "Place title below Corrals near the screen top", checked: s.title_edge_auto_adjust }],
+        },
+        Entry::Separator,
+        Entry::Item { cmd: EDIT_COLOR, label: "Colors…", checked: false },
+        Entry::Item { cmd: COPY_COLOR, label: "Copy color", checked: false },
+    ];
     if s.can_paste {
         v.push(Entry::Item { cmd: PASTE_COLOR, label: "Paste color", checked: false });
     }
     if s.has_own_style {
         v.push(Entry::Item { cmd: RESET_COLOR, label: "Reset color", checked: false });
     }
-    v.push(Entry::Item { cmd: EDIT_COLOR, label: "Colors…", checked: false });
     v
 }
 
@@ -630,16 +626,8 @@ impl App {
         }
     }
 
-    /// Group menu from the title strip (right-click or the menu glyph). Portals get their body menu;
-    /// ordinary Corrals get a minimal menu until the full title menu is modelled.
-    /// Title / menu-glyph menu of a group. Ordinary group, default settings: Rename
-    /// Corral, separator, View >, Sort by >, separator, Configure Corral... Only entries backed by a
-    /// working Corral feature are built: View holds Fold, Titlebar position, Opacity and the
-    /// colour entries, Keep visible in Clear view and Show on every Range ([`view_menu_entries`]; Adjust
-    /// spacing and the Lock items are not implemented); Sort by leaves out "Date added to Corral"
-    /// and "Number of times opened" (no tracking yet) and "Maintain sorting" (only offered with
-    /// SortFlags & 2, which nothing sets).
-    /// "Remove Corral" is absent while the title-bar controls are shown (`ctl`).
+    /// Group menu from the title strip (right-click or the menu glyph): [`App::append_common_menu`] with a Corral's
+    /// own View and Sort by. Only entries backed by a working feature are built. "Remove Corral" is a title-bar button.
     pub(super) fn show_group_menu(&mut self, id: u64, screen: (i32, i32)) {
         if self.portals.contains_key(&id) {
             // A tabbed portal gets its full title menu with the Tabs submenu (live 2026-10-14: it
@@ -658,25 +646,18 @@ impl App {
         let view = self.view_menu_state(id, &group);
         let (choice, tab_members) = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            let _ = AppendMenuW(menu, MF_STRING, RENAME_ID, w!("Rename Corral"));
-            let _ = AppendMenuW(menu, MF_STRING, FIND_ID, w!("Find...\tCtrl+F"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let tab_members = self.append_tabs_menu(menu, None, id);
-            if let Ok(view_menu) = CreatePopupMenu() {
-                super::portals::append_gate_items(view_menu, &content_view_menu(self.group_view(id), group.icon_zoom));
-                let _ = AppendMenuW(view_menu, MF_SEPARATOR, 0, PCWSTR::null());
-                if self.group_view(id) == crate::view_state::View::Details {
-                    if let Ok(columns) = CreatePopupMenu() {
-                        self.append_columns_menu(columns, id);
-                        let _ = AppendMenuW(view_menu, MF_POPUP, columns.0 as usize, w!("Columns"));
-                        let _ = AppendMenuW(view_menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let tab_members = self.append_common_menu(menu, id, &view, |menu| {
+                if matches!(group.content, GroupContent::Notes { .. }) { return; }
+                if let Ok(view_menu) = CreatePopupMenu() {
+                    super::portals::append_gate_items(view_menu, &content_view_menu(self.group_view(id), group.icon_zoom));
+                    if self.group_view(id) == crate::view_state::View::Details {
+                        if let Ok(columns) = CreatePopupMenu() {
+                            self.append_columns_menu(columns, id);
+                            let _ = AppendMenuW(view_menu, MF_POPUP, columns.0 as usize, w!("Columns"));
+                        }
                     }
+                    let _ = AppendMenuW(menu, MF_POPUP, view_menu.0 as usize, w!("&View"));
                 }
-                append_entries(view_menu, &view_menu_entries(&view));
-                let _ = AppendMenuW(menu, MF_POPUP, view_menu.0 as usize, w!("&View"));
-            }
-            self.append_move_to_range_menu(menu, id);
-            if !matches!(group.content, GroupContent::Notes { .. }) {
                 if let Ok(sort) = CreatePopupMenu() {
                     let _ = AppendMenuW(sort, MF_STRING, BASE + SORT_NONE as usize, w!("None"));
                     let _ = AppendMenuW(sort, MF_SEPARATOR, 0, PCWSTR::null());
@@ -698,11 +679,7 @@ impl App {
                     }
                     let _ = AppendMenuW(menu, MF_POPUP, sort.0 as usize, w!("S&ort by"));
                 }
-            }
-            self.append_look_and_title_menu(menu, id);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, CONFIGURE_ID, w!("Configure Corral..."));
-            crate::app_icon::set_menu_item_icon(menu, CONFIGURE_ID as u32, self.group_dpi(id));
+            });
             let _ = SetForegroundWindow(owner);
             // QA hook: the CORRAL_QA_PORTAL_MENU queue answers this menu too (hex ids)
             let choice = match qa_portal_menu_choice() {
@@ -731,9 +708,41 @@ impl App {
         }
     }
 
-    /// Shared Title icon, Show item counts, and Look presets menu entries for Corrals and Folder Gates.
-    pub(super) fn append_look_and_title_menu(&self, menu: HMENU, id: u64) {
+    /// The menu every Corral, Gate and note has, always in this order. `content` appends what depends on what is
+    /// inside (View, Sort by, Filter). Returns the tabs, for [`App::tab_menu_command`].
+    pub(super) fn append_common_menu(&self, menu: HMENU, id: u64, state: &ViewMenuState, content: impl FnOnce(HMENU)) -> Vec<u64> {
+        const CONFIGURE_ID: usize = BASE + CONFIGURE as usize;
         unsafe {
+            let _ = AppendMenuW(menu, MF_STRING, BASE + RENAME as usize, w!("Rename Corral"));
+            let _ = AppendMenuW(menu, MF_STRING, BASE + FIND as usize, w!("Find...\tCtrl+F"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            append_entries(menu, fold_entry(state).as_slice());
+            let tabs = self.append_tabs_menu(menu, None, id);
+            content(menu);
+            self.append_look_menu(menu, id, state);
+            self.append_move_to_range_menu(menu, id, state.all_pages_entry);
+            append_entries(menu, clear_view_entry(state).as_slice());
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CONFIGURE_ID, w!("Configure Corral..."));
+            crate::app_icon::set_menu_item_icon(menu, CONFIGURE_ID as u32, self.group_dpi(id));
+            tabs
+        }
+    }
+
+    /// "Look >": the presets, then the title icon, item counts, opacity and colors.
+    fn append_look_menu(&self, parent: HMENU, id: u64, state: &ViewMenuState) {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            if let Ok(preset_menu) = CreatePopupMenu() {
+                for (i, preset) in crate::look_presets::LookPreset::ALL.iter().enumerate() {
+                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_FIRST + i, &HSTRING::from(preset.label()));
+                }
+                if self.previous_look_settings.is_some() {
+                    let _ = AppendMenuW(preset_menu, MF_SEPARATOR, 0, PCWSTR::null());
+                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_REVERT, w!("Revert last preset"));
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, w!("Look &presets"));
+            }
             if let Ok(glyph_menu) = CreatePopupMenu() {
                 let current_glyph = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| g.icon_glyph.as_deref());
                 let _ = AppendMenuW(glyph_menu, MF_STRING, CMD_GLYPH_NONE, w!("None"));
@@ -755,20 +764,12 @@ impl App {
             if self.settings.show_item_counts {
                 CheckMenuItem(menu, CMD_SHOW_COUNTS as u32, (MF_BYCOMMAND | MF_CHECKED).0);
             }
-            if let Ok(preset_menu) = CreatePopupMenu() {
-                for (i, preset) in crate::look_presets::LookPreset::ALL.iter().enumerate() {
-                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_FIRST + i, &HSTRING::from(preset.label()));
-                }
-                if self.previous_look_settings.is_some() {
-                    let _ = AppendMenuW(preset_menu, MF_SEPARATOR, 0, PCWSTR::null());
-                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_REVERT, w!("Revert last preset"));
-                }
-                let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, w!("Look &presets"));
-            }
+            append_entries(menu, &look_menu_entries(state));
+            let _ = AppendMenuW(parent, MF_POPUP, menu.0 as usize, w!("&Look"));
         }
     }
 
-    /// Handle commands appended by [`App::append_look_and_title_menu`]. Returns `true` if handled.
+    /// Handle commands appended by [`App::append_look_menu`]. Returns `true` if handled.
     pub(super) fn handle_look_and_title_command(&mut self, id: u64, choice: usize) -> bool {
         match choice {
             CMD_SHOW_COUNTS => {
@@ -1247,20 +1248,16 @@ mod tests {
     }
 
     #[test]
-    fn default_view_menu_matches_the_expected_order_minus_missing_features() {
-        // Expected order: Fold, Keep visible in Clear view, ----, Titlebar position >, Opacity >,
-        // Adjust spacing..., ----, Copy color, Colors… (Exclude and Adjust spacing are not built here).
-        let got = labels(&view_menu_entries(&state()));
+    fn the_look_menu_has_a_fixed_order() {
+        let got = labels(&look_menu_entries(&state()));
         assert_eq!(
             got,
             [
-                "Fold",
-                "----",
-                "Titlebar position > {Place title below Corrals near the screen top [x]}",
                 "Opacity > {0% (Visible only on mouseover) | 20% | 40% | 60% | 80% | 100% (Fully visible) [x]}",
+                "Titlebar position > {Place title below Corrals near the screen top [x]}",
                 "----",
-                "Copy color",
                 "Colors…",
+                "Copy color",
             ]
         );
     }
@@ -1329,11 +1326,9 @@ mod tests {
     }
 
     #[test]
-    fn shared_commands_follow_menu_order_without_collisions() {
-        let entries = view_menu_entries(&ViewMenuState {
-            quick_hide_entry: Some(false), all_pages_entry: Some(false),
-            any_translucent: true, can_paste: true, has_own_style: true, ..state()
-        });
+    fn shared_commands_have_one_number_each() {
+        let s = ViewMenuState { quick_hide_entry: Some(false), all_pages_entry: Some(false),
+            any_translucent: true, can_paste: true, has_own_style: true, ..state() };
         fn collect(entries: &[Entry], ids: &mut Vec<u32>) {
             for entry in entries {
                 match entry {
@@ -1343,10 +1338,13 @@ mod tests {
                 }
             }
         }
-        let mut ids = vec![RENAME];
-        collect(&entries, &mut ids);
+        let mut ids = vec![RENAME, ALL_PAGES];
+        collect(fold_entry(&s).as_slice(), &mut ids);
+        collect(clear_view_entry(&s).as_slice(), &mut ids);
+        collect(&look_menu_entries(&s), &mut ids);
         ids.extend(SORT_COMMANDS.iter().map(|(command, _)| *command));
         ids.extend([REVERSE, CONFIGURE]);
+        ids.sort_unstable();
         assert_eq!(ids, (1..=24).collect::<Vec<_>>());
         assert!((BASE + CONFIGURE as usize) < BASE + CMD_TAB_LEFT as usize);
         assert!(!crate::portal_menu::id::is_gate((BASE + CONFIGURE as usize) as u32));
@@ -1356,49 +1354,32 @@ mod tests {
 
     #[test]
     fn paste_reset_and_disable_entries_appear_only_with_their_state() {
-        let all = labels(&view_menu_entries(&ViewMenuState { any_translucent: true, can_paste: true, has_own_style: true, transparency_disabled: true, ..state() }));
-        assert!(all.iter().any(|l| l == "Paste color") && all.iter().any(|l| l == "Reset color"));
+        let all = labels(&look_menu_entries(&ViewMenuState { any_translucent: true, can_paste: true, has_own_style: true, transparency_disabled: true, ..state() }));
         assert!(all.iter().any(|l| l.contains("Ignore individual Corral opacity [x]")), "{all:?}");
-        let none = labels(&view_menu_entries(&state()));
-        assert!(!none.iter().any(|l| l == "Paste color" || l == "Reset color" || l.contains("Disable")));
-        // order of the colour block: Copy, Paste, Reset, Edit
-        let tail: Vec<&String> = all.iter().rev().take(4).collect();
-        assert_eq!(tail, ["Colors…", "Reset color", "Paste color", "Copy color"]);
+        assert_eq!(all[all.len() - 4..], ["Colors…", "Copy color", "Paste color", "Reset color"]);
+        let none = labels(&look_menu_entries(&state()));
+        assert!(!none.iter().any(|l| l == "Paste color" || l == "Reset color" || l.contains("Ignore")));
     }
 
     #[test]
     fn checks_follow_the_group_state() {
-        let menu = labels(&view_menu_entries(&ViewMenuState { rolled: true, title_edge_auto_adjust: false, opacity: 0x66, ..state() }));
-        assert_eq!(menu[0], "Fold [x]");
-        assert!(menu[2].ends_with("top}"), "titlebar position unchecked: {}", menu[2]);
-        assert!(menu[3].contains("40% [x]") && !menu[3].contains("(Fully visible) [x]"), "{}", menu[3]);
+        let s = ViewMenuState { rolled: true, title_edge_auto_adjust: false, opacity: 0x66, ..state() };
+        assert_eq!(labels(fold_entry(&s).as_slice()), ["Fold [x]"]);
+        let menu = labels(&look_menu_entries(&s));
+        assert!(menu[0].contains("40% [x]") && !menu[0].contains("(Fully visible) [x]"), "{}", menu[0]);
+        assert!(menu[1].ends_with("top}"), "titlebar position unchecked: {}", menu[1]);
         // a value that is not one of the steps (e.g. imported 1) checks nothing
-        let odd = labels(&view_menu_entries(&ViewMenuState { opacity: 1, ..state() }));
-        assert!(!odd[3].contains("[x]"));
+        let odd = labels(&look_menu_entries(&ViewMenuState { opacity: 1, ..state() }));
+        assert!(!odd[0].contains("[x]"));
     }
 
     #[test]
-    fn quick_hide_entry_follows_roll_up_with_its_checked_state() {
-        let got = labels(&view_menu_entries(&ViewMenuState { quick_hide_entry: Some(false), ..state() }));
-        assert_eq!(&got[..3], ["Fold", "Keep visible in Clear view", "----"]);
-        let got = labels(&view_menu_entries(&ViewMenuState { quick_hide_entry: Some(true), rollup_enabled: false, ..state() }));
-        assert_eq!(&got[..3], ["Keep visible in Clear view [x]", "----", "Titlebar position > {Place title below Corrals near the screen top [x]}"]);
-    }
-
-    #[test]
-    fn without_roll_up_there_is_no_leading_separator() {
-        let got = labels(&view_menu_entries(&ViewMenuState { rollup_enabled: false, ..state() }));
-        assert!(got[0].starts_with("Titlebar position"), "{got:?}");
-    }
-
-    #[test]
-    fn all_ranges_entry_follows_clear_view_and_uses_shared_command() {
-        let entries = view_menu_entries(&ViewMenuState { quick_hide_entry: Some(false), all_pages_entry: Some(true), ..state() });
-        assert_eq!(&labels(&entries)[..4], ["Fold", "Keep visible in Clear view", "Show on every Range [x]", "----"]);
-        assert!(entries.iter().any(|e| matches!(e, Entry::Item { cmd: ALL_PAGES, checked: true, .. })));
-        let entries = view_menu_entries(&ViewMenuState { rollup_enabled: false, all_pages_entry: Some(false), ..state() });
-        assert_eq!(&labels(&entries)[..2], ["Show on every Range", "----"]);
-        assert!(!labels(&view_menu_entries(&state())).iter().any(|l| l.starts_with("Show on every Range")));
+    fn fold_and_clear_view_are_left_out_when_not_offered() {
+        assert_eq!(fold_entry(&ViewMenuState { rollup_enabled: false, ..state() }), None);
+        assert_eq!(clear_view_entry(&state()), None);
+        for (checked, label) in [(false, "Keep visible in Clear view"), (true, "Keep visible in Clear view [x]")] {
+            assert_eq!(labels(clear_view_entry(&ViewMenuState { quick_hide_entry: Some(checked), ..state() }).as_slice()), [label]);
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR};
 use super::{App, PortalView, log};
 use super::group_menu;
 
@@ -642,8 +642,7 @@ impl App {
     }
 
     /// The Gate menu (folder-gate-host-spec 5): opened by the strip's menu button and by a right
-    /// click on the strip. The Gate section comes from `portal_menu::gate_menu`, then the Tabs entry
-    /// and the shared Corral section.
+    /// click on the strip: the folder commands, then the menu every Corral has.
     pub(super) fn show_portal_title_menu(&mut self, id: u64, screen: (i32, i32)) {
         let owner = self.tab_menu_owner(id);
         let (choice, tab_members) = unsafe {
@@ -666,19 +665,12 @@ impl App {
         let state = self.gate_menu_state(id)?;
         let shared = self.view_menu_state(id, group);
         unsafe {
-            append_gate_items(menu, &portal_menu::gate_menu_columns(&state, &self.group_columns(id)));
-            append_gate_items(menu, &[portal_menu::filter_menu(group.gate_filter.as_ref())]);
+            append_gate_items(menu, &portal_menu::folder_items(&state));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let tab_members = self.append_tabs_menu(menu, None, id);
-            group_menu::append_entries(menu, &group_menu::view_menu_entries(&shared));
-            self.append_move_to_range_menu(menu, id);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            self.append_look_and_title_menu(menu, id);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::FIND as usize, w!("Find...\tCtrl+F"));
-            let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::RENAME as usize, w!("Rename Corral"));
-            let _ = AppendMenuW(menu, MF_STRING, group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize, w!("Configure Corral..."));
-            crate::app_icon::set_menu_item_icon(menu, (group_menu::MENU_BASE + group_menu::corral_cmd::CONFIGURE as usize) as u32, self.group_dpi(id));
+            let tab_members = self.append_common_menu(menu, id, &shared, |menu| {
+                append_gate_items(menu, &portal_menu::content_items(&state, &self.group_columns(id)));
+                append_gate_items(menu, &[portal_menu::filter_menu(group.gate_filter.as_ref())]);
+            });
             Some(tab_members)
         }
     }
