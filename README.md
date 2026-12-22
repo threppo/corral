@@ -3,7 +3,7 @@
 **A desktop icon organizer for Windows, built as a personal project with AI coding agents.**
 
 **Status: alpha.** Corral runs daily on one Windows 11 PC, but expect rough edges, most of all in the
-newest features; see [Known issues](#known-issues). Download: [v0.5.0-alpha](https://github.com/threppo/corral/releases/tag/v0.5.0-alpha).
+newest features; see [Known issues](#known-issues). Download: [v0.6.0-alpha](https://github.com/threppo/corral/releases/tag/v0.6.0-alpha).
 
 ![Demo: a messy desktop sorted in one click, drawing a Corral and dragging icons in, Round-up filing a new photo, browsing a Folder Gate, folding, Clear view](assets/screenshots/corral-demo.gif)
 
@@ -163,7 +163,7 @@ environment variable, and otherwise uses `cargo` from your `PATH`.
 
 ## Running
 
-Download `corral.exe` from the [v0.5.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.5.0-alpha)
+Download `corral.exe` from the [v0.6.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.6.0-alpha)
 and run it. There is nothing to install.
 
 1. It opens in a preview window showing your own desktop items, and your real desktop stays as it
@@ -177,9 +177,9 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
-- In the source but not in v0.5.0: **Sections**, **Privacy mode**, Ranges that follow an app,
-  **Open all**, and deleting a Range. Ranges that follow an app are not tried yet with Store apps or
-  games that have anti-cheat.
+- New in v0.6 and tried on sample files, mostly without a real mouse and keyboard: **Sections**, **Privacy
+  mode**, Ranges that follow an app, **Open all**, and deleting a Range. Ranges that follow an app work with
+  a real game, but were not tried with Store apps or games that have anti-cheat.
 - New in v0.5 and tried on sample files, mostly without a real mouse and keyboard: arrow keys in icon view,
   checkboxes while editing a Note, Look presets as pictures, **New Range...** in the menu, a free spot for a
   Corral moved to another Range, and the shorter menu.
@@ -193,7 +193,7 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 - **Revert last preset** is remembered separately by the Settings window and by the desktop menus, so
   revert a Look preset from the same place you applied it.
 - Versions before v0.3 can't read a layout that contains a Note, and versions before v0.4 drop the names
-  and shortcuts of Ranges. Keep a copy of the `Corral` settings
+  and shortcuts of Ranges. Versions before v0.6 drop the sections of Folder Gates. Keep a copy of the `Corral` settings
   folder if you might go back.
 - The release `corral.exe` is not code-signed, so Windows SmartScreen may warn before the first run.
 - UI Automation currently covers the Settings window; desktop Corrals and Gates are not yet exposed to screen readers.
