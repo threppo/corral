@@ -93,7 +93,10 @@ fn collect_modified_times_paths(paths: &[String]) -> Vec<Option<u64>> {
         .collect()
 }
 
+/// Rows on screen; the list scrolls through the rest.
 const MAX_RESULTS: usize = 8;
+/// Best matches kept to scroll through.
+const MAX_MATCHES: usize = 200;
 const MAX_QUERY_CHARS: usize = 128;
 const MAX_RECENT_STAT_ITEMS: usize = 400;
 const WIDTH_DIP: i32 = 540;
@@ -155,8 +158,18 @@ pub(super) struct FindOverlay {
     commands: Vec<CommandEntry>,
     matches: Vec<Match>,
     command_matches: Vec<usize>,
+    /// Index in the matches; `first` is the match on the top row, `hovered` a row.
     selected: usize,
+    first: usize,
     hovered: Option<usize>,
+    /// Ctrl+A: the next key replaces the text.
+    all_selected: bool,
+}
+
+/// The top row that keeps `selected` on screen.
+fn scroll_to(selected: usize, first: usize, count: usize) -> usize {
+    let last_top = count.saturating_sub(MAX_RESULTS);
+    first.clamp((selected + 1).saturating_sub(MAX_RESULTS), selected).min(last_top)
 }
 
 fn is_command_query(query: &str) -> bool {
@@ -557,9 +570,14 @@ impl App {
         }
     }
 
+    /// Icons of Gate items that were still being fetched when their rows were painted.
+    pub(super) fn refresh_find_icons(&mut self) {
+        if self.find_overlay.as_ref().is_some_and(|o| !is_command_query(&o.query)) { self.render_find_overlay(); }
+    }
+
     fn refresh_find_matches(overlay: &mut FindOverlay) {
         if is_command_query(&overlay.query) {
-            overlay.command_matches = rank_commands(&overlay.query, &overlay.commands, MAX_RESULTS);
+            overlay.command_matches = rank_commands(&overlay.query, &overlay.commands, MAX_MATCHES);
             overlay.matches.clear();
         } else {
             overlay.command_matches.clear();
@@ -567,10 +585,11 @@ impl App {
                 &overlay.query,
                 &overlay.candidates,
                 &overlay.modified_secs,
-                MAX_RESULTS,
+                MAX_MATCHES,
             );
         }
         overlay.selected = 0;
+        overlay.first = 0;
         overlay.hovered = None;
     }
 
@@ -672,6 +691,8 @@ impl App {
             matches,
             command_matches,
             selected: 0,
+            first: 0,
+            all_selected: false,
             hovered: None,
         });
         self.render_find_overlay();
@@ -704,6 +725,7 @@ impl App {
         let lay = compute_layout(overlay.dpi, row_count);
         let _ = overlay.surface.resize(lay.width.max(1) as u32, lay.height.max(1) as u32);
 
+        let Some(overlay) = self.find_overlay.as_ref() else { return };
         // Snapshot icons for the currently visible item rows so drawing doesn't borrow `self`.
         let row_icons: Vec<Option<crate::shell::IconBitmap>> = if cmd_mode {
             Vec::new()
@@ -711,13 +733,14 @@ impl App {
             overlay
                 .matches
                 .iter()
+                .skip(overlay.first)
                 .take(MAX_RESULTS)
                 .map(|m| {
                     let c = &overlay.candidates[m.index];
                     self.items
                         .iter()
                         .find(|i| i.gate == c.gate_id && i.shell.parsing_name.eq_ignore_ascii_case(&c.parsing_name))
-                        .and_then(|i| i.icon.clone())
+                        .and_then(|i| self.card_icon(i))
                 })
                 .collect()
         };
@@ -725,14 +748,16 @@ impl App {
         let overlay = self.find_overlay.as_mut().unwrap();
         let dpi = overlay.dpi;
         let query = overlay.query.clone();
-        let selected = overlay.selected;
+        let selected = overlay.selected.wrapping_sub(overlay.first);
         let hovered = overlay.hovered;
+        let place = ListPlace { first: overlay.first, matches: row_count, all_selected: overlay.all_selected };
         let total = if cmd_mode { overlay.commands.len() } else { overlay.candidates.len() };
         let showing_recent = !cmd_mode && query.trim().is_empty() && overlay.modified_secs.iter().any(Option::is_some);
         let rows: Vec<RowView<'_>> = if cmd_mode {
             overlay
                 .command_matches
                 .iter()
+                .skip(overlay.first)
                 .take(MAX_RESULTS)
                 .map(|&idx| RowView::Command(&overlay.commands[idx]))
                 .collect()
@@ -740,6 +765,7 @@ impl App {
             overlay
                 .matches
                 .iter()
+                .skip(overlay.first)
                 .take(MAX_RESULTS)
                 .enumerate()
                 .map(|(i, m)| RowView::Item {
@@ -753,7 +779,7 @@ impl App {
         };
 
         let drawn = overlay.surface.draw(|ctx| {
-            draw_overlay(ctx, &lay, dpi, &query, &rows, selected, hovered, total, cmd_mode, showing_recent)
+            draw_overlay(ctx, &lay, dpi, &query, &rows, selected, hovered, total, cmd_mode, showing_recent, place)
         });
         if drawn.is_ok() {
             let _ = present_layered(overlay.hwnd, &overlay.surface, overlay.origin, 255);
@@ -805,6 +831,7 @@ impl App {
                         char::from_u32(u32::from(unit))
                     };
                     if let Some(ch) = ch.filter(|c| !c.is_control()) {
+                        if std::mem::take(&mut overlay.all_selected) { overlay.query.clear(); }
                         if overlay.query.chars().count() < MAX_QUERY_CHARS {
                             overlay.query.push(ch);
                             Self::refresh_find_matches(overlay);
@@ -831,7 +858,7 @@ impl App {
                     k if k == VK_BACK.0 => {
                         let changed = if let Some(overlay) = self.find_overlay.as_mut() {
                             overlay.high_surrogate = None;
-                            let removed = if ctrl {
+                            let removed = if std::mem::take(&mut overlay.all_selected) || ctrl {
                                 let had = !overlay.query.is_empty();
                                 overlay.query.clear();
                                 had
@@ -849,10 +876,15 @@ impl App {
                             self.render_find_overlay();
                         }
                     }
+                    k if ctrl && k == b'A' as u16 => {
+                        if let Some(overlay) = self.find_overlay.as_mut() { overlay.all_selected = !overlay.query.is_empty(); }
+                        self.render_find_overlay();
+                    }
                     k if ctrl && k == b'V' as u16 => {
                         if let Some(text) = read_clipboard_text() {
                             let changed = if let Some(overlay) = self.find_overlay.as_mut() {
                                 let mut added = false;
+                                if std::mem::take(&mut overlay.all_selected) { overlay.query.clear(); added = true; }
                                 for ch in text.chars().filter(|c| !c.is_control()) {
                                     if overlay.query.chars().count() >= MAX_QUERY_CHARS {
                                         break;
@@ -873,18 +905,16 @@ impl App {
                         }
                     }
                     k if k == VK_DOWN.0 || k == VK_UP.0 || k == VK_NEXT.0 || k == VK_PRIOR.0 => {
-                        let step_down = k == VK_DOWN.0 || k == VK_NEXT.0;
                         let changed = if let Some(overlay) = self.find_overlay.as_mut() {
                             let n = Self::visible_find_count(overlay);
                             if n > 0 {
                                 let prev = overlay.selected;
-                                overlay.selected = if step_down {
-                                    (overlay.selected + 1) % n
-                                } else if overlay.selected == 0 {
-                                    n - 1
-                                } else {
-                                    overlay.selected - 1
-                                };
+                                // The arrows go round; a page stops at the ends.
+                                overlay.selected = if k == VK_DOWN.0 { (prev + 1) % n }
+                                    else if k == VK_UP.0 { prev.checked_sub(1).unwrap_or(n - 1) }
+                                    else if k == VK_NEXT.0 { (prev + MAX_RESULTS).min(n - 1) }
+                                    else { prev.saturating_sub(MAX_RESULTS) };
+                                overlay.first = scroll_to(overlay.selected, overlay.first, n);
                                 overlay.selected != prev
                             } else {
                                 false
@@ -921,7 +951,7 @@ impl App {
                     if hit != overlay.hovered {
                         overlay.hovered = hit;
                         if let Some(i) = hit {
-                            overlay.selected = i;
+                            overlay.selected = overlay.first + i;
                         }
                         true
                     } else {
@@ -943,7 +973,7 @@ impl App {
                 });
                 if let Some(i) = hit {
                     if let Some(o) = self.find_overlay.as_mut() {
-                        o.selected = i;
+                        o.selected = o.first + i;
                     }
                     self.activate_find_selection(false);
                 }
@@ -954,15 +984,12 @@ impl App {
                 let changed = if let Some(overlay) = self.find_overlay.as_mut() {
                     let n = Self::visible_find_count(overlay);
                     if n > 0 && delta != 0 {
-                        let prev = overlay.selected;
-                        overlay.selected = if delta < 0 {
-                            (overlay.selected + 1) % n
-                        } else if overlay.selected == 0 {
-                            n - 1
-                        } else {
-                            overlay.selected - 1
-                        };
-                        overlay.selected != prev
+                        // The list moves under the pointer, and the row there stays the chosen one.
+                        let (prev, row) = (overlay.first, overlay.selected - overlay.first);
+                        let last_top = n.saturating_sub(MAX_RESULTS);
+                        overlay.first = if delta < 0 { (prev + 3).min(last_top) } else { prev.saturating_sub(3) };
+                        overlay.selected = (overlay.first + row).min(n - 1);
+                        overlay.first != prev
                     } else {
                         false
                     }
@@ -1137,6 +1164,10 @@ impl App {
     }
 }
 
+/// Where the rows on screen stand in the whole list, and whether the text is selected.
+#[derive(Clone, Copy)]
+struct ListPlace { first: usize, matches: usize, all_selected: bool }
+
 #[allow(clippy::too_many_arguments)]
 fn draw_overlay(
     ctx: &Ctx,
@@ -1149,6 +1180,7 @@ fn draw_overlay(
     total_candidates: usize,
     cmd_mode: bool,
     showing_recent: bool,
+    place: ListPlace,
 ) -> windows::core::Result<()> {
     let scale = dpi as f32 / 96.0;
     ctx.clear(Rgba::TRANSPARENT);
@@ -1192,6 +1224,11 @@ fn draw_overlay(
     };
     let input_style = TextStyle { family: style::FONT, size_px: font_px, weight: 400, color, align: Align::Left, shadow: None };
     ctx.with_clip(text_rect, |ctx| {
+        if place.all_selected && !query.is_empty() {
+            let width = measure_text(query, style::FONT, font_px, 400).map(|(w, _)| w).unwrap_or(0.0);
+            ctx.fill_rect(RectF::new(text_rect.left, text_rect.top + 11.0 * scale, (text_rect.left + width).min(text_rect.right),
+                text_rect.bottom - 11.0 * scale), Rgba::new(accent.r, accent.g, accent.b, 110))?;
+        }
         ctx.draw_text(display, text_rect, &input_style)?;
         let caret_x = if query.is_empty() {
             text_rect.left
@@ -1319,6 +1356,15 @@ fn draw_overlay(
         }
     }
 
+    if place.matches > rows.len() {
+        let track = (lay.list_top as f32 + 4.0 * scale, (lay.list_top + rows.len() as i32 * lay.row_h) as f32 - 4.0 * scale);
+        let room = track.1 - track.0;
+        let thumb = (room * rows.len() as f32 / place.matches as f32).max(18.0 * scale);
+        let top = track.0 + (room - thumb) * place.first as f32 / (place.matches - rows.len()) as f32;
+        let right = lay.width as f32 - 2.5 * scale;
+        ctx.fill_rounded_rect(RectF::new(right - 3.0 * scale, top, right, top + thumb), 1.5 * scale, Rgba::new(255, 255, 255, 90))?;
+    }
+
     // Subtle divider + footer hints.
     let div_y = lay.footer.top as f32;
     ctx.stroke_line(
@@ -1343,11 +1389,11 @@ fn draw_overlay(
     };
     ctx.draw_text(hint, footer_r, &hint_style)?;
     let count_label = if cmd_mode {
-        format!("{} commands", rows.len())
+        if place.matches == 1 { "1 command".to_string() } else { format!("{} commands", place.matches) }
     } else if showing_recent {
-        format!("Recent · {} of {}", rows.len(), total_candidates)
+        "Recent".to_string()
     } else {
-        format!("{} shown of {}", rows.len(), total_candidates)
+        format!("{}{} of {}", place.matches, if place.matches == MAX_MATCHES { "+" } else { "" }, total_candidates)
     };
     let count_style = TextStyle { align: Align::Right, ..hint_style };
     ctx.draw_text(&count_label, footer_r, &count_style)?;
@@ -1372,6 +1418,15 @@ mod tests {
             }
             assert_eq!(hit_row(&lay, dpi, (lay.input.left + 10, lay.input.top + 10)), None);
         }
+    }
+
+    #[test]
+    fn the_list_scrolls_only_as_far_as_the_chosen_row_needs() {
+        assert_eq!(scroll_to(3, 0, 20), 0, "on screen already");
+        assert_eq!(scroll_to(8, 0, 20), 1, "one below the last row");
+        assert_eq!(scroll_to(19, 1, 20), 12, "the end shows a full page");
+        assert_eq!(scroll_to(0, 12, 20), 0, "round to the top");
+        assert_eq!(scroll_to(2, 0, 3), 0, "a short list never scrolls");
     }
 
     #[test]

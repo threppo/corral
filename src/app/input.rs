@@ -111,6 +111,14 @@ impl App {
         unsafe { CreateWindowExW(ex, w!("EDIT"), &HSTRING::from(text), style, x, y, rect.width(), rect.height(), parent, HMENU::default(), self.instance, None) }
     }
 
+    /// An in-place text box is about to close: hand the keyboard back to its Corral (the desktop for `None`).
+    /// A destroyed box takes the focus with it, and then Ctrl+Z, F2 and the arrow keys go nowhere.
+    pub(super) fn leave_edit(&self, edit: HWND, group: Option<u64>) {
+        if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } != edit { return; }
+        let corral = group.and_then(|id| self.groups.iter().find(|g| g.id == id)).map(|g| g.hwnd);
+        self.peek_set_focus(corral.unwrap_or(self.surface_hwnd));
+    }
+
     /// Pointer entered a group: it becomes the hover group (title darkening, controls).
     fn title_hover_enter(&mut self, id: u64) {
         if self.title_hot == Some(id) {
@@ -1224,6 +1232,7 @@ impl App {
             }
             self.record_desk_edit(); self.save();
         }
+        self.leave_edit(edit, Some(id));
         unsafe {
             let _ = DestroyWindow(edit);
             let _ = DeleteObject(HGDIOBJ(font.0));

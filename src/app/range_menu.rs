@@ -89,7 +89,7 @@ fn command(offset: usize) -> Option<Command> {
     }
 }
 
-fn menu_text(label: &str) -> HSTRING {
+pub(super) fn menu_text(label: &str) -> HSTRING {
     HSTRING::from(label.replace('&', "&&"))
 }
 
@@ -209,6 +209,9 @@ impl App {
         self.record_desk_edit();
         self.save();
         self.page_refresh();
+        // The Corral is on another Range now and its window hidden. Without this the keyboard goes to the next
+        // window, and Ctrl+Z pressed to undo the move would undo a file operation in Explorer instead.
+        if self.layout.groups.iter().any(|g| g.id == id && !self.page_group_visible(g)) { self.peek_set_focus(self.surface_hwnd); }
         true
     }
 }

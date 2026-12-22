@@ -413,6 +413,17 @@ impl App {
             if self.fold_paints(id) { continue; }
             if let Some(index) = self.groups.iter().position(|g| g.id == id) { self.render_group(index); }
         }
+        self.refresh_find_icons();
+        self.refresh_quick_look_icon();
+    }
+
+    /// The icon of any item for a card outside its Corral (Find anything, Quick Look). Gate items carry none
+    /// themselves; one that is still being fetched is painted when it arrives.
+    pub(super) fn card_icon(&self, item: &Item) -> Option<shell::IconBitmap> {
+        item.icon.clone().or_else(|| {
+            let gate = item.gate?;
+            self.group_icon_bitmap(item, self.group_metrics_dpi(gate), gate).map(|picture| (*picture).clone())
+        })
     }
 
     /// The cached icon, or none yet: a missing or outdated one is fetched in the background and painted later.
@@ -634,6 +645,7 @@ impl App {
         let mut buffer = [0u16; 260];
         let len = unsafe { GetWindowTextW(edit, &mut buffer) };
         let new_text = String::from_utf16_lossy(&buffer[..len.max(0) as usize]).trim().to_string();
+        self.leave_edit(edit, gate.or_else(|| self.group_of(&old_name)));
         unsafe {
             let _ = DestroyWindow(edit);
             let _ = DeleteObject(HGDIOBJ(font.0));

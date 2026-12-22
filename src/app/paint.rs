@@ -390,18 +390,20 @@ impl App {
 
     fn draw_pin_badge(ctx: &crate::render::Ctx, icon_rect: RectF, dpi: u32) -> windows::core::Result<()> {
         let scale = dpi as f32 / 96.0;
-        let sz = (12.0 * scale).max(10.0);
+        let sz = (14.0 * scale).max(12.0);
         let pill = RectF::new(icon_rect.right - sz + 2.0 * scale, icon_rect.top - 1.0 * scale, icon_rect.right + 2.0 * scale, icon_rect.top + sz - 1.0 * scale);
-        ctx.fill_rounded_rect(pill, sz * 0.5, Rgba::new(24, 26, 32, 225))?;
+        // Amber with a dark edge: it must show on a white page icon and on a dark Corral.
+        ctx.fill_rounded_rect(pill, sz * 0.5, Rgba::new(235, 170, 68, 255))?;
+        ctx.stroke_rounded_rect(pill, sz * 0.5, 1.0, Rgba::new(24, 26, 32, 150))?;
         let glyph = TextStyle {
             family: crate::glyphs::FLUENT,
             size_px: 8.5 * scale,
             weight: 400,
-            color: Rgba::new(235, 170, 68, 255),
+            color: Rgba::new(28, 24, 18, 255),
             align: Align::Center,
             shadow: None,
         };
-        ctx.draw_text("\u{E718}", pill, &glyph)
+        ctx.draw_text("\u{E841}", pill, &glyph)
     }
 
     #[allow(clippy::too_many_arguments)]

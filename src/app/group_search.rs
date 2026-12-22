@@ -383,7 +383,7 @@ impl App {
         }
     }
 
-    /// Number of items in `group` before inline search (still respecting any Smart Gate filter).
+    /// Number of items in `group` before inline search and before its filter: "3 / 12" tells how many are hidden.
     pub(super) fn group_unsearched_count(&self, group: &crate::model::Group) -> usize {
         match &group.content {
             GroupContent::Items { items } => items
@@ -391,13 +391,7 @@ impl App {
                 .filter(|name| self.items.iter().any(|i| i.gate.is_none() && i.shell.parsing_name.eq_ignore_ascii_case(name)))
                 .count(),
             GroupContent::Portal { .. } => {
-                let now = group.gate_filter.as_ref().and_then(|f| f.recent_days).filter(|d| *d > 0)
-                    .map(|_| crate::gate_filter::now_unix_secs()).unwrap_or(0);
-                self.items
-                    .iter()
-                    .filter(|i| i.gate == Some(group.id))
-                    .filter(|i| group.gate_filter.as_ref().is_none_or(|f| f.matches(&i.shell, now)))
-                    .count()
+                self.items.iter().filter(|i| i.gate == Some(group.id)).count()
             }
             GroupContent::Notes { .. } => 0,
         }

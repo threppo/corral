@@ -50,7 +50,9 @@ impl TypeAhead {
         let focus = focus.filter(|&i| i < names.len());
         let start = focus.map_or(0, |i| if extending { i } else { (i + 1) % names.len() });
         (0..names.len()).map(|offset| (start + offset) % names.len())
-            .find(|&i| names[i].to_lowercase().starts_with(&self.buffer))
+            .find(|&i| names[i].to_lowercase().starts_with(&self.buffer)
+                // a name typed without its accents
+                || self.buffer.is_ascii() && crate::search::plain(names[i]).starts_with(&self.buffer))
     }
 }
 
@@ -118,13 +120,14 @@ mod tests {
     }
 
     #[test]
-    fn polish_lowercase_without_diacritic_folding() {
+    fn an_accent_is_matched_exactly_and_a_plain_letter_finds_both() {
         let mut search = TypeAhead::default();
         let names = ["Lodz", "Łódź", "Łąka"];
         assert_eq!(search.input('ł', 0, &names, None), Some(1));
         assert_eq!(search.input('Ó', 100, &names, Some(1)), Some(1));
         assert_eq!(search.input('l', 600, &names, None), Some(0));
-        assert_eq!(search.input('o', 700, &["Łódź"], None), None);
+        assert_eq!(search.input('o', 700, &["Łódź"], None), Some(0));
+        assert_eq!(search.input('ł', 1300, &["Lodz"], None), None);
     }
 
     #[test]

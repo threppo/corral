@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::{
     BHID_SFObject, IEnumIDList, IShellFolder, IShellItem, IShellItemImageFactory, SHCONTF_FOLDERS, SHCONTF_INCLUDEHIDDEN,
     SHCONTF_NONFOLDERS, SHCreateItemFromParsingName, SHCreateItemWithParent, SHGetDesktopFolder, SHGetSetSettings,
     SHParseDisplayName, SHELLEXECUTEINFOW, SHELLSTATEA, ShellExecuteExW, SIGDN_DESKTOPABSOLUTEPARSING,
-    SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY, SSF_SHOWALLOBJECTS,
+    SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY, SSF_SHOWALLOBJECTS,
     SEE_MASK_INVOKEIDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -150,6 +150,19 @@ pub fn icon_for(parsing_name: &str, size_px: u32) -> windows::core::Result<IconB
         let _ = DeleteObject(hbitmap);
     }
     result
+}
+
+/// The picture Windows shows for a file's contents (a PDF page, a video frame), at most `size_px` a side.
+/// `None` when nothing on this PC can make one: an icon is not a preview. May take a while; not for the UI thread.
+pub fn thumbnail_for(parsing_name: &str, size_px: (u32, u32)) -> Option<IconBitmap> {
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(parsing_name), None::<&IBindCtx>).ok()?;
+        let factory: IShellItemImageFactory = windows::core::Interface::cast(&item).ok()?;
+        let hbitmap = factory.GetImage(SIZE { cx: size_px.0 as i32, cy: size_px.1 as i32 }, SIIGBF_THUMBNAILONLY).ok()?;
+        let result = bitmap_to_bgra(hbitmap);
+        let _ = DeleteObject(hbitmap);
+        result.ok()
+    }
 }
 
 /// Read saved shortcut data only. No Resolve, Save or target existence/network probe.

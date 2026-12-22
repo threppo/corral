@@ -821,6 +821,7 @@ impl App {
 /// a checked item carries the check mark or the radio bullet.
 pub(super) unsafe fn append_gate_items(menu: HMENU, items: &[portal_menu::Item]) {
     for item in items.iter().filter(|i| !i.hidden) {
+        let label = super::range_menu::menu_text(item.label);
         unsafe {
             match &item.kind {
                 Kind::Separator => { let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()); }
@@ -828,14 +829,14 @@ pub(super) unsafe fn append_gate_items(menu: HMENU, items: &[portal_menu::Item])
                     if let Ok(sub) = CreatePopupMenu() {
                         append_gate_items(sub, children);
                         let flags = if item.enabled { MF_POPUP } else { MF_POPUP | MF_GRAYED };
-                        let _ = AppendMenuW(menu, flags, sub.0 as usize, &HSTRING::from(item.label));
+                        let _ = AppendMenuW(menu, flags, sub.0 as usize, &label);
                     }
                 }
                 kind => {
                     let mut flags = MF_STRING;
                     if !item.enabled { flags |= MF_GRAYED; }
                     if item.checked && *kind != Kind::Radio { flags |= MF_CHECKED; }
-                    let _ = AppendMenuW(menu, flags, item.id as usize, &HSTRING::from(item.label));
+                    let _ = AppendMenuW(menu, flags, item.id as usize, &label);
                     if item.checked && *kind == Kind::Radio {
                         let _ = CheckMenuRadioItem(menu, item.id, item.id, item.id, MF_BYCOMMAND.0);
                     }

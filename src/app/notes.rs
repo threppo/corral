@@ -11,8 +11,10 @@ use crate::style;
 use std::cell::Cell;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontW, CreateSolidBrush, DeleteObject, HBRUSH, HFONT, HGDIOBJ, SetBkColor, SetTextColor,
+    CreateFontW, CreateSolidBrush, DeleteObject, GetDC, GetTextMetricsW, HBRUSH, HFONT, HGDIOBJ, ReleaseDC,
+    SelectObject, SetBkColor, SetTextColor, TEXTMETRICW,
 };
+use windows::Win32::UI::Controls::{SetWindowTheme, ShowScrollBar};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT,
 };
@@ -31,6 +33,7 @@ const MAX_NOTE_CHARS: usize = 16_384;
 const EM_GETSEL: u32 = 0x00B0;
 const EM_REPLACESEL: u32 = 0x00C2;
 const EM_SETLIMITTEXT: u32 = 0x00C5;
+const EM_GETLINECOUNT: u32 = 0x00BA;
 const SUBCLASS_ID: usize = 0x4E4F_5445;
 
 thread_local! {
@@ -505,7 +508,8 @@ unsafe extern "system" fn note_edit_subclass(
         }
     }
     let finish = match msg {
-        WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => Some(false),
+        // Esc keeps what was typed: Ctrl+Z brings the old text back, lost typing nothing does.
+        WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => Some(true),
         WM_KEYDOWN if wparam.0 == VK_RETURN.0 as usize && ctrl_down => Some(true),
         WM_KILLFOCUS => Some(true),
         _ => None,
@@ -539,7 +543,29 @@ unsafe extern "system" fn note_edit_subclass(
         });
         return LRESULT(0);
     }
-    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if matches!(msg, WM_CHAR | WM_KEYDOWN | WM_PASTE | WM_SETFONT | EM_REPLACESEL) { fit_scroll_bar(hwnd); }
+    result
+}
+
+/// Show the scroll bar only while the text is longer than the editor.
+fn fit_scroll_bar(hwnd: HWND) {
+    unsafe {
+        let mut client = windows::Win32::Foundation::RECT::default();
+        if GetClientRect(hwnd, &mut client).is_err() { return; }
+        let font = SendMessageW(hwnd, WM_GETFONT, WPARAM(0), LPARAM(0));
+        let hdc = GetDC(hwnd);
+        let old = SelectObject(hdc, HGDIOBJ(font.0 as *mut _));
+        let mut metrics = TEXTMETRICW::default();
+        let known = GetTextMetricsW(hdc, &mut metrics).as_bool();
+        SelectObject(hdc, old);
+        ReleaseDC(hwnd, hdc);
+        if !known { return; }
+        let lines = SendMessageW(hwnd, EM_GETLINECOUNT, WPARAM(0), LPARAM(0)).0 as i32;
+        let needed = lines > client.bottom / metrics.tmHeight.max(1);
+        let shown = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_VSCROLL.0 != 0;
+        if needed != shown { let _ = ShowScrollBar(hwnd, SB_VERT, needed); }
+    }
 }
 
 pub(crate) fn copy_text_to_clipboard(text: &str) {
@@ -674,11 +700,13 @@ impl App {
             )
         };
         unsafe {
+            if light_text { let _ = SetWindowTheme(hwnd, w!("DarkMode_Explorer"), None); }
             SendMessageW(hwnd, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
             SendMessageW(hwnd, EM_SETLIMITTEXT, WPARAM(MAX_NOTE_CHARS), LPARAM(0));
             let len = crlf.encode_utf16().count();
             SendMessageW(hwnd, EM_SETSEL, WPARAM(len), LPARAM(len as isize));
             let _ = SetWindowSubclass(hwnd, Some(note_edit_subclass), SUBCLASS_ID, 0);
+            fit_scroll_bar(hwnd);
             let (z, z_extra) = self.peek_edit_zorder();
             let _ = SetWindowPos(hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | z_extra);
             let _ = SetFocus(hwnd);
@@ -719,6 +747,7 @@ impl App {
         } else {
             None
         };
+        self.leave_edit(editor.hwnd, Some(group_id));
         drop(editor);
 
         if let Some(text) = new_text {

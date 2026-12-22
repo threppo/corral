@@ -3,7 +3,7 @@
 **A desktop icon organizer for Windows, built as a personal project with AI coding agents.**
 
 **Status: alpha.** Corral runs daily on one Windows 11 PC, but expect rough edges, most of all in the
-newest features; see [Known issues](#known-issues). Download: [v0.4.0-alpha](https://github.com/threppo/corral/releases/tag/v0.4.0-alpha).
+newest features; see [Known issues](#known-issues). Download: [v0.4.1-alpha](https://github.com/threppo/corral/releases/tag/v0.4.1-alpha).
 
 ![Demo: a messy desktop sorted in one click, drawing a Corral and dragging icons in, Round-up filing a new photo, browsing a Folder Gate, folding, Clear view](assets/screenshots/corral-demo.gif)
 
@@ -38,10 +38,11 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
 - **Live search & Find Anything**: press `Ctrl+F` (or choose **Find…**) inside any Corral or Gate to
   filter it live in place. Press `Ctrl+Alt+F` anywhere on Windows — or start typing while Glance is
   open — to search across every Corral, Gate, Range, and loose desktop icon, then press `Enter` to
-  open or `Tab` to jump straight to it. Type `>` first to run a command instead, such as starting a
+  open or `Tab` to jump straight to it. Accents are optional: `zolta` finds `Żółta`. Type `>` first to run a command instead, such as starting a
   note, applying a Look preset or opening Settings.
 - **Quick Look**: select an item and press `Space` to preview it without opening it. Images, text
-  files and folders show their contents; other files show their details.
+  files and folders show their contents, a PDF its first page and a video a frame when Windows has a
+  picture of it; other files show their details.
 - **Notes**: a Corral for text and checklists. Tick tasks with a click, add one with **+ Add task**,
   and press `Enter` while editing a checklist to start the next. Create a note with **New Note
   Corral** in the desktop menu.
@@ -155,7 +156,7 @@ environment variable, and otherwise uses `cargo` from your `PATH`.
 
 ## Running
 
-Download `corral.exe` from the [v0.4.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.4.0-alpha)
+Download `corral.exe` from the [v0.4.1-alpha release](https://github.com/threppo/corral/releases/tag/v0.4.1-alpha)
 and run it. There is nothing to install.
 
 1. It opens in a preview window showing your own desktop items, and your real desktop stays as it
@@ -169,9 +170,10 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
-- Named Ranges and the redesigned Look presets are new in v0.4. Search, Gate filters, Undo, Quick Look,
-  Notes, pinned items and the Camouflage styles came in v0.3. All have automated tests but have not had
-  a full live test pass yet.
+- The features added in v0.3 and v0.4 were tried with real mouse and keyboard input on sample files for
+  v0.4.1. Not covered: the notification-area menu, the Range shortcut keys, switching Ranges on the real
+  desktop, a second monitor with these features, and 250 % display scaling.
+- The arrow keys move the selection in List and Details view, but not in icon view.
 - With a live wallpaper, the glass and frosted looks blur the still picture Windows reports, not the
   moving one.
 - A look saved before v0.4 stays as it was. Apply the Look preset again to get the new version.

@@ -452,6 +452,8 @@ fn build_preview(
         }
         FileKind::Other => {}
     }
+    // PDF, video, Office and whatever else has a thumbnail in File Explorer.
+    let picture = if is_link { None } else { crate::shell::thumbnail_for(parsing_name, (max_img_w, max_img_h)) };
 
     let mut parts = Vec::new();
     if is_link {
@@ -464,12 +466,11 @@ fn build_preview(
     if let Some(sz) = size_part {
         parts.push(sz);
     }
-    (
-        PreviewContent::Meta {
-            note: parsing_name.to_string(),
-        },
-        parts.join(" · "),
-    )
+    let content = match picture {
+        Some(p) => PreviewContent::Image { bgra_premultiplied: p.bgra_premultiplied, width: p.width, height: p.height, orig_w: p.width, orig_h: p.height },
+        None => PreviewContent::Meta { note: parsing_name.to_string() },
+    };
+    (content, parts.join(" · "))
 }
 
 fn center_on_monitor(work: Rect, size: (i32, i32)) -> (i32, i32) {
@@ -513,6 +514,17 @@ impl App {
                 let _ = SetForegroundWindow(ql.prev_foreground);
             }
         }
+    }
+
+    /// The icon of a Gate item came after the card was opened.
+    pub(super) fn refresh_quick_look_icon(&mut self) {
+        let Some(ql) = self.quick_look.as_ref().filter(|ql| ql.icon.is_none()) else { return };
+        let icon = self.items.iter()
+            .find(|i| i.gate == ql.gate && i.shell.parsing_name.eq_ignore_ascii_case(&ql.parsing_name))
+            .and_then(|i| self.card_icon(i));
+        if icon.is_none() { return; }
+        if let Some(ql) = self.quick_look.as_mut() { ql.icon = icon; }
+        self.render_quick_look();
     }
 
     pub(super) fn apply_quick_look_ready(&mut self) {
@@ -570,7 +582,7 @@ impl App {
                 i.shell.display_name.clone(),
                 i.shell.is_folder,
                 i.shell.is_link,
-                i.icon.clone(),
+                self.card_icon(i),
             ))
         else {
             return;

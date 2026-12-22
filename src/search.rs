@@ -1,8 +1,54 @@
 //! Pure text matching and ranking shared by in-Corral/Gate search and global Find Anything.
 //!
-//! Matching is case-insensitive Unicode lowercase without diacritic stripping (consistent with
-//! `type_ahead.rs` for Polish and other non-ASCII names). Multi-word queries require every
-//! whitespace-separated token to match either the display name or the file name.
+//! Matching ignores case. A word typed without accents also finds names that have them ("zolta" finds
+//! "Żółta"); a word typed with an accent only finds names with that accent. `type_ahead.rs` does the same.
+//! Multi-word queries require every whitespace-separated token to match either the display name or the file name.
+
+/// Lowercase without accents, for the Latin letters of European languages. Other characters stay as they are.
+pub fn plain(text: &str) -> String {
+    if text.is_ascii() { return text.to_ascii_lowercase(); }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        out.push(match c {
+            'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+            'ď' | 'đ' => 'd',
+            'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+            'ĥ' | 'ħ' => 'h',
+            'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => 'i',
+            'ĵ' => 'j',
+            'ķ' => 'k',
+            'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => 'l',
+            'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+            'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => 'o',
+            'ŕ' | 'ŗ' | 'ř' => 'r',
+            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's',
+            'ţ' | 'ť' | 'ŧ' | 'ț' => 't',
+            'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
+            'ŵ' => 'w',
+            'ý' | 'ÿ' | 'ŷ' => 'y',
+            'ź' | 'ż' | 'ž' => 'z',
+            // a separate accent mark, as file names from a Mac have them
+            '\u{300}'..='\u{36f}' => continue,
+            other => other,
+        });
+    }
+    out
+}
+
+/// A name to search in: as written and without accents, both in lowercase.
+struct Name { exact: String, plain: Option<String> }
+
+impl Name {
+    fn new(text: &str) -> Self {
+        Self { exact: text.to_lowercase(), plain: (!text.is_ascii()).then(|| plain(text)) }
+    }
+    /// The form to compare with `query`, which is in lowercase: a query with an accent asks for that accent.
+    fn for_query(&self, query: &str) -> &str {
+        self.plain.as_deref().filter(|_| query.is_ascii()).unwrap_or(&self.exact)
+    }
+}
 
 /// A searchable entry across Corrals, Folder Gates, and loose desktop items.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,13 +93,9 @@ pub fn score_item(
     if trimmed.is_empty() {
         return Some(0);
     }
-    let display = display_name.to_lowercase();
-    let file_name = parsing_name
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(parsing_name)
-        .to_lowercase();
-    let loc = location.map(str::to_lowercase);
+    let display = Name::new(display_name);
+    let file_name = Name::new(parsing_name.rsplit(['\\', '/']).next().unwrap_or(parsing_name));
+    let loc = location.map(Name::new);
 
     let tokens: Vec<String> = trimmed.split_whitespace().map(str::to_lowercase).collect();
     if tokens.is_empty() {
@@ -62,17 +104,18 @@ pub fn score_item(
 
     let mut total: u32 = 0;
     for token in &tokens {
-        let best = score_token(&display, token)
+        let best = score_token(display.for_query(token), token)
             .map(|s| s + 40)
             .into_iter()
-            .chain(score_token(&file_name, token).map(|s| s + 20))
-            .chain(loc.as_deref().and_then(|l| score_token(l, token)))
+            .chain(score_token(file_name.for_query(token), token).map(|s| s + 20))
+            .chain(loc.as_ref().and_then(|l| score_token(l.for_query(token), token)))
             .max()?;
         total = total.saturating_add(best);
     }
 
     // Whole-query bonuses reward exact and prefix display-name matches above multi-token scatters.
     let full = trimmed.to_lowercase();
+    let display = display.for_query(&full);
     if display == full {
         total = total.saturating_add(400);
     } else if display.starts_with(&full) {
@@ -174,9 +217,13 @@ mod tests {
     }
 
     #[test]
-    fn unicode_polish_case_folding_works_without_stripping_diacritics() {
+    fn words_without_accents_find_accented_names_but_not_the_other_way() {
         assert!(matches_item("łódź", "Łódź Plan", r"C:\Desktop\Łódź Plan.txt"));
-        assert!(!matches_item("lodz", "Łódź Plan", r"C:\Desktop\Łódź Plan.txt"));
+        assert!(matches_item("lodz", "Łódź Plan", r"C:\Desktop\Łódź Plan.txt"));
+        assert!(matches_item("ZOLTA not", "Żółta notatka", r"C:\Desktop\Żółta notatka.md"));
+        assert!(!matches_item("łódź", "Lodz Plan", r"C:\Desktop\Lodz Plan.txt"));
+        assert_eq!(plain("ZAŻÓŁĆ GĘŚLĄ JAŹŃ"), "zazolc gesla jazn");
+        assert_eq!(plain("Cafe\u{301} 東京"), "cafe 東京");
         assert!(matches_item("", "Anything", r"C:\Desktop\Anything.txt"));
     }
 
