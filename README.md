@@ -3,7 +3,7 @@
 **A desktop icon organizer for Windows, built as a personal project with AI coding agents.**
 
 **Status: alpha.** Corral runs daily on one Windows 11 PC, but expect rough edges, most of all in the
-newest features; see [Known issues](#known-issues). Download: [v0.4.1-alpha](https://github.com/threppo/corral/releases/tag/v0.4.1-alpha).
+newest features; see [Known issues](#known-issues). Download: [v0.5.0-alpha](https://github.com/threppo/corral/releases/tag/v0.5.0-alpha).
 
 ![Demo: a messy desktop sorted in one click, drawing a Corral and dragging icons in, Round-up filing a new photo, browsing a Folder Gate, folding, Clear view](assets/screenshots/corral-demo.gif)
 
@@ -156,7 +156,7 @@ environment variable, and otherwise uses `cargo` from your `PATH`.
 
 ## Running
 
-Download `corral.exe` from the [v0.4.1-alpha release](https://github.com/threppo/corral/releases/tag/v0.4.1-alpha)
+Download `corral.exe` from the [v0.5.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.5.0-alpha)
 and run it. There is nothing to install.
 
 1. It opens in a preview window showing your own desktop items, and your real desktop stays as it
@@ -170,9 +170,9 @@ From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
 ## Known issues
 
-- Newer than the v0.4.1 download, in the source only: arrow keys in icon view, checkboxes while editing a
-  Note, Look presets as pictures, **New Range...** in the menu, a free spot for a Corral moved to another
-  Range, and the shorter menu. They were tried on sample files, mostly without a real mouse and keyboard.
+- New in v0.5 and tried on sample files, mostly without a real mouse and keyboard: arrow keys in icon view,
+  checkboxes while editing a Note, Look presets as pictures, **New Range...** in the menu, a free spot for a
+  Corral moved to another Range, and the shorter menu.
 - The features added in v0.3 and v0.4 were tried with real mouse and keyboard input on sample files for
   v0.4.1. Not covered: the notification-area menu, the Range shortcut keys, switching Ranges on the real
   desktop, a second monitor with these features, and 250 % display scaling.
