@@ -80,7 +80,7 @@ pub(crate) fn collect_first_run_with(item: &ShellItem, reader: &dyn FactReader) 
 pub fn desktop_facts() -> Result<Vec<ItemFacts>, String> {
     ensure_com();
     let items = crate::shell::enumerate_desktop()
-        .map_err(|_| "The desktop icons could not be read.".to_string())?;
+        .map_err(|_| crate::lang::tr("The desktop icons could not be read.").to_string())?;
     Ok(items.iter().map(facts_for).collect())
 }
 

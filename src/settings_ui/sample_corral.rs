@@ -14,6 +14,7 @@ struct StyleKey {
     label: u32,
     shade: u32,
     square: bool,
+    shadow: bool,
     outline: bool,
     finish: crate::finish::Finish,
     opacity: u8,
@@ -294,6 +295,7 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
         label: settings.label_mode,
         shade: settings.darken_titlebars,
         square: settings.square_edges,
+        shadow: settings.shadow,
         outline: settings.outline,
         finish: settings.finish(),
         opacity: settings.desktop_blend_icon_opacity,
@@ -337,13 +339,13 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
     } else { model.color };
     // Item labels read the body alone (corral-painting-spec 4.4); the title text is decided by the painter.
     let text_color = if model.text_auto {
-        let text = camouflage::auto_text_color(camouflage::composite_backdrop(color_rgb(rendered_color), mean, 255 - alpha));
+        let text = camouflage::auto_text_color(camouflage::composite_backdrop(color_rgb(rendered_color), settings.finish().behind(mean, p.blur != 0), 255 - alpha));
         camouflage::runtime::rgb_colorref([(text >> 16) as u8, (text >> 8) as u8, text as u8])
     } else { model.text_color };
     let label_alpha = if model.blend_icons {
         camouflage::label_alpha(blend_style, strength as f64 / 100.0)
     } else { 255 };
-    let title_text = "Downloads";
+    let title_text = crate::lang::tr("Downloads");
     let weight = group_paint::title_weight(None);
     let text_w = group_paint::measure_title(title_text, dpi, weight, false);
     // The room for the hover buttons is reserved, so the title sits where it does on the desktop.
@@ -366,7 +368,7 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
         reveal: 1.0,
         strip_hover: 0.0,
         text: if model.text_auto { group_paint::TextMode::Auto } else { group_paint::TextMode::Custom(group_paint::colorref_rgb(model.text_color)) },
-        backdrop_mean: camouflage::mean_color(&camouflage::sample_rect(sampled, [0, 0, w as i32, h as i32], 32)),
+        backdrop_mean: settings.finish().behind(mean, p.blur != 0),
         title: title_text,
         weight,
         italic: false,
@@ -392,7 +394,7 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
             ctx.clear(Rgba::TRANSPARENT);
             group_paint::paint_fills(&mut group_paint::CtxSink(ctx), &paint)
         })?;
-        let shapes = group_paint::finish_shapes(&paint);
+        let shape = group_paint::finish_shape(&paint);
         if p.blur != 0 && paint.high_contrast.is_none() {
             tint::composite_backdrop_from(
                 p.body.pixels_mut(),
@@ -401,14 +403,14 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
                 h as usize,
                 (0, 0),
                 255,
-                settings.finish().lens(&shapes, dpi, paint.text_rgb()).as_ref(),
+                settings.finish().lens(shape, dpi, paint.text_rgb()).as_ref(),
                 sampled,
             );
         }
         if paint.high_contrast.is_none() {
             let samples = camouflage::sample_rect(sampled, [0, 0, w as i32, h as i32], 32);
             settings.finish().paint_light(p.body.pixels_mut(), p.mask.pixels(), w as usize, h as usize, &crate::finish::Light {
-                shapes: &shapes, dpi, fade: 255, accents: crate::finish::accents(&camouflage::coarse_grid_4x4(&samples)), ink: paint.text_rgb(),
+                shape, dpi, fade: 255, accents: crate::finish::accents(&camouflage::coarse_grid_4x4(&samples)), ink: paint.text_rgb(),
             });
         }
     }
@@ -464,7 +466,7 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
                         weight: 400,
                         color: rgba(if model.text_auto { text_color } else { 0x00ff_ffff }, label_alpha),
                         align: Align::Center,
-                        shadow: Some((Rgba::new(0, 0, 0, ((153u32 * label_alpha as u32 + 127) / 255) as u8), scf(1.0, dpi), scf(1.0, dpi))),
+                        shadow: Some(Rgba::new(0, 0, 0, ((153u32 * label_alpha as u32 + 127) / 255) as u8)),
                     },
                 )?;
             }
@@ -484,9 +486,24 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
         apply_pixels(&palette, strength, p.icons.pixels_mut());
     }
     profile.mark("icon-effects");
-    // Wallpaper outside the sample never changes. Source-over only the group bounds,
+    // Around the sample only its shadow changes. Source-over only the group bounds,
     // using the same premultiplied BGRA rule as the engine's snapshot composition.
+    let cast = crate::soft_shadow::Cast { width: w as i32, height: h as i32, radius, dpi,
+        strength: if settings.shadow && high_contrast.is_none() { crate::soft_shadow::strength(settings.finish(), alpha, p.blur != 0) } else { 0 } };
+    let (margin, (shadow_w, shadow_h)) = (cast.margin(), cast.size());
+    let mut shadow = vec![0u8; (shadow_w * shadow_h * 4) as usize];
+    cast.paint(&mut shadow);
     let output = p.output.pixels_mut();
+    for sy in 0..shadow_h {
+        for sx in 0..shadow_w {
+            let (tx, ty) = (x as i32 - margin + sx, y as i32 - margin + sy);
+            if tx < 0 || ty < 0 || tx >= p.width as i32 || ty >= p.height as i32 { continue }
+            let to = (ty as usize * p.width as usize + tx as usize) * 4;
+            let keep = 255 - shadow[((sy * shadow_w + sx) * 4 + 3) as usize] as u32;
+            let mask = p.outer_mask[to + 3] as u32;
+            for c in 0..3 { output[to + c] = ((p.sharp.bgra[to + c] as u32 * keep * mask + 32512) / 65025) as u8; }
+        }
+    }
     let layers = [
         p.body.pixels(),
         p.icons.pixels(),
@@ -497,12 +514,9 @@ fn paint(p: &mut Prepared, settings: &Settings, model: &Effective) -> Result<()>
         for gx in 0..w as usize {
             let from = (gy * w as usize + gx) * 4;
             let to = (((y as usize + gy) * p.width as usize) + x as usize + gx) * 4;
-            let mut pixel = [
-                p.sharp.bgra[to],
-                p.sharp.bgra[to + 1],
-                p.sharp.bgra[to + 2],
-                255,
-            ];
+            // The shadow fills the rounded corners.
+            let keep = 255 - shadow[((gy + margin as usize) * shadow_w as usize + gx + margin as usize) * 4 + 3] as u32;
+            let mut pixel = [0, 1, 2, 3].map(|c| if c == 3 { 255 } else { ((p.sharp.bgra[to + c] as u32 * keep + 127) / 255) as u8 });
             for layer in layers {
                 let inverse = 255 - layer[from + 3] as u32;
                 for c in 0..3 {
@@ -703,6 +717,7 @@ mod tests {
         };
         prepare(&mut cache, 678, 200, 96, 0).unwrap();
         let mut settings = Settings::default();
+        settings.shadow = false; // the comparison below knows nothing of it
         settings.outline = true;
         settings.color = cref_of(63, 111, 181);
         settings.transparency_factor = 900;
@@ -765,7 +780,7 @@ mod tests {
         let p = cache.prepared.as_mut().unwrap();
         paint(p, &base, &base_model).unwrap();
         let before = p.output.pixels().to_vec();
-        for change in 0..9 {
+        for change in 0..10 {
             let mut settings = base.clone();
             let mut model = base_model.clone();
             match change {
@@ -773,6 +788,7 @@ mod tests {
                 1 => model.see_through = 250,
                 2 => settings.square_edges = true,
                 3 => settings.outline = !settings.outline,
+                9 => settings.shadow = false,
                 4 => settings.label_mode = 0,
                 5 => {model.text_color = cref_of(240, 138, 128);model.text_auto = false;},
                 6 => settings.darken_titlebars = if base.darken_titlebars == 0 { 2 } else { 0 },

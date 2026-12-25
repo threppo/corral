@@ -64,10 +64,11 @@ impl App {
         }
     }
 
-    /// One of Corral's own desktop windows (surface, group, scrollbar).
+    /// One of Corral's own desktop windows (surface, shadow, group, scrollbar).
     pub(super) fn is_layer(&self, hwnd: HWND) -> bool {
         hwnd == self.surface_hwnd
             || self.groups.iter().any(|g| g.hwnd == hwnd)
+            || super::shadow::is_shadow(hwnd)
             || self.scrollbars.values().any(|b| b.hwnd() == hwnd)
     }
 
@@ -79,7 +80,7 @@ impl App {
     }
 
     /// Keep the desktop stack directly above the desktop host, below every other window:
-    /// Progman < surface < groups < first foreign window.
+    /// Progman < surface < shadows < groups < first foreign window.
     pub(super) fn restack(&mut self) {
         self.restack_for("call");
     }
@@ -98,6 +99,7 @@ impl App {
         let Some(base) = self.host.map(|h| h.progman) else { return Restack::Skipped };
         super::zguard::set_active(true); // the stack exists and is ordered from here on
         let mut order = vec![self.surface_hwnd];
+        order.extend(self.groups.iter().filter_map(|g| super::shadow::of(g.hwnd)));
         order.extend(self.groups.iter().map(|g| g.hwnd));
         let mut run: Vec<isize> = Vec::new(); // our managed layers directly above Progman, lowest first
         let mut above = unsafe { GetWindow(base, GW_HWNDPREV) }.unwrap_or_default();
@@ -147,12 +149,7 @@ impl App {
         if let Some(mut old) = self.watchdog.take() {
             let _ = old.kill(); // its list view handle belongs to the dead Explorer
         }
-        let args = watchdog::Args {
-            parent_pid: std::process::id(),
-            listview: host.listview.0 as usize,
-            explorer_pid: host.explorer_pid,
-            was_visible: host.listview_was_visible,
-        };
+        let args = watchdog::Args::new(host.listview.0 as usize, host.explorer_pid, host.listview_was_visible);
         match watchdog::spawn(&args) {
             Ok(child) => self.watchdog = Some(child),
             Err(e) => {

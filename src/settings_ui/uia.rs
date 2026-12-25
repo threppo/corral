@@ -3,6 +3,7 @@
 //! Layout preparation uses the painter's helpers; `build_elements` is the pure tree builder.
 //! Patterns post identities, never coordinates/pointers, and the UI thread revalidates them.
 #![allow(non_upper_case_globals, non_snake_case)] // Windows SDK/COM names.
+use crate::lang::tr;
 use super::*;
 use std::{
     cell::{Cell, RefCell},
@@ -119,7 +120,7 @@ fn control_type(kind: RowKind) -> UIA_CONTROLTYPE_ID {
         RowKind::CheckRow | RowKind::Toggle | RowKind::Status => {
             UIA_CheckBoxControlTypeId
         }
-        RowKind::RadioRow | RowKind::Segmented | RowKind::TabStyleTile | RowKind::PresetTile => {
+        RowKind::RadioRow | RowKind::Segmented | RowKind::TabStyleTile | RowKind::PresetTile | RowKind::PictureTile => {
             UIA_RadioButtonControlTypeId
         }
         RowKind::Dropdown => UIA_ComboBoxControlTypeId,
@@ -233,19 +234,6 @@ fn pattern_for(hit: Hit, row: &Row, settings: &Settings) -> Pattern {
     }
 }
 
-// Segment identity comes from the row even when input hit testing is gated off.
-fn segment_hit(row: &Row, value: i64) -> Hit {
-    if row.bind == Some(Field::SwipeAnimate) {
-        Hit::AnimationMode(value)
-    } else if row.secondary_bind.is_some() {
-        Hit::FoldMode(value)
-    } else if let Some(field) = row.bind {
-        Hit::Radio(field, value)
-    } else {
-        Hit::Nothing
-    }
-}
-
 /// Layout only: never enter render_settings_editor, draw_page, or any preview renderer.
 /// Both hit identities and keyboard focus use this same layout, rather than laying out
 /// the entire page again for every row (and again for every keyboard target).
@@ -267,7 +255,7 @@ fn measure_page(
         let (x, y, w, h) = nav_item_rect(i, dpi, height);
         let mut e = Measured::new(
             format!("Navigation.{p:?}"),
-            p.label(),
+            p.title(),
             RectF::new(x as f32, y as f32, (x + w) as f32, (y + h) as f32),
             Hit::Nav(*p),
             RowKind::Button,
@@ -286,8 +274,8 @@ fn measure_page(
             view.scroll,
         )?;
         let header = page_header(
-            "Round-up",
-            "Send new desktop icons to the right Corral automatically.",
+            crate::lang::tr("Round-up"),
+            crate::lang::tr("Send new desktop icons to the right Corral automatically."),
             dpi,
             width as f32,
             view.scroll,
@@ -295,7 +283,7 @@ fn measure_page(
         )?;
         out.push(Measured::new(
             format!("{:?}.title", view.page),
-            "Round-up",
+            crate::lang::tr("Round-up"),
             header.title_rect,
             Hit::Nothing,
             RowKind::Label,
@@ -306,7 +294,7 @@ fn measure_page(
             let (id, name, kind, pattern) = match a {
                 A::DefaultDest { .. } => (
                     "default-destination".into(),
-                    "When no rule matches".into(),
+                    crate::lang::tr("When no rule matches").into(),
                     RowKind::Dropdown,
                     Pattern::Expand(false),
                 ),
@@ -344,19 +332,19 @@ fn measure_page(
                 }
                 A::KeepApplied => (
                     "keep-applied".into(),
-                    "Keep Round-up active".into(),
+                    crate::lang::tr("Keep Round-up active").into(),
                     RowKind::Toggle,
                     Pattern::Toggle(settings.always_apply_rules),
                 ),
                 A::ApplyNow => (
                     "apply-now".into(),
-                    "Run now".into(),
+                    crate::lang::tr("Run now").into(),
                     RowKind::Button,
                     Pattern::Invoke,
                 ),
                 A::AddRule { .. } => (
                     "add-rule".into(),
-                    "+  Add a rule…".into(),
+                    crate::lang::tr("+  Add a rule…").into(),
                     RowKind::Button,
                     Pattern::Invoke,
                 ),
@@ -371,7 +359,7 @@ fn measure_page(
                             review.position,
                             if rewrite { "rewrite" } else { "dismiss" }
                         ),
-                        if rewrite { "Rewrite…" } else { "Dismiss" }.into(),
+                        if rewrite { crate::lang::tr("Rewrite…") } else { crate::lang::tr("Dismiss") }.into(),
                         RowKind::Button,
                         Pattern::Invoke,
                     )
@@ -392,7 +380,7 @@ fn measure_page(
             e.pattern = pattern;
             if matches!(a, rules_page::Action::DefaultDest { .. }) {
                 e.value = Some(rules_page::default_dest_text(settings, groups));
-                e.help = "Where a new icon goes when no rule below applies.".into();
+                e.help = crate::lang::tr("Where a new icon goes when no rule applies.").into();
             }
             if matches!(a, rules_page::Action::RuleDest { .. }) {
                 e.value = Some(e.name.clone());
@@ -449,7 +437,7 @@ fn measure_page(
                 if dropdown {
                     look_pages::scope()
                         .title
-                        .unwrap_or_else(|| "All Corrals".into())
+                        .unwrap_or_else(|| crate::lang::tr("All Corrals").into())
                 } else {
                     look_pages::reset_label()
                 },
@@ -462,7 +450,7 @@ fn measure_page(
                 },
             );
             e.help = if dropdown {
-                "Apply changes to".into()
+                crate::lang::tr("Apply changes to").into()
             } else {
                 String::new()
             };
@@ -481,7 +469,7 @@ fn measure_page(
         if !sec.header.is_empty() {
             out.push(Measured::new(
                 format!("{:?}.section.{}", view.page, sec.header),
-                sec.header,
+                tr(sec.header),
                 sec.header_rect,
                 Hit::Nothing,
                 RowKind::Label,
@@ -491,7 +479,7 @@ fn measure_page(
             let id = row_id(view.page, &row.row);
             let full = RectF::new(row.x, row.y, row.x + row.w, row.y + row.h);
             let corral_off = row.row.kind == RowKind::Status && !settings.is_on(Field::EnableCorral);
-            let row_name = if corral_off { "Corral is off".into() } else { row.row.text.to_string() };
+            let row_name = if corral_off { crate::lang::tr("Corral is off").into() } else { tr(row.row.text).to_string() };
             let mut label = Measured::new(
                 format!("{id}.label"),
                 row_name.clone(),
@@ -499,7 +487,7 @@ fn measure_page(
                 Hit::Nothing,
                 RowKind::Label,
             );
-            label.help = if corral_off { super::content::CORRAL_OFF_DESC.to_string() } else { row.row.description().unwrap_or_default() };
+            label.help = if corral_off { tr(super::content::CORRAL_OFF_DESC).to_string() } else { row.row.description().unwrap_or_default() };
             if !label.name.is_empty() {
                 out.push(label);
             }
@@ -507,8 +495,8 @@ fn measure_page(
                 let tiles = backups::with_view(|v| v.tiles.clone());
                 for (index, tile) in tiles.iter().enumerate() {
                     for (part, name, hit) in [
-                        (0, "Restore", Hit::BackupRestore(index)),
-                        (1, "More", Hit::BackupMore(index)),
+                        (0, crate::lang::tr("Restore"), Hit::BackupRestore(index)),
+                        (1, crate::lang::tr("More"), Hit::BackupMore(index)),
                     ] {
                         let rect = backups::action_rect(
                             index,
@@ -546,7 +534,7 @@ fn measure_page(
                         r.left + w * (i + 1) as f32,
                         r.bottom,
                     );
-                    let hit = segment_hit(&row.row, *value);
+                    let hit = super::desktop_pages::choice_hit(&row.row, *value);
                     parts.push((hit, r));
                 }
             }
@@ -573,6 +561,7 @@ fn measure_page(
                     match (kind, row.row.bind) {
                         (RowKind::Toggle | RowKind::CheckRow, Some(f)) => Hit::Toggle(f),
                         (RowKind::RadioRow, Some(f)) => Hit::Radio(f, row.row.value),
+                        (RowKind::PictureTile, _) => super::desktop_pages::choice_hit(&row.row, row.row.value),
                         (RowKind::Stepper, _) => Hit::Spacing,
                         (RowKind::Dropdown, Some(f)) => Hit::Combo {
                             field: f,
@@ -602,26 +591,26 @@ fn measure_page(
             for (i, (hit, rect)) in parts.into_iter().enumerate() {
                 let name = match hit {
                     Hit::LookAction(look_pages::Action::Color { choice, .. }) => match choice {
-                        look_pages::ColorChoice::Auto => "Auto".into(),
+                        look_pages::ColorChoice::Auto => crate::lang::tr("Auto").into(),
                         look_pages::ColorChoice::Preset(n) => {
-                            format!("{} preset {}", row.row.text, n + 1)
+                            format!("{} {}", tr(row.row.text), n + 1)
                         }
-                        look_pages::ColorChoice::Custom => "Custom…".into(),
-                        look_pages::ColorChoice::Eyedropper => "Pick from screen".into(),
+                        look_pages::ColorChoice::Custom => crate::lang::tr("Custom…").into(),
+                        look_pages::ColorChoice::Eyedropper => crate::lang::tr("Pick from screen").into(),
                     },
                     _ if row.row.control_kind() == RowKind::Segmented => row
                         .row
                         .choices
                         .get(i)
-                        .map(|x| x.0)
-                        .unwrap_or(row.row.text)
+                        .map(|x| tr(x.0))
+                        .unwrap_or(tr(row.row.text))
                         .into(),
-                    _ if row.row.text == super::ranges::NEW => "Add a Range".into(),
-                    _ if super::ranges::number_of(row.row.text).is_some() => format!("Edit {}", row.row.text),
+                    _ if row.row.text == super::ranges::NEW => crate::lang::tr("Add a Range").into(),
+                    _ if super::ranges::number_of(row.row.text).is_some() => crate::trf!("Edit {}", tr(row.row.text)),
                     _ => row
                         .row
                         .button_text
-                        .map(str::to_owned)
+                        .map(|t| tr(t).to_owned())
                         .unwrap_or_else(|| row_name.clone()),
                 };
                 let mut e = Measured::new(
@@ -1332,7 +1321,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
         self.read(|s| {
             if self.id == ROOT {
                 return Ok(match id {
-                    UIA_NamePropertyId => "Corral Settings".into(),
+                    UIA_NamePropertyId => crate::lang::tr("Corral Settings").into(),
                     UIA_AutomationIdPropertyId => ROOT.into(),
                     UIA_ControlTypePropertyId => UIA_WindowControlTypeId.0.into(),
                     UIA_IsEnabledPropertyId => true.into(),
@@ -2270,7 +2259,8 @@ mod tests {
             (RowKind::Button, UIA_ButtonControlTypeId),
             (RowKind::ButtonRow, UIA_ButtonControlTypeId),
             (RowKind::Status, UIA_CheckBoxControlTypeId),
-            (RowKind::NumberedStep, UIA_TextControlTypeId),
+            (RowKind::Scene, UIA_TextControlTypeId),
+            (RowKind::PictureTile, UIA_RadioButtonControlTypeId),
             (RowKind::ExploreTile, UIA_ButtonControlTypeId),
             (RowKind::TabStyleTile, UIA_RadioButtonControlTypeId),
             (RowKind::PresetTile, UIA_RadioButtonControlTypeId),

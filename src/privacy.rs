@@ -50,7 +50,7 @@ pub fn draw_icon(ctx: &Ctx, folder: bool, icon: RectF, text: &TextStyle) -> wind
     let inset = size * 0.06;
     let tile = RectF::new(icon.left + inset, icon.top + inset, icon.right - inset, icon.bottom - inset);
     let radius = size * 0.18;
-    if let Some((shadow, ..)) = text.shadow { ctx.fill_rounded_rect(tile, radius, faded(shadow, 0.35))?; }
+    if let Some(shadow) = text.shadow { ctx.fill_rounded_rect(tile, radius, faded(shadow, 0.35))?; }
     ctx.fill_rounded_rect(tile, radius, faded(text.color, 0.16))?;
     ctx.stroke_rounded_rect(tile, radius, 1.0, faded(text.color, 0.30))?;
     let glyph = TextStyle {

@@ -23,12 +23,12 @@ pub enum FilterKind {
 impl FilterKind {
     pub fn label(self) -> &'static str {
         match self {
-            FilterKind::Folders => "Folders",
-            FilterKind::Documents => "Documents",
-            FilterKind::Images => "Images",
-            FilterKind::Media => "Audio & video",
-            FilterKind::Archives => "Archives",
-            FilterKind::Programs => "Programs & installers",
+            FilterKind::Folders => crate::lang::tr("Folders"),
+            FilterKind::Documents => crate::lang::tr("Documents"),
+            FilterKind::Images => crate::lang::tr("Images"),
+            FilterKind::Media => crate::lang::tr("Audio & video"),
+            FilterKind::Archives => crate::lang::tr("Archives"),
+            FilterKind::Programs => crate::lang::tr("Programs & installers"),
         }
     }
 
@@ -124,10 +124,10 @@ impl GateFilter {
         }
         if let Some(days) = self.recent_days.filter(|d| *d > 0) {
             parts.push(match days {
-                1 => "Last 24 hours".into(),
-                7 => "Last 7 days".into(),
-                30 => "Last 30 days".into(),
-                n => format!("Last {n} days"),
+                1 => crate::lang::tr("Last 24 hours").into(),
+                7 => crate::lang::tr("Last 7 days").into(),
+                30 => crate::lang::tr("Last 30 days").into(),
+                n => crate::trf!("Last {} days", n),
             });
         }
         parts.join(" · ")

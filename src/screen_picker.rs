@@ -302,7 +302,7 @@ pub fn pick_with_preview(owner: HWND, mut preview: impl FnMut(u32)) -> Option<u3
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             class,
-            w!("Pick a colour — Esc to cancel"),
+            &crate::lang::w("Pick a colour — Esc to cancel"),
             WS_POPUP,
             bounds.x,
             bounds.y,

@@ -6,6 +6,7 @@ use crate::settings::Settings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
     RoundCorners,
+    Shadow,
     Blur,
     Outline,
     Darken(u32),
@@ -32,6 +33,7 @@ pub fn apply(s: &mut Settings, cmd: Cmd) -> Option<Notice> {
             i64::from(!s.background_blur_enabled),
         ),
         Cmd::Outline => s.outline = !s.outline,
+        Cmd::Shadow => s.shadow = !s.shadow,
         Cmd::Darken(n) => s.darken_titlebars = n.min(2),
         Cmd::ButtonsOnHover => {
             s.use_titlebar_controls = !s.use_titlebar_controls;
@@ -65,6 +67,7 @@ mod tests {
         let before = s.clone();
         for cmd in [
             Cmd::RoundCorners,
+            Cmd::Shadow,
             Cmd::Blur,
             Cmd::Outline,
             Cmd::TitleBelowNearTop,

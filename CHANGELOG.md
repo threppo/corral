@@ -4,14 +4,31 @@ Newest first. Every version is an alpha; downloads and full notes are on the
 [releases page](https://github.com/threppo/corral/releases).
 
 **In short:** since v0.2.0 Corral got search, previews, notes, undo, redesigned looks, named Ranges that can follow a game,
-sections, a privacy mode, and its own updates and removal.
+sections, a privacy mode, its own updates and removal, and Polish.
 
-## Not released yet
+## v0.8.0-alpha (2026-12-25)
 
+New:
+
+- **Better-looking Corrals:** one calm pane with a soft shadow, rounded selection, smoother animations and text that stays
+  readable on any wallpaper. All six Look presets are redrawn.
+- **Glass that moves:** with Wallpaper Engine, Adaptive Glass follows the moving wallpaper. It only looks while it shows.
+- **Polish:** Corral follows the language of Windows. Change it in **Settings > Welcome > Language**. There is a
+  [Polish guide](README.pl.md) too.
+- **Settings that show:** small moving pictures and choices as pictures instead of long texts, and crisp color circles.
+- **Back after a crash:** Corral starts itself again within a second or two. If it keeps crashing, it stops and gives the icons
+  back to Windows.
+- **Copy text** in **Report a problem**, for people without a GitHub account.
 - **Portable:** with a folder named `corral-data` beside `corral.exe`, Corral keeps everything in that folder and installs
   nothing.
 - **Install without questions:** `corral.exe --install` installs or updates Corral and adds it to the Start menu.
   `corral.exe --uninstall --quiet` removes it and keeps your Corrals and settings.
+
+Better:
+
+- `Ctrl+A` selects the Corral or Gate you are in, not everything on the desktop. A second `Ctrl+A` takes the rest of the
+  desktop, but never files inside a Gate.
+- A new note finds a free spot instead of covering another Corral.
 - Turning off **Start with Windows** in one copy of Corral no longer turns it off for another.
 
 ## v0.7.0-alpha (2026-12-22)

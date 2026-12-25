@@ -113,9 +113,9 @@ fn technical_exception(path: &str, text: &str, line: &str) -> bool {
 fn approved_redesign_copy(path: &str, text: &str) -> bool {
     matches!((path, text),
         ("settings_ui/content.rs", "Organize icons across separate desktop pages." | "Organize icons and Corrals across separate desktop pages and slide between them. Not related to Windows virtual desktops.") |
-        ("settings_ui/rules_page.rs", "Your rules" | "Where a new icon goes if none of the rules below applies." | "rules point") |
+        ("settings_ui/rules_page.rs", "Your rules" | "{} rules point to a Corral that no longer exists. They wait until the Corral is back or you choose another one.") |
         // round-up-spec 4 and 5: the live match line and the editor's note on date conditions.
-        ("round_up/plan.rs", "{missing} rules point to a Corral that no longer exists." | "are taken by rules above.") |
+        ("round_up/plan.rs", "{} rules point to a Corral that no longer exists." | " {} are taken by rules above.") |
         ("settings_ui/rules_dialog.rs", "Date rules are checked only when Round-up runs, not on a timer.") |
         ("settings_ui/rules_dialog.rs", "Rules higher in the list win when several match the same icon." | "No enabled rules"))
 }

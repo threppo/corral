@@ -46,7 +46,7 @@ fn facts(layout: &Path) -> Vec<String> {
     let displays: Vec<_> = crate::desktop::monitors().iter()
         .map(|m| format!("{} x {} at {} %", m.bounds.width(), m.bounds.height(), m.dpi * 100 / 96)).collect();
     let mut facts = vec![
-        crate::home::version().replace("Version", "Corral"),
+        if crate::home::is_portable() { concat!("Corral ", env!("CARGO_PKG_VERSION"), ", portable") } else { concat!("Corral ", env!("CARGO_PKG_VERSION")) }.to_string(),
         format!("Windows {}, build {build}", if build >= 22000 { 11 } else { 10 }),
         format!("Displays: {}", displays.join(", ")),
         counted(model::load_with_backup(layout).ok().as_ref()),
@@ -62,8 +62,17 @@ fn facts(layout: &Path) -> Vec<String> {
     facts
 }
 
+fn listed(facts: &[String]) -> String {
+    facts.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n")
+}
+
+/// For somebody without a GitHub account, to send in a message.
+fn message(facts: &[String]) -> String {
+    format!("{}\r\n\r\n\r\n{}\r\n", crate::lang::tr("What happened:"), listed(facts).replace('\n', "\r\n"))
+}
+
 fn address(facts: &[String]) -> String {
-    let body = format!("**What happened**\n\n\n**What did you expect?**\n\n\n**Details**\n{}\n", facts.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n"));
+    let body = format!("**What happened**\n\n\n**What did you expect?**\n\n\n**Details**\n{}\n", listed(facts));
     let mut url = format!("{}/issues/new?body=", update::PROJECT);
     for byte in body.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) { url.push(byte as char) } else { url.push_str(&format!("%{byte:02X}")) }
@@ -73,18 +82,24 @@ fn address(facts: &[String]) -> String {
 
 fn question(facts: &[String]) -> dialog::DialogSpec {
     let mut spec = dialog::DialogSpec::new(
-        ROW,
-        "This opens GitHub in your browser with a new report that holds only the lines below. Write there what happened. Nobody else sees it until you post it.",
-        "Open GitHub",
+        crate::lang::tr(ROW),
+        crate::lang::tr("The report holds only the lines below. Post it on GitHub, or copy it into a message, and add what happened."),
+        crate::lang::tr("Open GitHub"),
     );
+    spec.left_action = Some(crate::lang::tr("Copy text").into());
     spec.rows = facts.iter().map(|f| dialog::DialogRow::new(dialog::RowKind::Item, f.clone())).collect();
     spec
 }
 
 pub fn run(owner: HWND, light: bool, layout: &Path) {
     let facts = facts(layout);
-    if dialog::show(owner, light, question(&facts)).action == dialog::Action::Primary {
-        crate::removal::browse(owner, &address(&facts));
+    match dialog::show(owner, light, question(&facts)).action {
+        dialog::Action::Primary => crate::removal::browse(owner, &address(&facts)),
+        dialog::Action::Left => {
+            crate::app::copy_text_to_clipboard(&message(&facts));
+            dialog::notice(owner, light, crate::lang::tr("Copied"), crate::lang::tr("Paste it into a message and add what happened."));
+        }
+        _ => {}
     }
 }
 

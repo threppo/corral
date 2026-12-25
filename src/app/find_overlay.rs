@@ -184,15 +184,15 @@ fn command_filter_text(query: &str) -> &str {
 fn format_relative_age(modified: u64, now: u64) -> String {
     let delta = now.saturating_sub(modified);
     if delta < 90 {
-        "Just now".to_string()
+        crate::lang::tr("Just now").to_string()
     } else if delta < 3600 {
-        format!("{}m ago", delta / 60)
+        crate::trf!("{}m ago", delta / 60)
     } else if delta < 86_400 {
-        format!("{}h ago", delta / 3600)
+        crate::trf!("{}h ago", delta / 3600)
     } else if delta < 86_400 * 30 {
-        format!("{}d ago", delta / 86_400)
+        crate::trf!("{}d ago", delta / 86_400)
     } else {
-        format!("{}mo ago", (delta / (86_400 * 30)).max(1))
+        crate::trf!("{}mo ago", (delta / (86_400 * 30)).max(1))
     }
 }
 
@@ -350,8 +350,8 @@ impl App {
                 }
                 GroupContent::Portal { .. } => {
                     let title = self.portal_title(group);
-                    let title = if title.is_empty() { "Gate" } else { title.as_str() };
-                    let location = format!("{title} · Gate{range_suffix}");
+                    let title = if title.is_empty() { crate::lang::tr("Gate") } else { title.as_str() };
+                    let location = crate::trf!("{} · Gate{}", title, range_suffix);
                     for item in self.items.iter().filter(|i| i.gate == Some(group.id)) {
                         out.push(Candidate {
                             display_name: item.shell.display_name.clone(),
@@ -365,7 +365,7 @@ impl App {
                     }
                 }
                 GroupContent::Notes { text } => {
-                    let title = if group.title.is_empty() { "Notes" } else { group.title.as_str() };
+                    let title = if group.title.is_empty() { crate::lang::tr("Notes") } else { group.title.as_str() };
                     let snippet = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
                     let display = if snippet.is_empty() {
                         title.to_string()
@@ -375,7 +375,7 @@ impl App {
                     out.push(Candidate {
                         display_name: display,
                         parsing_name: format!("::note:{}", group.id),
-                        location: format!("Note{range_suffix}"),
+                        location: format!("{}{range_suffix}", crate::lang::tr("Note")),
                         group_id: Some(group.id),
                         gate_id: None,
                         range,
@@ -391,7 +391,7 @@ impl App {
                 continue;
             }
             let range = if self.settings.swipe_enabled { self.layout.icon_page(&item.shell.parsing_name) } else { 0 };
-            let location = format!("Desktop{}", self.range_suffix(range));
+            let location = format!("{}{}", crate::lang::tr("Desktop"), self.range_suffix(range));
             out.push(Candidate {
                 display_name: item.shell.display_name.clone(),
                 parsing_name: item.shell.parsing_name.clone(),
@@ -408,15 +408,15 @@ impl App {
     fn collect_commands(&self) -> Vec<CommandEntry> {
         let mut cmds = vec![
             CommandEntry {
-                title: if self.qh.is_hidden() { "Show desktop (exit Clear view)".into() } else { "Clear view (hide desktop icons)".into() },
-                category: "View",
+                title: if self.qh.is_hidden() { crate::lang::tr("Show desktop (exit Clear view)").into() } else { crate::lang::tr("Clear view (hide desktop icons)").into() },
+                category: crate::lang::tr("View"),
                 glyph: "\u{ED1A}",
                 keywords: "clear view hide desktop toggle",
                 action: PaletteAction::ToggleClearView,
             },
             CommandEntry {
-                title: if self.settings.privacy_mode { "Turn Privacy mode off".into() } else { "Turn Privacy mode on (hide names and icons)".into() },
-                category: "View",
+                title: if self.settings.privacy_mode { crate::lang::tr("Turn Privacy mode off").into() } else { crate::lang::tr("Turn Privacy mode on (hide names and icons)").into() },
+                category: crate::lang::tr("View"),
                 glyph: "\u{E72E}",
                 keywords: "privacy hide names icons mask share screen presentation toggle",
                 action: PaletteAction::TogglePrivacy,
@@ -424,8 +424,8 @@ impl App {
         ];
         if self.settings.rollup_enabled {
             cmds.push(CommandEntry {
-                title: "Fold all Corrals".into(),
-                category: "Layout",
+                title: crate::lang::tr("Fold all Corrals").into(),
+                category: crate::lang::tr("Layout"),
                 glyph: "\u{E70E}",
                 keywords: "fold collapse minimize",
                 action: PaletteAction::FoldAll,
@@ -433,64 +433,64 @@ impl App {
         }
         cmds.extend([
             CommandEntry {
-                title: "Unfold all Corrals".into(),
-                category: "Layout",
+                title: crate::lang::tr("Unfold all Corrals").into(),
+                category: crate::lang::tr("Layout"),
                 glyph: "\u{E70D}",
                 keywords: "expand unroll open all",
                 action: PaletteAction::UnfoldAll,
             },
             CommandEntry {
-                title: if self.settings.desktop_blend_icons { "Turn Camouflage off".into() } else { "Turn Camouflage on".into() },
-                category: "Camouflage",
+                title: if self.settings.desktop_blend_icons { crate::lang::tr("Turn Camouflage off").into() } else { crate::lang::tr("Turn Camouflage on").into() },
+                category: crate::lang::tr("Camouflage"),
                 glyph: "\u{E790}",
                 keywords: "blend wallpaper icons toggle",
                 action: PaletteAction::ToggleCamouflage,
             },
             CommandEntry {
-                title: "Camouflage: Adaptive glass".into(),
-                category: "Camouflage",
+                title: crate::lang::tr("Camouflage: Adaptive glass").into(),
+                category: crate::lang::tr("Camouflage"),
                 glyph: "\u{E790}",
                 keywords: "style blend adaptive glass",
                 action: PaletteAction::SetCamouflageStyle(crate::camouflage::BlendStyle::AdaptiveGlass),
             },
             CommandEntry {
-                title: "Camouflage: Quiet fade".into(),
-                category: "Camouflage",
+                title: crate::lang::tr("Camouflage: Quiet fade").into(),
+                category: crate::lang::tr("Camouflage"),
                 glyph: "\u{E790}",
                 keywords: "style blend quiet fade minimal",
                 action: PaletteAction::SetCamouflageStyle(crate::camouflage::BlendStyle::QuietFade),
             },
             CommandEntry {
-                title: "Run Round-up now".into(),
-                category: "Organize",
+                title: crate::lang::tr("Run Round-up now").into(),
+                category: crate::lang::tr("Organize"),
                 glyph: "\u{E8CB}",
                 keywords: "sort auto organize apply",
                 action: PaletteAction::RunRoundUp,
             },
             CommandEntry {
-                title: "Save layout backup".into(),
-                category: "Backup",
+                title: crate::lang::tr("Save layout backup").into(),
+                category: crate::lang::tr("Backup"),
                 glyph: "\u{E74E}",
                 keywords: "backup save restore",
                 action: PaletteAction::SaveBackup,
             },
             CommandEntry {
-                title: "New Note Corral".into(),
-                category: "Create",
+                title: crate::lang::tr("New Note Corral").into(),
+                category: crate::lang::tr("Create"),
                 glyph: "\u{E70B}",
                 keywords: "sticky note checklist todo create",
                 action: PaletteAction::NewNoteCorral,
             },
             CommandEntry {
-                title: if self.settings.show_item_counts { "Hide titlebar item counts".into() } else { "Show titlebar item counts".into() },
-                category: "View",
+                title: if self.settings.show_item_counts { crate::lang::tr("Hide titlebar item counts").into() } else { crate::lang::tr("Show titlebar item counts").into() },
+                category: crate::lang::tr("View"),
                 glyph: "\u{E8FD}",
                 keywords: "count badge titlebar number items",
                 action: PaletteAction::ToggleItemCounts,
             },
             CommandEntry {
-                title: "Open Corral Settings".into(),
-                category: "App",
+                title: crate::lang::tr("Open Corral Settings").into(),
+                category: crate::lang::tr("App"),
                 glyph: "\u{E713}",
                 keywords: "preferences configure options",
                 action: PaletteAction::OpenSettings,
@@ -498,7 +498,7 @@ impl App {
         ]);
         if self.undo.can_undo() {
             cmds.push(CommandEntry {
-                title: "Undo last layout change".into(),
+                title: crate::lang::tr("Undo last layout change").into(),
                 category: "Ctrl+Z",
                 glyph: "\u{E7A7}",
                 keywords: "undo revert layout",
@@ -507,7 +507,7 @@ impl App {
         }
         if self.undo.can_redo() {
             cmds.push(CommandEntry {
-                title: "Redo layout change".into(),
+                title: crate::lang::tr("Redo layout change").into(),
                 category: "Ctrl+Y",
                 glyph: "\u{E7A6}",
                 keywords: "redo layout",
@@ -516,8 +516,8 @@ impl App {
         }
         for preset in crate::look_presets::LookPreset::ALL {
             cmds.push(CommandEntry {
-                title: format!("Look preset: {}", preset.label()),
-                category: "Preset",
+                title: crate::trf!("Look preset: {}", preset.label()),
+                category: crate::lang::tr("Preset"),
                 glyph: "\u{E790}",
                 keywords: preset.description(),
                 action: PaletteAction::ApplyPreset(preset),
@@ -525,8 +525,8 @@ impl App {
         }
         if self.previous_look_settings.is_some() {
             cmds.push(CommandEntry {
-                title: "Revert last Look preset".into(),
-                category: "Preset",
+                title: crate::lang::tr("Revert last Look preset").into(),
+                category: crate::lang::tr("Preset"),
                 glyph: "\u{E7A7}",
                 keywords: "undo restore previous look preset theme",
                 action: PaletteAction::RevertLookPreset,
@@ -535,8 +535,8 @@ impl App {
         if self.settings.swipe_enabled {
             for r in (0..self.pages_count()).filter(|r| *r != self.pages.current) {
                 cmds.push(CommandEntry {
-                    title: format!("Switch to {}", self.layout.range_label(r)),
-                    category: "Range",
+                    title: crate::trf!("Switch to {}", self.layout.range_label(r)),
+                    category: crate::lang::tr("Range"),
                     glyph: "\u{E809}",
                     keywords: "page workspace desktop range",
                     action: PaletteAction::SwitchRange(r),
@@ -668,7 +668,7 @@ impl App {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 w!("CorralFind"),
-                w!("Find anything"),
+                &crate::lang::w("Find anything"),
                 WS_POPUP | WS_VISIBLE,
                 origin.0,
                 origin.1,
@@ -1076,7 +1076,7 @@ impl App {
                 let _ = self.apply_rules_now();
             }
             PaletteAction::SaveBackup => {
-                if let Err(e) = self.snapshot_capture_automatic("Quick backup") {
+                if let Err(e) = self.snapshot_capture_automatic(crate::lang::tr("Quick backup")) {
                     log(&format!("find overlay: backup failed: {e}"));
                 }
             }
@@ -1199,20 +1199,18 @@ fn draw_overlay(
     let scale = dpi as f32 / 96.0;
     ctx.clear(Rgba::TRANSPARENT);
 
-    let card = RectF::new(1.0, 1.0, lay.width as f32 - 1.0, lay.height as f32 - 1.0);
+    let card = RectF::new(0.0, 0.0, lay.width as f32, lay.height as f32);
     let radius = 12.0 * scale;
-    ctx.fill_rounded_rect(card, radius, Rgba::new(24, 26, 32, 246))?;
-    ctx.stroke_rounded_rect(card, radius, 1.2 * scale, Rgba::new(255, 255, 255, 44))?;
+    ctx.framed_rounded_rect(card, radius, scale, Rgba::new(24, 26, 32, 246), Rgba::new(76, 79, 86, 250))?;
 
     // Input bar.
     let input_r = RectF::new(lay.input.left as f32, lay.input.top as f32, lay.input.right as f32, lay.input.bottom as f32);
-    ctx.fill_rounded_rect(input_r, 8.0 * scale, Rgba::new(16, 18, 23, 240))?;
     let accent = if cmd_mode {
         Rgba::new(108, 174, 250, 230)
     } else {
         Rgba::new(224, 150, 56, 220)
     };
-    ctx.stroke_rounded_rect(input_r, 8.0 * scale, 1.4 * scale, accent)?;
+    ctx.framed_rounded_rect(input_r, 8.0 * scale, 1.4 * scale, Rgba::new(16, 18, 23, 240), accent)?;
 
     let icon_w = 34.0 * scale;
     let icon_style = TextStyle {
@@ -1232,7 +1230,7 @@ fn draw_overlay(
     let text_rect = RectF::new(input_r.left + icon_w + 4.0 * scale, input_r.top, input_r.right - 12.0 * scale, input_r.bottom);
     let font_px = 15.0 * scale;
     let (display, color) = if query.is_empty() {
-        ("Find any item, or type > for commands…", Rgba::new(148, 154, 166, 215))
+        (crate::lang::tr("Find any item, or type > for commands…"), Rgba::new(148, 154, 166, 215))
     } else {
         (query, Rgba::new(246, 248, 252, 255))
     };
@@ -1259,11 +1257,11 @@ fn draw_overlay(
     // Results list.
     if rows.is_empty() {
         let msg = if cmd_mode {
-            "No matching commands."
+            crate::lang::tr("No matching commands.")
         } else if total_candidates == 0 {
-            if private { "Privacy mode hides your files. Type > for commands." } else { "No desktop or Gate items available." }
+            if private { crate::lang::tr("Privacy mode hides your files. Type > for commands.") } else { crate::lang::tr("No desktop or Gate items available.") }
         } else {
-            "No matching items."
+            crate::lang::tr("No matching items.")
         };
         let empty_r = RectF::new(lay.input.left as f32, lay.list_top as f32, lay.input.right as f32, (lay.list_top + lay.row_h) as f32);
         let empty_style = TextStyle {
@@ -1397,17 +1395,17 @@ fn draw_overlay(
         shadow: None,
     };
     let hint = if cmd_mode {
-        "Enter  Run command    ·    Esc  Close"
+        crate::lang::tr("Enter  Run command    ·    Esc  Close")
     } else {
-        "Enter Open · Tab Reveal · Ctrl+Space Preview · > Commands"
+        crate::lang::tr("Enter Open · Tab Reveal · Ctrl+Space Preview · > Commands")
     };
     ctx.draw_text(hint, footer_r, &hint_style)?;
     let count_label = if cmd_mode {
-        if place.matches == 1 { "1 command".to_string() } else { format!("{} commands", place.matches) }
+        if place.matches == 1 { crate::lang::tr("1 command").to_string() } else { crate::trf!("{} commands", place.matches) }
     } else if showing_recent {
-        "Recent".to_string()
+        crate::lang::tr("Recent").to_string()
     } else {
-        format!("{}{} of {}", place.matches, if place.matches == MAX_MATCHES { "+" } else { "" }, total_candidates)
+        crate::trf!("{}{} of {}", place.matches, if place.matches == MAX_MATCHES { "+" } else { "" }, total_candidates)
     };
     let count_style = TextStyle { align: Align::Right, ..hint_style };
     ctx.draw_text(&count_label, footer_r, &count_style)?;

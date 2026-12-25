@@ -475,7 +475,8 @@ pub fn harmonize_body_color(
     }
     let (chroma_pull, lum_pull, dark_lift) = match style {
         BlendStyle::AdaptiveGlass => (1.0 * s, 0.30 * s, 0.15 * s),
-        BlendStyle::QuietFade => (0.30 * s, 0.08 * s, 0.04 * s),
+        // Quiet Corrals take on the tone of the wallpaper: light ones on a light picture.
+        BlendStyle::QuietFade => (0.60 * s, 1.0 * s, 0.0),
     };
     let lift = if clab[0] < 0.22 {
         let factor = (0.22 - clab[0]) / 0.22;

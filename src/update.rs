@@ -61,17 +61,17 @@ fn set(state: State, window: isize) {
 impl State {
     pub fn text(&self) -> String {
         match self {
-            State::Idle => "Corral looks for a new version only when you ask.".into(),
-            State::Checking => "Asking GitHub…".into(),
-            State::Current => format!("You have the newest version, {}.", env!("CARGO_PKG_VERSION")),
-            State::Available(r) => format!("{} is available. You have {}.", r.tag, env!("CARGO_PKG_VERSION")),
-            State::Downloading(tag, percent) => format!("Downloading {tag}: {percent} %"),
-            State::Installing(tag) => format!("Installing {tag}. Corral restarts in a moment."),
+            State::Idle => crate::lang::tr("Corral looks for a new version only when you ask.").into(),
+            State::Checking => crate::lang::tr("Asking GitHub…").into(),
+            State::Current => crate::trf!("You have the newest version, {}.", env!("CARGO_PKG_VERSION")),
+            State::Available(r) => crate::trf!("{} is available. You have {}.", r.tag, env!("CARGO_PKG_VERSION")),
+            State::Downloading(tag, percent) => crate::trf!("Downloading {}: {} %", tag, percent),
+            State::Installing(tag) => crate::trf!("Installing {}. Corral restarts in a moment.", tag),
             State::Failed(why) => why.clone(),
         }
     }
     pub fn button(&self) -> &'static str {
-        if matches!(self, State::Available(_)) { "Update…" } else { "Check for updates" }
+        if matches!(self, State::Available(_)) { crate::lang::tr("Update…") } else { crate::lang::tr("Check for updates") }
     }
     pub fn busy(&self) -> bool {
         matches!(self, State::Checking | State::Downloading(..) | State::Installing(_))
@@ -121,7 +121,7 @@ fn newest(json: &[u8]) -> Result<Option<Release>, String> {
         digest: Option<String>,
         browser_download_url: String,
     }
-    let list: Vec<Listed> = serde_json::from_slice(json).map_err(|_| "GitHub's answer could not be read. Try again later.".to_string())?;
+    let list: Vec<Listed> = serde_json::from_slice(json).map_err(|_| crate::lang::tr("GitHub's answer could not be read. Try again later.").to_string())?;
     Ok(list.into_iter().filter(|r| !r.draft).filter_map(|r| {
         // the tag becomes part of an address
         if !r.tag_name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')) {
@@ -143,7 +143,7 @@ impl Drop for Handle {
     }
 }
 fn opened(raw: *mut c_void) -> Result<Handle, String> {
-    if raw.is_null() { Err(OFFLINE.into()) } else { Ok(Handle(raw)) }
+    if raw.is_null() { Err(crate::lang::tr(OFFLINE).into()) } else { Ok(Handle(raw)) }
 }
 
 /// One GET over https. Windows checks the certificate and refuses a redirect to plain http.
@@ -154,24 +154,24 @@ fn get(url: &str, max: u64, mut progress: impl FnMut(u64)) -> Result<Vec<u8>, St
         let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 20_000, 20_000);
         let connection = opened(WinHttpConnect(session.0, &HSTRING::from(host), 443, 0))?;
         let request = opened(WinHttpOpenRequest(connection.0, w!("GET"), &HSTRING::from(format!("/{path}")), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|_| OFFLINE)?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|_| OFFLINE)?;
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|_| crate::lang::tr(OFFLINE))?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|_| crate::lang::tr(OFFLINE))?;
         let (mut status, mut size) = (0u32, 4u32);
-        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some((&raw mut status).cast()), &mut size, std::ptr::null_mut()).map_err(|_| OFFLINE)?;
+        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some((&raw mut status).cast()), &mut size, std::ptr::null_mut()).map_err(|_| crate::lang::tr(OFFLINE))?;
         if status != 200 {
-            return Err(format!("GitHub isn't answering right now (error {status}). Try again later."));
+            return Err(crate::trf!("GitHub isn't answering right now (error {}). Try again later.", status));
         }
         let mut data = Vec::new();
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
             let mut read = 0u32;
-            WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read).map_err(|_| "The download was cut off. Nothing changed; try again.")?;
+            WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read).map_err(|_| crate::lang::tr("The download was cut off. Nothing changed; try again."))?;
             if read == 0 {
                 return Ok(data);
             }
             data.extend_from_slice(&chunk[..read as usize]);
             if data.len() as u64 > max {
-                return Err("The file on GitHub is larger than expected. Nothing changed.".into());
+                return Err(crate::lang::tr("The file on GitHub is larger than expected. Nothing changed.").into());
             }
             progress(data.len() as u64);
         }
@@ -225,7 +225,7 @@ pub fn install(window: HWND, release: Release, layout: PathBuf, settings: PathBu
             let _ = std::fs::remove_file(&new); // still there only after a failure
             result?;
             let page = std::process::Command::new(&exe).arg("--settings").arg("--settings-path").arg(&settings)
-                .arg("--layout").arg(&layout).args(["--page", "About"]).spawn();
+                .arg("--layout").arg(&layout).args(["--page", crate::lang::tr("About")]).spawn();
             if let Ok(child) = page {
                 unsafe { let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id()); }
             }
@@ -242,16 +242,16 @@ pub fn install(window: HWND, release: Release, layout: PathBuf, settings: PathBu
 /// Check the download and put it beside the program.
 fn store(exe: &Path, data: &[u8], release: &Release) -> Result<PathBuf, String> {
     if data.len() as u64 != release.size || sha256(data) != release.sha256 || !data.starts_with(b"MZ") {
-        return Err("The download doesn't match what GitHub lists, so it was thrown away. Nothing changed.".into());
+        return Err(crate::lang::tr("The download doesn't match what GitHub lists, so it was thrown away. Nothing changed.").into());
     }
     let new = exe.with_file_name("corral-update.exe");
-    std::fs::write(&new, data).map_err(|e| format!("Couldn't save the download beside Corral: {e}"))?;
+    std::fs::write(&new, data).map_err(|e| crate::trf!("Couldn't save the download beside Corral: {}", e))?;
     // antivirus may empty or take a file it has just seen
     if std::fs::read(&new).is_ok_and(|on_disk| sha256(&on_disk) == release.sha256) {
         Ok(new)
     } else {
         let _ = std::fs::remove_file(&new);
-        Err("The download changed after it was saved, maybe because of antivirus software. Nothing changed.".into())
+        Err(crate::lang::tr("The download changed after it was saved, maybe because of antivirus software. Nothing changed.").into())
     }
 }
 
@@ -261,12 +261,12 @@ pub fn replace(exe: &Path, new: &Path, layout: &Path, settings: &Path) -> Result
     let restart = |why: String| -> String {
         match instance::start(exe, was, layout, settings) {
             Ok(_) => why,
-            Err(e) => format!("{why} Corral couldn't be started again: {e}"),
+            Err(e) => crate::trf!("{} Corral couldn't be started again: {}", why, e),
         }
     };
-    let copies = keep_files(&[layout, settings]).map_err(|e| restart(format!("Couldn't copy your Corrals and settings first: {e}. Nothing changed.")))?;
+    let copies = keep_files(&[layout, settings]).map_err(|e| restart(crate::trf!("Couldn't copy your Corrals and settings first: {}. Nothing changed.", e)))?;
     let previous = exe.with_file_name("corral-previous.exe");
-    swap(exe, new, &previous).map_err(|e| restart(format!("Couldn't replace the program: {e}. You still have the old version.")))?;
+    swap(exe, new, &previous).map_err(|e| restart(crate::trf!("Couldn't replace the program: {}. You still have the old version.", e)))?;
     let mut child = match instance::start(exe, was, layout, settings) {
         Ok(None) => return Ok(()),
         Ok(Some(child)) => Some(child),
@@ -284,8 +284,8 @@ pub fn replace(exe: &Path, new: &Path, layout: &Path, settings: &Path) -> Result
         let _ = std::fs::copy(copy, original);
     }
     std::fs::rename(exe, new).and_then(|_| std::fs::rename(&previous, exe))
-        .map_err(|e| format!("The new version didn't start, and the old one couldn't be put back: {e}. It is saved as {}.", previous.display()))?;
-    Err(restart("The new version didn't start, so Corral went back to the old one.".into()))
+        .map_err(|e| crate::trf!("The new version didn't start, and the old one couldn't be put back: {}. It is saved as {}.", e, previous.display()))?;
+    Err(restart(crate::lang::tr("The new version didn't start, so Corral went back to the old one.").into()))
 }
 
 fn swap(exe: &Path, new: &Path, previous: &Path) -> std::io::Result<()> {

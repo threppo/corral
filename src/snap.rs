@@ -528,7 +528,7 @@ pub fn resize_rect(inp: &ResizeInput) -> ResizeOutput {
 /// appended: `640 x 360 (8 x 3 icons)`.
 pub fn size_tip_text(outer_px: (i32, i32), cells: Option<(i32, i32)>) -> String {
     match cells {
-        Some((c, r)) => format!("{} \u{d7} {} ({} \u{d7} {} icons)", outer_px.0, outer_px.1, c, r),
+        Some((c, r)) => crate::trf!("{} × {} ({} × {} icons)", outer_px.0, outer_px.1, c, r),
         None => format!("{} \u{d7} {}", outer_px.0, outer_px.1),
     }
 }

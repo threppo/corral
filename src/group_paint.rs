@@ -16,16 +16,16 @@ pub type Rgb = [u8; 3];
 
 // ---- 2.1 constants (DIPs) -----------------------------------------------------------------------
 
-/// Smallest title strip; also the 24 x 24 pointer target.
-pub const STRIP_MIN: f64 = 24.0;
+/// Smallest title strip; it holds the 24 x 24 pointer targets.
+pub const STRIP_MIN: f64 = 26.0;
 /// Space above and below the text line.
 pub const STRIP_PAD_V: f64 = 4.0;
 /// Title text size.
-pub const TITLE_FONT_DIP: f64 = 12.0;
+pub const TITLE_FONT_DIP: f64 = 13.0;
 /// Corner radius of the outer shape.
-pub const RADIUS: f64 = 8.0;
+pub const RADIUS: f64 = 12.0;
 /// Text distance from the strip edge when no button is there.
-pub const EDGE_PAD: f64 = 8.0;
+pub const EDGE_PAD: f64 = 12.0;
 /// Button hit box width (the height is the strip height).
 pub const BTN_W: f64 = 24.0;
 /// Glyph size.
@@ -37,6 +37,9 @@ pub const PLATE_R: f64 = 4.0;
 pub const TEXT_GAP: f64 = 4.0;
 /// Narrowest title span worth drawing.
 pub const TEXT_MIN: f64 = 24.0;
+/// Size of the item count after a title, and its distance from it.
+pub const COUNT_FONT_DIP: f64 = 12.0;
+pub const COUNT_GAP: f64 = 6.0;
 /// Alpha floor of the body so the most transparent Corral stays findable (3.3).
 pub const ALPHA_FLOOR: i64 = 20;
 /// The default `TransparencyFactor` (1380) draws about 54 % opacity, as Corral always has.
@@ -53,7 +56,7 @@ pub fn px(dip: f64, dpi: u32) -> i32 {
 
 // ---- fonts and the strip height (2.2) -----------------------------------------------------------
 
-/// Em metrics of Segoe UI Variable / Segoe UI at 12 DIP: 1.079 + 0.251 + 0 (spec 9 test 1).
+/// Em metrics of Segoe UI Variable / Segoe UI: 1.079 + 0.251 + 0 (spec 9 test 1).
 pub const SEGOE_LINE_EM: (f64, f64, f64) = (1.079, 0.251, 0.0);
 
 /// Title family: Segoe UI Variable (Text optical size), else Segoe UI (4.4). Resolved once.
@@ -100,12 +103,51 @@ pub fn glyph_px(dpi: u32) -> f32 {
     (GLYPH * dpi as f64 / 96.0) as f32
 }
 
-/// Width in px of `text` in the title font (the one it is drawn with: weight and italic included).
-pub fn measure_title(text: &str, dpi: u32, weight: u16, italic: bool) -> i32 {
-    crate::render::measure_text_styled(text, title_family(), title_text_px(dpi), weight, italic)
-        .map(|(w, _)| w.ceil() as i32)
-        .unwrap_or(0)
+/// Stands between a title and its item count in a formatted title. Never drawn.
+pub const COUNT_MARK: char = '\u{1f}';
+
+/// A formatted title's name and item count.
+pub fn split_count(title: &str) -> (&str, Option<&str>) {
+    title.split_once(COUNT_MARK).map_or((title, None), |(name, count)| (name, Some(count)))
 }
+
+fn text_width(text: &str, font: &TitleFont) -> i32 {
+    if text.is_empty() { return 0 }
+    crate::render::measure_text_styled(text, font.family, font.size_px, font.weight, font.italic).map_or(0, |(w, _)| w.ceil() as i32)
+}
+
+/// The quieter font of the item count.
+fn count_font(dpi: u32) -> TitleFont {
+    TitleFont { family: title_family(), size_px: (COUNT_FONT_DIP * dpi as f64 / 96.0) as f32, weight: 400, italic: false }
+}
+
+/// Width in px of a formatted title as it is drawn (weight and italic included, and its count).
+pub fn measure_title(text: &str, dpi: u32, weight: u16, italic: bool) -> i32 {
+    let (name, count) = split_count(text);
+    text_width(name, &TitleFont { family: title_family(), size_px: title_text_px(dpi), weight, italic })
+        + count.map_or(0, |count| px(COUNT_GAP, dpi) + text_width(count, &count_font(dpi)))
+}
+
+/// A title with its item count in a quieter ink. In a tight box the name is trimmed first; the count goes
+/// when nothing readable would be left of the name.
+fn paint_title_text(sink: &mut dyn Sink, title: &str, rect: Rect, dpi: u32, font: &TitleFont, color: Rgba, align: Align) -> Result<()> {
+    let (name, count) = split_count(title);
+    let Some(count) = count else {
+        return if name.is_empty() { Ok(()) } else { sink.text(name, rectf(rect), font, color, align) };
+    };
+    let (small, gap) = (count_font(dpi), px(COUNT_GAP, dpi));
+    let count_w = text_width(count, &small);
+    let (want, room) = (text_width(name, font), rect.width() - gap - count_w);
+    if room < want.min(px(TEXT_MIN, dpi)) { return sink.text(name, rectf(rect), font, color, align) }
+    let name_w = want.min(room);
+    let left = rect.left + if align == Align::Center { (rect.width() - name_w - gap - count_w) / 2 } else { 0 };
+    let at = |x: i32, w: i32| rectf(Rect::new(left + x, rect.top, left + x + w, rect.bottom));
+    sink.text(name, at(0, name_w), font, color, Align::Left)?;
+    sink.text(count, at(name_w + gap, count_w), &small, Rgba { a: apply_fade(color.a, COUNT_INK), ..color }, Align::Left)
+}
+
+/// Strength of the item count next to its title.
+const COUNT_INK: f64 = 0.62;
 
 /// Stored font weight (1..=999), else Semibold.
 pub fn title_weight(stored: Option<u32>) -> u16 {
@@ -274,8 +316,8 @@ pub fn title_overlay(rgb: Rgb, shade: u32, fill_alpha: u8) -> Option<Rgba> {
     Some(Rgba::new(scale(rgb[0]), scale(rgb[1]), scale(rgb[2]), fill_alpha.max(floor)))
 }
 
-/// Strength of the hover mix: white or black at 28/255 (11 %), 4.3.
-pub const HOVER_MIX_ALPHA: u8 = 28;
+/// Strength of the hover mix: white or black at 15/255 (6 %), 4.3.
+pub const HOVER_MIX_ALPHA: u8 = 15;
 
 /// White `#FFFFFF` when its contrast with the backdrop is at least that of `#1B1D22`, else
 /// `#1B1D22` (camouflage-spec 3.5).
@@ -335,9 +377,9 @@ pub fn outline_color(rgb: Rgb) -> Rgb {
     }
 }
 
-/// Outline alpha: `floor(180 * fade + 0.5)`.
+/// Outline alpha: `floor(130 * fade + 0.5)`.
 pub fn outline_opacity(fade: f64) -> u8 {
-    apply_fade(180, fade)
+    apply_fade(130, fade)
 }
 
 // ---- 8 high contrast -----------------------------------------------------------------------------
@@ -445,7 +487,7 @@ pub struct TitleLayout {
     pub text: Option<Rect>,
     /// Menu only: the arrow after the title of a tab set.
     pub tab_list: Option<Rect>,
-    /// The span between the clusters the run is centred in.
+    /// The span between the clusters, where the run is.
     pub span: (i32, i32),
 }
 
@@ -463,19 +505,18 @@ pub fn with_tab_list(mut layout: TitleLayout, dpi: u32) -> TitleLayout {
     layout
 }
 
-/// Left to right: leading cluster (menu, Up) from 4 DIP, title run (folder glyph, 4 DIP, text) centred
-/// in the span, trailing cluster (close) ending 4 DIP from the end. Clusters are dropped in the order
-/// close, Up, menu until the span holds `TEXT_MIN`. Room is reserved whether or not a button is hovered
-/// (2.6).
+/// Left to right: Up from 4 DIP, title run (folder glyph, 4 DIP, text) at the start of the span, trailing
+/// cluster (menu, close) ending 4 DIP from the end. Buttons are dropped in the order close, Up, menu until
+/// the span holds `TEXT_MIN`. Room is reserved whether or not a button is hovered (2.6).
 pub fn layout_title(input: &TitleLayoutInput) -> TitleLayout {
     let TitleLayoutInput { strip, dpi, want, folder, text_w } = *input;
     let (w, top, bottom) = (strip.width(), strip.top, strip.bottom);
     let (btn, pad, edge, gap, min) = (px(BTN_W, dpi), px(CLUSTER_PAD, dpi), px(EDGE_PAD, dpi), px(TEXT_GAP, dpi), px(TEXT_MIN, dpi));
     let mut set = want;
     let span_of = |set: &ButtonSet| {
-        let lead = set.menu as i32 + set.up as i32;
-        let left = if lead > 0 { pad + lead * btn + gap } else { edge };
-        let right = if set.close { w - pad - btn - gap } else { w - edge };
+        let trail = set.menu as i32 + set.close as i32;
+        let left = if set.up { pad + btn + gap } else { edge };
+        let right = if trail > 0 { w - pad - trail * btn - gap } else { w - edge };
         (left, right)
     };
     loop {
@@ -495,16 +536,16 @@ pub fn layout_title(input: &TitleLayoutInput) -> TitleLayout {
     }
     let at = |x0: i32, x1: i32| Rect::new(strip.left + x0, top, strip.left + x1, bottom);
     let mut out = TitleLayout::default();
-    let mut x = pad;
+    let mut x = w - pad;
+    if set.close {
+        out.close = Some(at(x - btn, x));
+        x -= btn;
+    }
     if set.menu {
-        out.menu = Some(at(x, x + btn));
-        x += btn;
+        out.menu = Some(at(x - btn, x));
     }
     if set.up {
-        out.up = Some(at(x, x + btn));
-    }
-    if set.close {
-        out.close = Some(at(w - pad - btn, w - pad));
+        out.up = Some(at(pad, pad + btn));
     }
     let (left, right) = span_of(&set);
     out.span = (strip.left + left, strip.left + right);
@@ -517,13 +558,11 @@ pub fn layout_title(input: &TitleLayoutInput) -> TitleLayout {
     let avail = span_w - glyph_w - after_glyph;
     let draw_text = span_w >= min && text_w > 0 && avail > 0;
     let text_draw = if draw_text { text_w.min(avail) } else { 0 };
-    let run_w = if folder && glyph_w <= span_w { glyph_w + if draw_text { after_glyph + text_draw } else { 0 } } else { text_draw };
-    let x0 = if run_w < span_w { left + (span_w - run_w) / 2 } else { left };
     if folder && glyph_w <= span_w {
-        out.folder = Some(at(x0, x0 + glyph_w));
+        out.folder = Some(at(left, left + glyph_w));
     }
     if draw_text {
-        let tx = if folder { x0 + glyph_w + after_glyph } else { x0 };
+        let tx = left + glyph_w + after_glyph;
         out.text = Some(at(tx, tx + text_draw));
     }
     out
@@ -537,9 +576,10 @@ pub const TABS_FLAT: u32 = 1;
 pub const TABS_SEGMENTED: u32 = 2;
 pub const TABS_ROUNDED: u32 = 3;
 
-/// Space between neighbouring tab cells, and the alpha of the 1 px edge of Segmented and Rounded cells.
+/// Space between neighbouring tab cells.
 const TAB_GAP: f64 = 2.0;
-const TAB_EDGE_PCT: u32 = 28;
+/// Distance of a Rounded tab's pill from the strip's edges.
+const PILL_INSET: f64 = 3.0;
 
 mod segments;
 pub use segments::*;
@@ -594,6 +634,19 @@ pub trait Sink {
     fn text(&mut self, text: &str, rect: RectF, font: &TitleFont, color: Rgba, align: Align) -> Result<()>;
     /// One glyph centred in `box_rect` at `size_px`: the installed icon font, else vector strokes (6).
     fn glyph(&mut self, glyph: Glyph, box_rect: RectF, size_px: f32, color: Rgba) -> Result<()> {
+        if glyph == Glyph::Menu {
+            // Three lines on whole pixels; the font's own fall between them at 100 % scaling.
+            let unit = size_px / GLYPH as f32;
+            let line = crate::render::line_px(unit);
+            let (width, step) = ((12.0 * unit).round(), (4.0 * unit).round());
+            let left = ((box_rect.left + box_rect.right - width) / 2.0).round();
+            let top = ((box_rect.top + box_rect.bottom - line) / 2.0).round() - step;
+            for i in 0..3 {
+                let y = top + step * i as f32;
+                self.fill_rect(RectF::new(left, y, left + width, y + line), color)?;
+            }
+            return Ok(());
+        }
         match glyphs::font_for(glyph) {
             IconFont::Vector => {
                 let (cx, cy) = ((box_rect.left + box_rect.right) / 2.0, (box_rect.top + box_rect.bottom) / 2.0);
@@ -702,11 +755,10 @@ impl PaintInputs<'_> {
     }
 }
 
-/// Steps 2 to 4 of the paint order (3.1): the body fill over the whole outer rect, the strip overlay
+/// Steps 2 to 4 of the paint order (3.1): one pane over the whole outer rect, the strip overlay
 /// and hover mix scaled by `reveal`, and the tab fills. The caller composites a blurred backdrop under
 /// these pixels (step 1) before `paint_chrome`.
 pub fn paint_fills(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
-    if has_segments(p) { return paint_segment_fills(sink, p); }
     let radius = p.radius();
     let outer = rectf(p.outer);
     if let Some(hc) = &p.high_contrast {
@@ -727,7 +779,8 @@ pub fn paint_fills(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
             }
         }
         let mix = apply_fade(HOVER_MIX_ALPHA, shown * p.strip_hover.clamp(0.0, 1.0));
-        if mix > 0 {
+        // In a set the tab under the pointer lights up instead.
+        if mix > 0 && !has_segments(p) {
             let c = if prefers_light_text(p.body_rgb) { [255; 3] } else { [0; 3] };
             sink.fill_shape(rectf(strip), radii, rgba(c, mix))?;
         }
@@ -735,99 +788,93 @@ pub fn paint_fills(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
     paint_tab_fills(sink, p)
 }
 
-/// Fill rectangle of a tab inside the strip for the style (7): the cells the Settings previews show, 2 DIP apart
-/// and 2 DIP off the strip's edges; only Rounded has rounded corners.
-fn tab_shape(style: u32, tab: &TabItem, strip: Rect, dpi: u32) -> Option<(RectF, f32)> {
-    let radius = match style {
-        TABS_FLAT | TABS_SEGMENTED => 0.0,
-        TABS_ROUNDED => 6.0,
-        _ => return None,
+/// Fill shape of a tab inside the strip for the style (7). A Rounded tab is a pill a little off the strip's
+/// edges; the others fill their cell, and an end cell follows the corners of the pane.
+fn tab_shape(style: u32, tab: &TabItem, strip: Rect, p: &PaintInputs) -> Option<(RectF, [f32; 4])> {
+    let hit = tab.hit;
+    match style {
+        TABS_FLAT | TABS_SEGMENTED => {
+            let pane = strip_radii(p.radius(), p.strip_above, p.folded);
+            let (first, last) = (hit.left <= strip.left, hit.right >= strip.right);
+            let at = |i: usize, on: bool| if on { pane[i] } else { 0.0 };
+            Some((rectf(hit), [at(0, first), at(1, last), at(2, last), at(3, first)]))
+        }
+        TABS_ROUNDED => {
+            let inset = px(PILL_INSET, p.dpi);
+            let left = hit.left + (inset - (hit.left - strip.left)).max(0);
+            let right = hit.right - (inset - (strip.right - hit.right)).max(0);
+            let shape = Rect::new(left, strip.top + inset, right, strip.bottom - inset);
+            Some((rectf(shape), [px(RADIUS - PILL_INSET, p.dpi).min(shape.height() / 2).max(0) as f32; 4]))
+        }
+        _ => None,
+    }
+}
+
+/// How strongly a tab in its own colour covers the strip.
+fn own_fill_pct(tab: &TabItem) -> u32 {
+    if tab.active { 88 } else if tab.hovered { 62 } else { 42 }
+}
+
+/// A tab's fill before fade: its own colour, or a wash of the title's ink that marks the open tab.
+fn tab_fill(p: &PaintInputs, style: u32, tab: &TabItem) -> Option<Rgba> {
+    let (color, percent) = match tab.own_color {
+        Some(own) => (own, own_fill_pct(tab) as f64),
+        None => {
+            let hover = tab.segment.map_or(tab.hovered as u8 as f64, |s| s.hover.clamp(0.0, 1.0));
+            let rest = if style == TABS_SEGMENTED { 5.0 } else { 0.0 };
+            (p.text_rgb(), match (style, tab.active) {
+                (TABS_FLAT, true) => 0.0,
+                (_, true) => 17.0,
+                (_, false) => rest + (9.0 - rest) * hover,
+            })
+        }
     };
-    let (side, edge) = (px(TAB_GAP / 2.0, dpi), px(PLATE_INSET, dpi));
-    Some((rectf(Rect::new(tab.hit.left + side, strip.top + edge, tab.hit.right - side, strip.bottom - edge)), px(radius, dpi) as f32))
+    let alpha = (percent * 2.55 + 0.5) as u8;
+    (alpha > 0).then(|| rgba(color, alpha))
+}
+
+/// The ink of a tab's title: its own choice, else what reads best on its fill over the strip.
+fn tab_ink(p: &PaintInputs, tab: &TabItem) -> Rgb {
+    if let Some(hc) = &p.high_contrast { return if tab.active { hc.highlight_text } else { hc.window_text } }
+    if let Some(custom) = tab.custom_text { return custom }
+    match (tab.own_color, &p.tabs) {
+        (Some(own), Some(tabs)) if tabs.style != TABS_FLAT => {
+            let strip = strip_backdrop(p.backdrop_mean, p.body_rgb, p.fill_alpha, p.overlay());
+            auto_text(over(own, pct_alpha(own_fill_pct(tab)), strip))
+        }
+        _ => p.text_rgb(),
+    }
 }
 
 fn paint_tab_fills(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
     let (Some(tabs), Some(strip)) = (&p.tabs, p.strip) else { return Ok(()) };
-    if tabs.style == TABS_MENU_ONLY || tabs.tabs.is_empty() {
-        return Ok(());
-    }
-    let shown = p.fade * p.reveal.clamp(0.0, 1.0);
-    if shown <= 0.0 && p.high_contrast.is_none() {
-        return Ok(());
-    }
-    let dpi = p.dpi;
-    let fade = |a: u8| apply_fade(a, if p.high_contrast.is_some() { 1.0 } else { shown });
-    let text = p.text_rgb();
+    let shown = if p.high_contrast.is_some() { 1.0 } else { p.fade * p.reveal.clamp(0.0, 1.0) };
+    if shown <= 0.0 { return Ok(()) }
     for tab in tabs.tabs {
-        let Some((rect, radius)) = tab_shape(tabs.style, tab, strip, dpi) else { continue };
+        let Some((rect, radii)) = tab_shape(tabs.style, tab, strip, p) else { continue };
         if let Some(hc) = &p.high_contrast {
-            if tab.active {
-                if tabs.style == TABS_FLAT {
-                    sink.fill_rect(flat_bar(tab, strip, p.strip_above, dpi), rgba(hc.window_text, 255))?;
-                } else {
-                    sink.fill_round(rect, radius, rgba(hc.highlight, 255))?;
-                }
-            }
+            if tab.active { sink.fill_shape(rect, radii, rgba(hc.highlight, 255))?; }
             continue;
         }
-        let (fill, edge): (Option<Rgba>, Option<Rgba>) = match tab.own_color {
-            Some(own) => {
-                let alpha = if tab.active { 255 } else { 120 };
-                (Some(rgba(own, fade(alpha))), Some(rgba(outline_color(own), fade(180))))
-            }
-            None => {
-                let percent = match (tabs.style, tab.active, tab.hovered) {
-                    (TABS_FLAT, true, _) => 14,
-                    (TABS_FLAT, false, true) => 10,
-                    (TABS_FLAT, false, false) => 6,
-                    (_, true, _) => 22,
-                    // a hovered inactive cell sits between inactive (8) and active (22)
-                    (_, false, true) => 14,
-                    (_, false, false) => 8,
-                };
-                (Some(rgba(text, fade(pct_alpha(percent)))).filter(|c| c.a > 0),
-                    (tabs.style != TABS_FLAT).then(|| rgba(text, fade(pct_alpha(TAB_EDGE_PCT)))))
-            }
-        };
-        match tabs.style {
-            TABS_FLAT => {
-                if tab.own_color.is_none() {
-                    if let Some(f) = fill {
-                        sink.fill_rect(rect, f)?;
-                    }
-                }
-                if tab.active {
-                    let bar = flat_bar(tab, strip, p.strip_above, dpi);
-                    let color = tab.own_color.map_or(rgba(text, fade(255)), |own| rgba(own, fade(255)));
-                    sink.fill_rect(bar, color)?;
-                    if let Some(e) = edge {
-                        sink.fill_ring(bar, [0.0; 4], 1.0, e)?;
-                    }
-                } else if let (Some(own), Some(e)) = (tab.own_color, edge) {
-                    // Inactive coloured tab: the bar at alpha 120.
-                    let bar = flat_bar(tab, strip, p.strip_above, dpi);
-                    sink.fill_rect(bar, rgba(own, fade(120)))?;
-                    sink.fill_ring(bar, [0.0; 4], 1.0, e)?;
-                }
-            }
-            _ => {
-                if let Some(f) = fill {
-                    sink.fill_round(rect, radius, f)?;
-                }
-                if let Some(e) = edge {
-                    sink.fill_ring(rect, [radius; 4], 1.0, e)?;
-                }
-            }
+        let flat = tabs.style == TABS_FLAT;
+        // A Flat tab shows its own colour in the line only.
+        let washed = TabItem { own_color: tab.own_color.filter(|_| !flat), title: String::new(), ..*tab };
+        if let Some(fill) = tab_fill(p, tabs.style, &washed) {
+            sink.fill_shape(rect, radii, Rgba { a: apply_fade(fill.a, shown), ..fill })?;
+        }
+        if flat && (tab.active || tab.own_color.is_some()) {
+            let color = tab.own_color.unwrap_or_else(|| p.text_rgb());
+            let bar = flat_bar(tab, strip, p.strip_above, p.dpi);
+            sink.fill_round(bar, (bar.bottom - bar.top) / 2.0, rgba(color, apply_fade(if tab.active { 255 } else { 120 }, shown)))?;
         }
     }
     Ok(())
 }
 
-/// The 2 DIP bar of the Flat style along the edge facing the body.
+/// The 2 DIP line of a Flat tab along the edge facing the body.
 fn flat_bar(tab: &TabItem, strip: Rect, above: bool, dpi: u32) -> RectF {
     let bar = px(2.0, dpi).max(1);
-    let side = px(TAB_GAP / 2.0, dpi);
+    let side = px(EDGE_PAD, dpi).min(tab.hit.width() / 4);
     let (top, bottom) = if above { (strip.bottom - bar, strip.bottom) } else { (strip.top, strip.top + bar) };
     rectf(Rect::new(tab.hit.left + side, top, tab.hit.right - side, bottom))
 }
@@ -835,7 +882,6 @@ fn flat_bar(tab: &TabItem, strip: Rect, above: bool, dpi: u32) -> RectF {
 /// Steps 5 and 6 (3.1): the outline after every fill and after Camouflage recolouring, then glyphs and
 /// title text in the resolved colour.
 pub fn paint_chrome(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
-    if has_segments(p) { return paint_segment_chrome(sink, p); }
     let hc = p.high_contrast;
     let radius = p.radius();
     if p.outline || hc.is_some() {
@@ -847,10 +893,10 @@ pub fn paint_chrome(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
             sink.fill_ring(rectf(p.outer), [radius; 4], outline_width(p.dpi, hc.is_some()), color)?;
         }
     }
-    paint_title_chrome(sink, p)
+    if has_segments(p) { paint_segment_chrome(sink, p) } else { paint_title_chrome(sink, p) }
 }
 
-/// Text and controls without the outer outline, also used by separate Rounded title bars.
+/// Text and controls without the outer outline, also used by each tab of a set.
 fn paint_title_chrome(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
     let hc = p.high_contrast;
     let Some(strip) = p.strip else { return Ok(()) };
@@ -886,20 +932,16 @@ fn paint_title_chrome(sink: &mut dyn Sink, p: &PaintInputs) -> Result<()> {
     match &p.tabs {
         Some(tabs) if tabs.style != TABS_MENU_ONLY && !tabs.tabs.is_empty() => {
             for tab in tabs.tabs {
-                let ink = match (&hc, tab.own_color) {
-                    (Some(h), _) => if tab.active { h.highlight_text } else { h.window_text },
-                    (None, Some(own)) => tab.custom_text.unwrap_or_else(|| auto_text(own)),
-                    (None, None) => tab.custom_text.unwrap_or(text_rgb),
-                };
+                let ink = tab_ink(p, tab);
                 let pad = px(10.0, dpi);
                 let label = Rect::new(tab.hit.left + pad.min(tab.hit.width() / 2), strip.top, tab.hit.right - pad.min(tab.hit.width() / 2), strip.bottom);
                 let font = TitleFont { weight: tab.weight, italic: tab.italic, ..font };
-                sink.text(&tab.title, rectf(label), &font, rgba(ink, alpha(tab_text_alpha(tab, hc.is_some()), 1.0)), Align::Center)?;
+                paint_title_text(sink, &tab.title, label, dpi, &font, rgba(ink, alpha(tab_text_alpha(tab, hc.is_some()), 1.0)), Align::Center)?;
             }
         }
         _ => {
-            if let (Some(text), false) = (p.layout.text, p.title.is_empty()) {
-                sink.text(p.title, rectf(text), &font, rgba(text_rgb, alpha(255, 1.0)), Align::Left)?;
+            if let Some(text) = p.layout.text {
+                paint_title_text(sink, p.title, text, dpi, &font, rgba(text_rgb, alpha(255, 1.0)), Align::Left)?;
             }
             if let Some(arrow) = p.layout.tab_list {
                 // Points to where the list opens.

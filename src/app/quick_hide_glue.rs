@@ -14,7 +14,7 @@ use crate::settings as settings_store;
 use crate::style;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Fade frame timer (`quick_hide::FRAME_MS`; one coordinator timer on the engine's message window).
+/// Fade frame timer (from the frame clock; one coordinator timer on the engine's message window).
 pub(super) const TIMER_QH_FRAME: usize = 0x5101;
 /// One-shot after start: present a restored hidden state.
 pub(super) const TIMER_QH_BOOT: usize = 0x5102;
@@ -217,7 +217,7 @@ impl App {
             weight: 400,
             color: Self::qh_scaled(style::LABEL_TEXT, alpha),
             align: Align::Center,
-            shadow: Some((Self::qh_scaled(style::LABEL_SHADOW, alpha), 1.0, 1.0)),
+            shadow: Some(Self::qh_scaled(style::LABEL_SHADOW, alpha)),
         };
         let left = x + (cw - icon) / 2.0;
         let top = y + 4.0 * dpi as f32 / 96.0;
@@ -276,7 +276,7 @@ impl App {
                     self.quick_hide_apply();
                 }
                 if !self.quick_hide.animating() {
-                    self.kill_qh_timer(TIMER_QH_FRAME);
+                    super::frames::stop(self.message_window, TIMER_QH_FRAME);
                     self.quick_hide_log_summary();
                 }
                 true
@@ -346,9 +346,7 @@ impl App {
         if self.quick_hide.begin(hide, animate) {
             log(&format!("quick-hide: {} -> {}", from.name(), self.quick_hide.phase().name()));
             if self.quick_hide.animating() {
-                unsafe {
-                    SetTimer(self.message_window, TIMER_QH_FRAME, quick_hide::FRAME_MS, None);
-                }
+                super::frames::start(self.message_window, TIMER_QH_FRAME);
                 self.quick_hide_apply();
             } else {
                 self.quick_hide_apply();

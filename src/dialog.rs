@@ -108,7 +108,7 @@ impl DialogSpec {
                 label: primary.into(),
                 danger: false,
             },
-            secondary: Some("Cancel".into()),
+            secondary: Some(crate::lang::tr("Cancel").into()),
             left_action: None,
             single_button_full_width: true,
             rows: Vec::new(),
@@ -132,9 +132,9 @@ pub struct DialogResult {
 /// Validation counts Unicode scalar values, matching the persisted name rule.
 pub fn validation(field: &Field, value: &str) -> Option<&'static str> {
     if field.required && value.trim().is_empty() {
-        Some("Enter a name.")
+        Some(crate::lang::tr("Enter a name."))
     } else if field.max_chars > 0 && value.chars().count() > field.max_chars {
-        Some(if field.max_chars == 32 { "Use 32 characters or fewer." } else { "Use 255 characters or fewer." })
+        Some(if field.max_chars == 32 { crate::lang::tr("Use 32 characters or fewer.") } else { crate::lang::tr("Use 255 characters or fewer.") })
     } else {
         None
     }
@@ -282,15 +282,15 @@ fn footer_layout_with_width(
     height: f32,
     secondary: bool,
     left: bool,
-    single_width: Option<f32>,
+    measured: Option<f32>,
 ) -> FooterLayout {
     let y = height - 53.;
     let button_w = if left {
-        100.
+        measured.unwrap_or(100.).clamp(100., ((width - 58.) / 3.).max(100.))
     } else if secondary {
         ((width - 58.) / 2.).max(1.)
     } else {
-        single_width
+        measured
             .unwrap_or(width - 50.)
             .min((width - 50.).max(1.))
     };
@@ -311,7 +311,14 @@ fn footer_layout_with_width(
         left,
     }
 }
-fn single_button_width(spec: &DialogSpec) -> Option<f32> {
+/// Width the button labels ask for, where the footer does not simply share out the dialog's width.
+fn measured_width(spec: &DialogSpec) -> Option<f32> {
+    if spec.left_action.is_some() {
+        return [Some(spec.primary.label.as_str()), spec.secondary.as_deref()].into_iter().flatten()
+            .filter_map(|label| render::measure_text(label, theme::font_family(), 14., 400).ok())
+            .map(|m| m.0.ceil() + 24.)
+            .reduce(f32::max);
+    }
     (!spec.single_button_full_width && spec.secondary.is_none() && spec.left_action.is_none()).then(
         || {
             render::measure_text(&spec.primary.label, theme::font_family(), 14., 400)
@@ -326,7 +333,7 @@ pub fn footer_for_spec(spec: &DialogSpec, width: f32, height: f32) -> FooterLayo
         height,
         spec.secondary.is_some(),
         spec.left_action.is_some(),
-        single_button_width(spec),
+        measured_width(spec),
     )
 }
 fn px(r: RectF, dpi: u32) -> RectF {
@@ -390,7 +397,7 @@ pub fn draw_frame(
         theme.border,
     )?;
     ctx.stroke_rounded_rect(
-        px(RectF::new(0.5, 0.5, width - 0.5, height - 0.5), dpi),
+        px(RectF::new(0., 0., width, height), dpi),
         8. * s,
         s,
         theme.border,
@@ -421,7 +428,7 @@ fn draw_footer_state(
     left: Option<&str>,
     focused: Option<usize>,
     hovered: Option<usize>,
-    single_width: Option<f32>,
+    measured: Option<f32>,
     theme: &Theme,
     dpi: u32,
 ) -> Result<()> {
@@ -430,7 +437,7 @@ fn draw_footer_state(
         height,
         secondary.is_some(),
         left.is_some(),
-        single_width,
+        measured,
     );
     for (r, label, style, index) in [
         Some((
@@ -548,8 +555,7 @@ pub(crate) fn draw_contents(
             if let Some(card) = l.list {
                 let s = dpi as f32 / 96.;
                 let card = px(translate(card, -scroll), dpi);
-                ctx.fill_rounded_rect(card, 8. * s, theme.surface_raised)?;
-                ctx.stroke_rounded_rect(card, 8. * s, s, theme.border_subtle)?;
+                ctx.framed_rounded_rect(card, 8. * s, s, theme.surface_raised, theme.border_subtle)?;
                 for (row, r) in spec.rows.iter().zip(&l.rows) {
                     let color = if row.kind == RowKind::Caption {
                         theme.secondary
@@ -600,8 +606,7 @@ pub(crate) fn draw_contents(
                     let r = translate(r, -scroll);
                     let p = px(r, dpi);
                     let s = dpi as f32 / 96.;
-                    ctx.fill_rounded_rect(p, 4. * s, theme.control)?;
-                    ctx.stroke_rounded_rect(p, 4. * s, s, theme.border)?;
+                    ctx.framed_rounded_rect(p, 4. * s, s, theme.control, theme.border)?;
                     if focus == Some(Focus::Field) {
                         ctx.fill_rect(
                             px(
@@ -664,7 +669,7 @@ pub(crate) fn draw_contents(
             Focus::Left => Some(2),
             _ => None,
         }),
-        single_button_width(spec),
+        measured_width(spec),
         theme,
         dpi,
     )

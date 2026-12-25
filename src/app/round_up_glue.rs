@@ -31,7 +31,7 @@ impl App {
         if self.opts.mode == super::Mode::Preview && settings_path == settings_store::default_path()
         {
             self.settings.round_up.paused_reason =
-                Some("Round-up is paused in previews that share the real settings file.".into());
+                Some(crate::lang::tr("Round-up is paused in previews that share the real settings file.").into());
             return false;
         }
         let pending = self.settings.round_up.migration_pending;
@@ -50,9 +50,7 @@ impl App {
                 Ok(_) => self.round_up_layout_copied = true,
                 Err(error) => {
                     log(&format!("round-up: paused, layout backup failed: {error}"));
-                    self.settings.round_up.paused_reason = Some(format!(
-                        "Round-up is paused: your layout could not be backed up. {error}"
-                    ));
+                    self.settings.round_up.paused_reason = Some(crate::trf!("Round-up is paused: your layout could not be backed up. {}", error));
                     return false;
                 }
             }
@@ -62,9 +60,7 @@ impl App {
                 log(&format!(
                     "round-up: migrated settings could not be saved: {error}"
                 ));
-                self.settings.round_up.paused_reason = Some(format!(
-                    "Round-up is paused: the settings could not be saved. {error}"
-                ));
+                self.settings.round_up.paused_reason = Some(crate::trf!("Round-up is paused: the settings could not be saved. {}", error));
                 return false;
             }
             self.settings_stamp = self.settings_file_stamp();
@@ -127,8 +123,8 @@ impl App {
             dialog::notice(
                 self.surface_hwnd,
                 light,
-                "Round-up",
-                "The time zone could not be read, so Round-up cannot check the desktop now.",
+                crate::lang::tr("Round-up"),
+                crate::lang::tr("The time zone could not be read, so Round-up cannot check the desktop now."),
             );
             return 0;
         };
@@ -140,14 +136,14 @@ impl App {
             .map(|i| crate::item_facts::facts_for(&i.shell))
             .collect();
         let name_of = |layout: &crate::model::Layout, d: &Destination| match d {
-            Destination::Desktop => "the desktop".to_string(),
+            Destination::Desktop => crate::lang::tr("the desktop").to_string(),
             Destination::Corral { id } => layout
                 .groups
                 .iter()
                 .find(|g| g.id == *id && matches!(g.content, GroupContent::Items { .. }))
-                .map_or("a Corral that no longer exists".to_string(), |g| {
+                .map_or(crate::lang::tr("a Corral that no longer exists").to_string(), |g| {
                     if g.title.trim().is_empty() {
-                        "Unnamed Corral".to_string()
+                        crate::lang::tr("Unnamed Corral").to_string()
                     } else {
                         g.title.clone()
                     }
@@ -174,17 +170,15 @@ impl App {
             return 0;
         }
         // The automatic backup is what makes this undoable: without it nothing moves.
-        if let Err(error) = self.snapshot_capture_automatic("Before Round-up") {
+        if let Err(error) = self.snapshot_capture_automatic(crate::lang::tr("Before Round-up")) {
             log(&format!(
                 "round-up: automatic backup failed, nothing moved: {error}"
             ));
             dialog::notice(
                 self.surface_hwnd,
                 light,
-                "Round-up did not move anything",
-                &format!(
-                    "The automatic backup could not be saved, so no icons were moved.\n{error}"
-                ),
+                crate::lang::tr("Round-up did not move anything"),
+                &crate::trf!("The automatic backup could not be saved, so no icons were moved.\n{}", error),
             );
             return 0;
         }
@@ -206,13 +200,12 @@ impl App {
             dialog::notice(
                 self.surface_hwnd,
                 light,
-                "Round-up",
-                &format!(
-                    "{unchecked} {} could not be checked and stayed where {} {}.",
-                    if unchecked == 1 { "icon" } else { "icons" },
-                    if unchecked == 1 { "it" } else { "they" },
-                    if unchecked == 1 { "was" } else { "were" },
-                ),
+                crate::lang::tr("Round-up"),
+                &if unchecked == 1 {
+                    crate::lang::tr("1 icon could not be checked and stayed where it was.").to_string()
+                } else {
+                    crate::trf!("{} icons could not be checked and stayed where they were.", unchecked)
+                },
             );
         }
         if moved > 0 {

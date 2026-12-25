@@ -30,11 +30,10 @@ impl GroupInfo {
     /// Picker text: the title, or "Unnamed Corral with N icons" for a blank one.
     pub fn picker_text(&self) -> String {
         if self.title.trim().is_empty() {
-            format!(
-                "Unnamed Corral with {} icon{}",
-                self.items,
-                if self.items == 1 { "" } else { "s" }
-            )
+            match self.items {
+                1 => crate::lang::tr("Unnamed Corral with 1 icon").to_string(),
+                n => crate::trf!("Unnamed Corral with {} icons", n),
+            }
         } else {
             self.title.clone()
         }
@@ -42,7 +41,7 @@ impl GroupInfo {
 
     pub fn link_text(&self) -> String {
         if self.title.trim().is_empty() {
-            "Unnamed Corral".to_string()
+            crate::lang::tr("Unnamed Corral").to_string()
         } else {
             self.title.clone()
         }
@@ -67,11 +66,11 @@ pub fn corral_exists(groups: &[GroupInfo], id: u64) -> bool {
 /// Destination as chips and sentences name it.
 pub fn destination_text(destination: Option<&Destination>, groups: &[GroupInfo]) -> String {
     match destination {
-        Some(Destination::Desktop) => "Leave on the desktop".into(),
+        Some(Destination::Desktop) => crate::lang::tr("Leave on the desktop").into(),
         Some(Destination::Corral { id }) => find(groups, *id)
             .map(GroupInfo::link_text)
-            .unwrap_or_else(|| "Corral missing".into()),
-        None => "Choose a Corral".into(),
+            .unwrap_or_else(|| crate::lang::tr("Corral missing").into()),
+        None => crate::lang::tr("Choose a Corral").into(),
     }
 }
 
@@ -80,15 +79,15 @@ pub fn sentence_destination(destination: Option<&Destination>, groups: &[GroupIn
     match destination {
         Some(Destination::Corral { id }) => find(groups, *id)
             .map(GroupInfo::link_text)
-            .unwrap_or_else(|| "a Corral that no longer exists".into()),
-        _ => "a Corral you choose".into(),
+            .unwrap_or_else(|| crate::lang::tr("a Corral that no longer exists").into()),
+        _ => crate::lang::tr("a Corral you choose").into(),
     }
 }
 
 /// Text of the "When no rule matches" dropdown.
 pub fn default_dest_text(settings: &Settings, groups: &[GroupInfo]) -> String {
     match &settings.round_up.default_destination {
-        Destination::Desktop => "Leave it on the desktop".into(),
+        Destination::Desktop => crate::lang::tr("Leave it on the desktop").into(),
         other => destination_text(Some(other), groups),
     }
 }
@@ -195,10 +194,6 @@ fn inside(r: RectF, p: (i32, i32)) -> bool {
     p.0 as f32 >= r.left && (p.0 as f32) < r.right && p.1 as f32 >= r.top && (p.1 as f32) < r.bottom
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 /// Word wrap that also breaks a single over-long token (a file name, a stored rule string).
 fn wrap_all(text: &str, size: f32, weight: u16, width: f32, dpi: u32) -> Result<Vec<String>> {
     let size = scf(size, dpi);
@@ -261,7 +256,7 @@ fn layout_with(
     scrolls: bool,
 ) -> Result<Lay> {
     let d = |v: f32| scf(v, dpi);
-    let header = page_header(TITLE, SUBTITLE, dpi, width, scroll, scrolls)?;
+    let header = page_header(crate::lang::tr(TITLE), crate::lang::tr(SUBTITLE), dpi, width, scroll, scrolls)?;
     let (x, right) = (header.x0, header.right);
     let mut hits = Vec::new();
     let mut contexts = Vec::new();
@@ -277,7 +272,7 @@ fn layout_with(
     let narrow = (right - x) / d(1.) < 520.;
 
     if let Some(reason) = &round_up.paused_reason {
-        blocks.push(Block::Notice(notice(&mut c, "Round-up is paused", reason)?));
+        blocks.push(Block::Notice(notice(&mut c, crate::lang::tr("Round-up is paused"), reason)?));
     } else {
         blocks.push(Block::Section(default_section(
             &mut c, settings, groups, narrow,
@@ -296,29 +291,24 @@ fn layout_with(
         let unchecked = UNCHECKED.with(|u| u.get());
         let mut messages = Vec::new();
         if missing > 0 {
-            messages.push(format!(
-                "{} to a Corral that no longer exists. They wait until the Corral is back or you choose another one.",
-                plural(missing, "rule points", "rules point")
-            ));
+            messages.push(if missing == 1 {
+                crate::lang::tr("1 rule points to a Corral that no longer exists. They wait until the Corral is back or you choose another one.").to_string()
+            } else {
+                crate::trf!("{} rules point to a Corral that no longer exists. They wait until the Corral is back or you choose another one.", missing)
+            });
         }
         if unchecked > 0 {
-            messages.push(format!(
-                "{} could not be checked. {} where {} {}.",
-                plural(unchecked, "icon", "icons"),
-                if unchecked == 1 {
-                    "It stays"
-                } else {
-                    "They stay"
-                },
-                if unchecked == 1 { "it" } else { "they" },
-                if unchecked == 1 { "is" } else { "are" },
-            ));
+            messages.push(if unchecked == 1 {
+                crate::lang::tr("1 icon could not be checked. It stays where it is.").to_string()
+            } else {
+                crate::trf!("{} icons could not be checked. They stay where they are.", unchecked)
+            });
         }
         if !messages.is_empty() {
             let title = if missing > 0 {
-                "Some Corrals are missing"
+                crate::lang::tr("Some Corrals are missing")
             } else {
-                "Some icons could not be checked"
+                crate::lang::tr("Some icons could not be checked")
             };
             blocks.push(Block::Notice(notice(&mut c, title, &messages.join(" "))?));
         }
@@ -385,13 +375,13 @@ fn default_section(
     let dpi = c.dpi;
     let d = |v: f32| scf(v, dpi);
     let (label_rect, top) = begin(c);
-    let h = d(if narrow { 96. } else { 58. });
+    let h = d(if narrow { 86. } else { 48. });
     let rect = RectF::new(c.x + d(1.), c.y, c.right - d(1.), c.y + h);
     let control = RectF::new(
         c.right - d(237.),
-        if narrow { c.y + d(54.) } else { c.y + d(13.) },
+        if narrow { c.y + d(44.) } else { c.y + d(8.) },
         c.right - d(17.),
-        if narrow { c.y + d(86.) } else { c.y + d(45.) },
+        if narrow { c.y + d(76.) } else { c.y + d(40.) },
     );
     c.hits.push((
         control,
@@ -408,7 +398,7 @@ fn default_section(
         },
     };
     c.y += h;
-    finish(c, "New icons", label_rect, top, vec![row])
+    finish(c, crate::lang::tr("New icons"), label_rect, top, vec![row])
 }
 
 fn review_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Result<Section> {
@@ -466,7 +456,7 @@ fn review_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Resu
         });
         c.y += h;
     }
-    Ok(finish(c, "Needs review", label_rect, top, rows))
+    Ok(finish(c, crate::lang::tr("Needs review"), label_rect, top, rows))
 }
 
 fn rules_section(
@@ -483,7 +473,7 @@ fn rules_section(
     for (index, rule) in settings.round_up.rules.iter().enumerate() {
         let gone = suspended(rule, groups);
         let dest = if gone {
-            "Corral missing".to_string()
+            crate::lang::tr("Corral missing").to_string()
         } else {
             destination_text(rule.destination.as_ref(), groups)
         };
@@ -497,19 +487,13 @@ fn rules_section(
         let text_left = c.x + d(49.);
         let text_w = (up_left - text_left - d(12.)).max(d(20.));
         let destination_name = sentence_destination(rule.destination.as_ref(), groups);
-        let sentence = rule.sentence(&destination_name);
         let title = rule.title(&destination_name);
         let label_lines = wrap_all(&title, 14., 400, text_w, c.dpi)?;
         let mut caption = String::new();
-        if rule.preset.is_some() {
-            caption.push_str("Built in");
-        }
         if rule.needs_update() {
-            caption.push_str(if caption.is_empty() { "" } else { ". " });
-            caption.push_str("Needs an update of Corral.");
+            caption.push_str(crate::lang::tr("Needs an update of Corral."));
         } else if !rule.name.trim().is_empty() {
-            caption.push_str(if caption.is_empty() { "" } else { ". " });
-            caption.push_str(&sentence);
+            caption = rule.summary();
         }
         let caption_lines = if caption.is_empty() {
             Vec::new()
@@ -570,7 +554,7 @@ fn rules_section(
     });
     c.y += d(44.);
     let _ = narrow;
-    Ok(finish(c, "Your rules", label_rect, top, rows))
+    Ok(finish(c, crate::lang::tr("Your rules"), label_rect, top, rows))
 }
 
 fn running_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Result<Section> {
@@ -580,7 +564,7 @@ fn running_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Res
     let (label_rect, top) = begin(c);
     let mut rows = Vec::new();
     for n in 0..2 {
-        let desc = if n == 0 { KEEP_DESC } else { RUN_DESC };
+        let desc = crate::lang::tr(if n == 0 { KEEP_DESC } else { RUN_DESC });
         let text_w = (c.right - c.x - d(if n == 1 { 128. } else { 104. })).max(d(80.));
         let lines = super::wrap(desc, d(12.), 400, text_w)?.len().max(1);
         let h = (d(38.) + d(16.) * lines as f32 + d(4.)).max(d(58.));
@@ -601,12 +585,11 @@ fn running_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Res
         rows.push(Row { rect, kind });
         c.y += h;
     }
-    Ok(finish(c, "Running", label_rect, top, rows))
+    Ok(finish(c, crate::lang::tr("Running"), label_rect, top, rows))
 }
 
-const KEEP_DESC: &str = "Check icons you did not place yourself when they change. Changing a rule never sorts the desktop.";
-const RUN_DESC: &str =
-    "See what would move first, then decide. Icons you placed yourself stay put.";
+const KEEP_DESC: &str = "Icons are sorted again when they change. The ones you placed yourself stay put.";
+const RUN_DESC: &str = "You see what would move first.";
 
 pub fn content_height(
     settings: &Settings,
@@ -747,7 +730,7 @@ pub fn draw_focused(
             ),
         )
     };
-    text(TITLE, lay.header.title_rect, 28., true, t.text)?;
+    text(crate::lang::tr(TITLE), lay.header.title_rect, 28., true, t.text)?;
     for (line, r) in &lay.header.subtitle {
         text(line, *r, 14., false, t.secondary)?;
     }
@@ -757,8 +740,7 @@ pub fn draw_focused(
             Block::Notice(n) => draw_notice(ctx, n, &t, dpi)?,
             Block::Section(sec) => {
                 text(sec.label, sec.label_rect, 14., true, t.text)?;
-                ctx.fill_rounded_rect(sec.card, d(8.), t.surface)?;
-                ctx.stroke_rounded_rect(sec.card, d(8.), d(1.), t.border)?;
+                ctx.framed_rounded_rect(sec.card, d(8.), d(1.), t.surface, t.border)?;
                 for (n, row) in sec.rows.iter().enumerate() {
                     draw_row(ctx, sec, n, row, theme, &t, dpi, ring)?;
                 }
@@ -971,7 +953,7 @@ fn draw_row(
             )?;
         }
         Kind::Add => text(
-            "+  Add a rule\u{2026}",
+            crate::lang::tr("+  Add a rule\u{2026}"),
             RectF::new(left, r.top, right, r.bottom),
             14.,
             false,
@@ -1003,7 +985,7 @@ fn draw_row(
                 ctx,
                 Control::Button(ButtonStyle::Secondary),
                 buttons[0],
-                "Rewrite\u{2026}",
+                crate::lang::tr("Rewrite\u{2026}"),
                 false,
                 t,
                 dpi,
@@ -1012,7 +994,7 @@ fn draw_row(
                 ctx,
                 Control::Button(ButtonStyle::Subtle),
                 buttons[1],
-                "Dismiss",
+                crate::lang::tr("Dismiss"),
                 false,
                 t,
                 dpi,
@@ -1025,26 +1007,12 @@ fn draw_row(
         } => {
             let tr = if *stacked { right } else { c.left - d(16.) };
             text(
-                "When no rule matches",
-                RectF::new(left, r.top + d(10.), tr, r.top + d(30.)),
+                crate::lang::tr("When no rule matches"),
+                RectF::new(left, r.top + d(if *stacked { 12. } else { 14. }), tr, r.top + d(if *stacked { 32. } else { 34. })),
                 14.,
                 false,
                 t.text,
             )?;
-            let desc = "Where a new icon goes if none of the rules below applies.";
-            for (i, line) in super::wrap(desc, d(12.), 400, (tr - left).max(d(40.)))?
-                .iter()
-                .enumerate()
-            {
-                let top = r.top + d(32. + 16. * i as f32);
-                text(
-                    line,
-                    RectF::new(left, top, tr, top + d(16.)),
-                    12.,
-                    false,
-                    t.secondary,
-                )?;
-            }
             control(
                 ctx,
                 Control::Dropdown,
@@ -1067,8 +1035,8 @@ fn draw_row(
                 r,
                 left,
                 toggle.left - d(16.),
-                "Keep Round-up active",
-                KEEP_DESC,
+                crate::lang::tr("Keep Round-up active"),
+                crate::lang::tr(KEEP_DESC),
                 t,
                 dpi,
             )?;
@@ -1080,8 +1048,8 @@ fn draw_row(
                 r,
                 left,
                 c.left - d(16.),
-                "Sort the desktop now",
-                RUN_DESC,
+                crate::lang::tr("Sort the desktop now"),
+                crate::lang::tr(RUN_DESC),
                 t,
                 dpi,
             )?;
@@ -1089,7 +1057,7 @@ fn draw_row(
                 ctx,
                 Control::Button(ButtonStyle::Secondary),
                 *c,
-                "Run now",
+                crate::lang::tr("Run now"),
                 false,
                 t,
                 dpi,

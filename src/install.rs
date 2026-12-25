@@ -8,18 +8,18 @@ use windows::core::{HSTRING, Interface};
 /// Install this program, or replace an installed one the way an update does. Settings are never touched.
 pub fn run() -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = removal::install_exe().ok_or("There is no folder for programs (LOCALAPPDATA is not set).")?;
+    let exe = removal::install_exe().ok_or(crate::lang::tr("There is no folder for programs (LOCALAPPDATA is not set)."))?;
     if !removal::same_path(&me, &exe) {
         let folder = home::folder_of(&exe);
         place(&me, &exe, |new| update::replace(&exe, new, &folder.join("layout.json"), &folder.join("settings.json")))?;
     }
-    removal::write_own_entry(&exe).map_err(|e| format!("Corral is installed, but Windows' list of apps could not be changed: {e}"))?;
-    add_to_start_menu(&exe).map_err(|e| format!("Corral is installed, but not in the Start menu: {e}"))
+    removal::write_own_entry(&exe).map_err(|e| crate::trf!("Corral is installed, but Windows' list of apps could not be changed: {}", e))?;
+    add_to_start_menu(&exe).map_err(|e| crate::trf!("Corral is installed, but not in the Start menu: {}", e))
 }
 
 /// Copy `me` to `exe`; `replace` swaps an installed one that differs.
 fn place(me: &Path, exe: &Path, replace: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    let copy = |e: std::io::Error| format!("Couldn't copy Corral to {}: {e}", exe.display());
+    let copy = |e: std::io::Error| crate::trf!("Couldn't copy Corral to {}: {}", exe.display(), e);
     let new = exe.with_file_name("corral-update.exe");
     std::fs::create_dir_all(exe.parent().unwrap_or(exe)).map_err(copy)?;
     let bytes = std::fs::read(me).map_err(copy)?;
@@ -69,7 +69,7 @@ fn write_link(path: &Path, exe: &Path) -> Result<(), String> {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(exe.as_os_str()))?;
         link.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap_or(exe).as_os_str()))?;
-        link.SetDescription(windows::core::w!("Organize your desktop icons"))?;
+        link.SetDescription(&crate::lang::w("Organize your desktop icons"))?;
         link.cast::<IPersistFile>()?.Save(&HSTRING::from(path.as_os_str()), true)
     };
     save().map_err(|e| e.message())

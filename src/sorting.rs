@@ -146,8 +146,8 @@ pub fn order(keys: &[SortKey], method: u32, flags: u32, collator: &dyn Collator)
 /// " File", or "File" without an extension.
 pub fn fallback_type_text(file_name: &str) -> String {
     match file_name.rsplit_once('.') {
-        Some((_, ext)) if !ext.is_empty() => format!("{} File", ext.to_uppercase()),
-        _ => "File".to_string(),
+        Some((_, ext)) if !ext.is_empty() => crate::trf!("{} File", ext.to_uppercase()),
+        _ => crate::lang::tr("File").to_string(),
     }
 }
 

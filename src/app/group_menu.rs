@@ -9,7 +9,7 @@ use crate::tabs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR};
 use super::{App, log};
 use super::portals::qa_portal_menu_choice;
 
@@ -60,9 +60,9 @@ fn content_view_menu(view: crate::view_state::View, zoom: Option<u16>) -> Vec<cr
     use crate::portal_menu::{self, Item};
     use crate::view_state::View;
     vec![
-        Item::radio((BASE + VIEW_ICONS as usize) as u32, "Icons", view == View::Icons),
-        Item::radio((BASE + VIEW_LIST as usize) as u32, "List", view == View::List),
-        Item::radio((BASE + VIEW_DETAILS as usize) as u32, "Details", view == View::Details),
+        Item::radio((BASE + VIEW_ICONS as usize) as u32, crate::lang::tr("Icons"), view == View::Icons),
+        Item::radio((BASE + VIEW_LIST as usize) as u32, crate::lang::tr("List"), view == View::List),
+        Item::radio((BASE + VIEW_DETAILS as usize) as u32, crate::lang::tr("Details"), view == View::Details),
         Item::separator(),
         portal_menu::icon_size_menu(view, zoom, (BASE + ICON_SIZE_SMALL as usize) as u32),
     ]
@@ -104,16 +104,16 @@ const CMD_PRESET_REVERT: usize = 0x54F;
 fn tab_menu_commands(index: usize, count: usize, locked: bool) -> Vec<(u32, &'static str, bool)> {
     if count < 2 || index >= count { return Vec::new() }
     vec![
-        (CMD_TAB_LEFT, "Move tab left", !locked && index > 0),
-        (CMD_TAB_RIGHT, "Move tab right", !locked && index + 1 < count),
-        (CMD_TAB_REMOVE, "Remove from tabs", !locked),
-        (CMD_TAB_SEPARATE, "Separate all tabs", !locked),
+        (CMD_TAB_LEFT, crate::lang::tr("Move tab left"), !locked && index > 0),
+        (CMD_TAB_RIGHT, crate::lang::tr("Move tab right"), !locked && index + 1 < count),
+        (CMD_TAB_REMOVE, crate::lang::tr("Remove from tabs"), !locked),
+        (CMD_TAB_SEPARATE, crate::lang::tr("Separate all tabs"), !locked),
     ]
 }
 
 /// A tab title in the "Show tab" list: `&` is doubled for the menu, 40 characters at most.
 fn tab_menu_label(title: &str) -> String {
-    let title = if title.is_empty() { "Unnamed Corral" } else { title };
+    let title = if title.is_empty() { crate::lang::tr("Unnamed Corral") } else { title };
     let mut shown: String = title.chars().take(40).collect();
     if title.chars().count() > 40 { shown.push('\u{2026}'); }
     shown.replace('&', "&&")
@@ -164,12 +164,12 @@ pub(super) struct ViewMenuState {
 
 /// "Fold", the first of the entries that act on the Corral itself.
 fn fold_entry(s: &ViewMenuState) -> Option<Entry> {
-    s.rollup_enabled.then_some(Entry::Item { cmd: ROLL_UP, label: "Fold", checked: s.rolled })
+    s.rollup_enabled.then_some(Entry::Item { cmd: ROLL_UP, label: crate::lang::tr_as("Fold this Corral", "Fold"), checked: s.rolled })
 }
 
 /// "Keep visible in Clear view", the last of them.
 fn clear_view_entry(s: &ViewMenuState) -> Option<Entry> {
-    s.quick_hide_entry.map(|checked| Entry::Item { cmd: QUICK_HIDE, label: "Keep visible in Clear view", checked })
+    s.quick_hide_entry.map(|checked| Entry::Item { cmd: QUICK_HIDE, label: crate::lang::tr("Keep visible in Clear view"), checked })
 }
 
 /// The part of the Look submenu that concerns this Corral, in its fixed order and wording.
@@ -178,27 +178,27 @@ fn look_menu_entries(s: &ViewMenuState) -> Vec<Entry> {
         .iter()
         .zip(model::OPACITY_STEPS)
         .enumerate()
-        .map(|(i, (label, step))| Entry::Item { cmd: OPACITY_FIRST + i as u32, label, checked: s.opacity == step })
+        .map(|(i, (label, step))| Entry::Item { cmd: OPACITY_FIRST + i as u32, label: crate::lang::tr(label), checked: s.opacity == step })
         .collect();
     if s.any_translucent {
         opacity.push(Entry::Separator);
-        opacity.push(Entry::Item { cmd: DISABLE_TRANSPARENCY, label: "Ignore individual Corral opacity", checked: s.transparency_disabled });
+        opacity.push(Entry::Item { cmd: DISABLE_TRANSPARENCY, label: crate::lang::tr("Ignore individual Corral opacity"), checked: s.transparency_disabled });
     }
     let mut v = vec![
-        Entry::Popup { label: "Opacity", items: opacity },
+        Entry::Popup { label: crate::lang::tr("Opacity"), items: opacity },
         Entry::Popup {
-            label: "Titlebar position",
-            items: vec![Entry::Item { cmd: TITLE_EDGE, label: "Place title below Corrals near the screen top", checked: s.title_edge_auto_adjust }],
+            label: crate::lang::tr("Titlebar position"),
+            items: vec![Entry::Item { cmd: TITLE_EDGE, label: crate::lang::tr("Place title below Corrals near the screen top"), checked: s.title_edge_auto_adjust }],
         },
         Entry::Separator,
-        Entry::Item { cmd: EDIT_COLOR, label: "Colors…", checked: false },
-        Entry::Item { cmd: COPY_COLOR, label: "Copy color", checked: false },
+        Entry::Item { cmd: EDIT_COLOR, label: crate::lang::tr("Colors…"), checked: false },
+        Entry::Item { cmd: COPY_COLOR, label: crate::lang::tr("Copy color"), checked: false },
     ];
     if s.can_paste {
-        v.push(Entry::Item { cmd: PASTE_COLOR, label: "Paste color", checked: false });
+        v.push(Entry::Item { cmd: PASTE_COLOR, label: crate::lang::tr("Paste color"), checked: false });
     }
     if s.has_own_style {
-        v.push(Entry::Item { cmd: RESET_COLOR, label: "Reset color", checked: false });
+        v.push(Entry::Item { cmd: RESET_COLOR, label: crate::lang::tr("Reset color"), checked: false });
     }
     v
 }
@@ -265,12 +265,11 @@ fn qa_message_box() -> Option<MESSAGEBOX_RESULT> {
     }
 }
 
-fn message_box(owner: HWND, text: PCWSTR, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+fn message_box(owner: HWND, text: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     qa_message_box().unwrap_or_else(|| {
-        let text=unsafe{text.to_string()}.unwrap_or_default();
         if flags.0 & 0x0f == MB_YESNO.0 {
-            if crate::dialog::confirm(owner,crate::dialog::system_light(),"Corral",&text,"Continue",false){IDYES}else{IDNO}
-        }else{crate::dialog::notice(owner,crate::dialog::system_light(),"Corral",&text);IDOK}
+            if crate::dialog::confirm(owner,crate::dialog::system_light(),"Corral",text,crate::lang::tr("Continue"),false){IDYES}else{IDNO}
+        }else{crate::dialog::notice(owner,crate::dialog::system_light(),"Corral",text);IDOK}
     })
 }
 
@@ -283,8 +282,8 @@ fn qa_edit_color() -> Option<u32> {
 }
 
 fn combine_tab_spec(target: &str, target_tabs: usize, source: &str, source_tabs: usize) -> crate::dialog::DialogSpec {
-    let mut spec = crate::dialog::DialogSpec::new("Combine into tabs?", tabs::join_sentence(target, target_tabs, source, source_tabs), "Combine");
-    spec.checks.push(crate::dialog::Checkbox::new("Don't ask again", false));
+    let mut spec = crate::dialog::DialogSpec::new(crate::lang::tr("Combine into tabs?"), tabs::join_sentence(target, target_tabs, source, source_tabs), crate::lang::tr("Combine"));
+    spec.checks.push(crate::dialog::Checkbox::new(crate::lang::tr("Don't ask again"), false));
     spec
 }
 
@@ -320,7 +319,7 @@ impl App {
             } else {
                 let title_of = |id| {
                     self.layout.groups.iter().find(|g| g.id == id).map(|g| self.portal_title(g)).filter(|t| !t.is_empty())
-                        .unwrap_or_else(|| "Unnamed Corral".to_string())
+                        .unwrap_or_else(|| crate::lang::tr("Unnamed Corral").to_string())
                 };
                 let spec = combine_tab_spec(&title_of(dest.active), dest.members.len(), &title_of(incoming.active), incoming.members.len());
                 accepted_tab_combine(&crate::dialog::show(self.tab_menu_owner(zone.target), crate::dialog::system_light(), spec))
@@ -374,7 +373,7 @@ impl App {
             }
             Err(model::TabCommitError::Write(e)) => {
                 log(&format!("tab edit not saved: {e}"));
-                crate::dialog::notice(self.tab_menu_owner(0), crate::dialog::system_light(), "Corral", "Couldn't save the layout, so nothing was changed.");
+                crate::dialog::notice(self.tab_menu_owner(0), crate::dialog::system_light(), "Corral", crate::lang::tr("Couldn't save the layout, so nothing was changed."));
                 false
             }
             Err(model::TabCommitError::Tab(e)) => {
@@ -475,16 +474,16 @@ impl App {
             let Ok(sub) = CreatePopupMenu() else { return Vec::new() };
             if let Ok(list) = CreatePopupMenu() {
                 self.append_tab_list(list, &view.members, view.active);
-                let _ = AppendMenuW(sub, MF_POPUP, list.0 as usize, w!("Show tab"));
+                let _ = AppendMenuW(sub, MF_POPUP, list.0 as usize, &crate::lang::w("Show tab"));
             }
             if let Ok(styles) = CreatePopupMenu() {
                 let first = BASE as u32 + CMD_TAB_STYLE;
                 for (i, label) in TAB_STYLE_LABELS.iter().enumerate() {
-                    let _ = AppendMenuW(styles, MF_STRING, first as usize + i, &HSTRING::from(*label));
+                    let _ = AppendMenuW(styles, MF_STRING, first as usize + i, &crate::lang::w(label));
                 }
                 let last = first + TAB_STYLE_LABELS.len() as u32 - 1;
                 let _ = CheckMenuRadioItem(styles, first, last, first + self.settings.tabs_style.min(3), MF_BYCOMMAND.0);
-                let _ = AppendMenuW(sub, MF_POPUP, styles.0 as usize, w!("Tab style"));
+                let _ = AppendMenuW(sub, MF_POPUP, styles.0 as usize, &crate::lang::w("Tab style"));
             }
             let commands = tab_menu_commands(index, view.members.len(), self.layout.desktop_locked);
             if !commands.is_empty() { let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null()); }
@@ -493,8 +492,8 @@ impl App {
                 let _ = AppendMenuW(sub, flags, BASE + cmd as usize, &HSTRING::from(label));
             }
             let added = match at {
-                Some(pos) => InsertMenuW(menu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, w!("Tabs")),
-                None => AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Tabs")),
+                Some(pos) => InsertMenuW(menu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, &crate::lang::w("Tabs")),
+                None => AppendMenuW(menu, MF_POPUP, sub.0 as usize, &crate::lang::w("Tabs")),
             };
             if added.is_err() { let _ = DestroyMenu(sub); return Vec::new() }
         }
@@ -590,7 +589,7 @@ impl App {
             return;
         }
         let after = self.layout_to_save().into_owned();
-        self.undo.record("Remove Corral", before, &after);
+        self.undo.record(crate::lang::tr("Remove Corral"), before, &after);
         if let Some(view) = &view {
             if view.active == id {
                 if let Some(remaining) = view.members.iter().copied().find(|m| *m != id).and_then(|m| tabs::collect(&self.layout.groups, m)) {
@@ -657,20 +656,20 @@ impl App {
                     if self.group_view(id) == crate::view_state::View::Details {
                         if let Ok(columns) = CreatePopupMenu() {
                             self.append_columns_menu(columns, id);
-                            let _ = AppendMenuW(view_menu, MF_POPUP, columns.0 as usize, w!("Columns"));
+                            let _ = AppendMenuW(view_menu, MF_POPUP, columns.0 as usize, &crate::lang::w("Columns"));
                         }
                     }
-                    let _ = AppendMenuW(menu, MF_POPUP, view_menu.0 as usize, w!("&View"));
+                    let _ = AppendMenuW(menu, MF_POPUP, view_menu.0 as usize, &crate::lang::w("&View"));
                 }
                 if let Ok(sort) = CreatePopupMenu() {
-                    let _ = AppendMenuW(sort, MF_STRING, BASE + SORT_NONE as usize, w!("None"));
+                    let _ = AppendMenuW(sort, MF_STRING, BASE + SORT_NONE as usize, &crate::lang::w("None"));
                     let _ = AppendMenuW(sort, MF_SEPARATOR, 0, PCWSTR::null());
-                    for (offset, label) in [(SORT_NAME, w!("Name")), (SORT_SIZE, w!("Size")), (SORT_TYPE, w!("Item type")), (SORT_MODIFIED, w!("Date modified")), (SORT_CREATED, w!("Date created"))] {
+                    for (offset, label) in [(SORT_NAME, &crate::lang::w("Name")), (SORT_SIZE, &crate::lang::w("Size")), (SORT_TYPE, &crate::lang::w("Item type")), (SORT_MODIFIED, &crate::lang::w("Date modified")), (SORT_CREATED, &crate::lang::w("Date created"))] {
                         let _ = AppendMenuW(sort, MF_STRING, BASE + offset as usize, label);
                     }
                     if method != sorting::METHOD_NONE {
                         let _ = AppendMenuW(sort, MF_SEPARATOR, 0, PCWSTR::null());
-                        let _ = AppendMenuW(sort, MF_STRING, REVERSE_ID, w!("Reverse order"));
+                        let _ = AppendMenuW(sort, MF_STRING, REVERSE_ID, &crate::lang::w("Reverse order"));
                         if flags & sorting::FLAG_REVERSE != 0 {
                             CheckMenuItem(sort, REVERSE_ID as u32, (MF_BYCOMMAND | MF_CHECKED).0);
                         }
@@ -681,7 +680,7 @@ impl App {
                         let item = (BASE + offset as usize) as u32;
                         let _ = CheckMenuRadioItem(sort, item, item, item, MF_BYCOMMAND.0);
                     }
-                    let _ = AppendMenuW(menu, MF_POPUP, sort.0 as usize, w!("S&ort by"));
+                    let _ = AppendMenuW(menu, MF_POPUP, sort.0 as usize, &crate::lang::w("S&ort by"));
                 }
                 self.append_new_section(menu, id);
             });
@@ -717,7 +716,7 @@ impl App {
 
     pub(super) fn append_new_section(&self, menu: HMENU, id: u64) {
         let Some(room) = self.new_section_offer(id) else { return };
-        let _ = unsafe { AppendMenuW(menu, if room { MF_STRING } else { MF_STRING | MF_GRAYED }, BASE + NEW_SECTION as usize, w!("New section")) };
+        let _ = unsafe { AppendMenuW(menu, if room { MF_STRING } else { MF_STRING | MF_GRAYED }, BASE + NEW_SECTION as usize, &crate::lang::w("New section")) };
     }
 
     /// The menu every Corral, Gate and note has, always in this order. `content` appends what depends on what is
@@ -725,8 +724,8 @@ impl App {
     pub(super) fn append_common_menu(&self, menu: HMENU, id: u64, state: &ViewMenuState, content: impl FnOnce(HMENU)) -> Vec<u64> {
         const CONFIGURE_ID: usize = BASE + CONFIGURE as usize;
         unsafe {
-            let _ = AppendMenuW(menu, MF_STRING, BASE + RENAME as usize, w!("Rename Corral"));
-            let _ = AppendMenuW(menu, MF_STRING, BASE + FIND as usize, w!("Find...\tCtrl+F"));
+            let _ = AppendMenuW(menu, MF_STRING, BASE + RENAME as usize, &crate::lang::w("Rename Corral"));
+            let _ = AppendMenuW(menu, MF_STRING, BASE + FIND as usize, &crate::lang::w("Find...\tCtrl+F"));
             self.append_open_all(menu, id, BASE + OPEN_ALL as usize);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             append_entries(menu, fold_entry(state).as_slice());
@@ -736,7 +735,7 @@ impl App {
             self.append_move_to_range_menu(menu, id, state.all_pages_entry);
             append_entries(menu, clear_view_entry(state).as_slice());
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, CONFIGURE_ID, w!("Configure Corral..."));
+            let _ = AppendMenuW(menu, MF_STRING, CONFIGURE_ID, &crate::lang::w("Configure Corral..."));
             crate::app_icon::set_menu_item_icon(menu, CONFIGURE_ID as u32, self.group_dpi(id));
             tabs
         }
@@ -752,33 +751,33 @@ impl App {
                 }
                 if self.previous_look_settings.is_some() {
                     let _ = AppendMenuW(preset_menu, MF_SEPARATOR, 0, PCWSTR::null());
-                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_REVERT, w!("Revert last preset"));
+                    let _ = AppendMenuW(preset_menu, MF_STRING, CMD_PRESET_REVERT, &crate::lang::w("Revert last preset"));
                 }
-                let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, w!("Look &presets"));
+                let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, &crate::lang::w("Look &presets"));
             }
             if let Ok(glyph_menu) = CreatePopupMenu() {
                 let current_glyph = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| g.icon_glyph.as_deref());
-                let _ = AppendMenuW(glyph_menu, MF_STRING, CMD_GLYPH_NONE, w!("None"));
+                let _ = AppendMenuW(glyph_menu, MF_STRING, CMD_GLYPH_NONE, &crate::lang::w("None"));
                 if current_glyph.is_none() {
                     let _ = CheckMenuRadioItem(glyph_menu, CMD_GLYPH_NONE as u32, CMD_GLYPH_NONE as u32, CMD_GLYPH_NONE as u32, MF_BYCOMMAND.0);
                 }
                 let _ = AppendMenuW(glyph_menu, MF_SEPARATOR, 0, PCWSTR::null());
                 for (i, (key, label, sym)) in crate::look_presets::TITLE_GLYPHS.iter().enumerate() {
                     let cmd = CMD_GLYPH_FIRST + i;
-                    let text = format!("{sym}  {label}");
+                    let text = format!("{sym}  {}", crate::lang::tr(label));
                     let _ = AppendMenuW(glyph_menu, MF_STRING, cmd, &HSTRING::from(text));
                     if current_glyph.is_some_and(|g| g.eq_ignore_ascii_case(key)) {
                         let _ = CheckMenuRadioItem(glyph_menu, cmd as u32, cmd as u32, cmd as u32, MF_BYCOMMAND.0);
                     }
                 }
-                let _ = AppendMenuW(menu, MF_POPUP, glyph_menu.0 as usize, w!("Title &icon"));
+                let _ = AppendMenuW(menu, MF_POPUP, glyph_menu.0 as usize, &crate::lang::w("Title &icon"));
             }
-            let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW_COUNTS, w!("Show item counts"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW_COUNTS, &crate::lang::w("Show item counts"));
             if self.settings.show_item_counts {
                 CheckMenuItem(menu, CMD_SHOW_COUNTS as u32, (MF_BYCOMMAND | MF_CHECKED).0);
             }
             append_entries(menu, &look_menu_entries(state));
-            let _ = AppendMenuW(parent, MF_POPUP, menu.0 as usize, w!("&Look"));
+            let _ = AppendMenuW(parent, MF_POPUP, menu.0 as usize, &crate::lang::w("&Look"));
         }
     }
 
@@ -975,7 +974,7 @@ impl App {
         if below && !self.settings.title_edge_auto_adjust {
             message_box(
                 self.surface_hwnd,
-                w!("Titles will now stay above Corrals near the screen top.\n\nFor a Corral already docked there, drag it away from the edge to apply the change."),
+                crate::lang::tr("Titles will now stay above Corrals near the screen top.\n\nFor a Corral already docked there, drag it away from the edge to apply the change."),
                 MB_ICONINFORMATION,
             );
         }
@@ -1020,7 +1019,7 @@ impl App {
         let owner = self.groups.iter().find(|g| g.id == id).map(|g| g.hwnd).unwrap_or(self.surface_hwnd);
         let answer = message_box(
             owner,
-            w!("Restore the shared colors for this Corral?\n\nIts custom color settings will be cleared."),
+            crate::lang::tr("Restore the shared colors for this Corral?\n\nIts custom color settings will be cleared."),
             MB_YESNO | MB_ICONQUESTION,
         );
         if answer != IDYES {
@@ -1169,8 +1168,8 @@ impl App {
     /// Close glyph: Yes/No confirmation, then remove; files are untouched.
     pub(super) fn confirm_remove_group(&mut self, id: u64) {
         let owner = self.tab_menu_owner(id);
-        if crate::dialog::confirm(owner,crate::dialog::system_light(),"Remove this Corral?",
-            "Remove this Corral from the layout?\n\nThe files stay on your desktop.","Remove",true) {
+        if crate::dialog::confirm(owner,crate::dialog::system_light(),crate::lang::tr("Remove this Corral?"),
+            crate::lang::tr("The files stay on your desktop."),crate::lang::tr("Remove"),true) {
             self.remove_group(id);
         }
     }

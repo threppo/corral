@@ -170,7 +170,7 @@ pub(super) fn plan_style_action(
     let (mut layout, mut settings) = (stored.0.clone(), stored.1.clone());
     style_request::apply(&mut layout, &mut settings, action).map_err(str::to_string)?;
     if matches!(action, Action::ResetAll) {
-        backup().map_err(|e| format!("Couldn't save a backup first, so nothing was reset. {e}"))?;
+        backup().map_err(|e| crate::trf!("Couldn't save a backup first, so nothing was reset. {}", e))?;
     }
     let shared = matches!(action, Action::ResetBase | Action::ResetAll | Action::EditAll { .. });
     let touches_layout = !matches!(action, Action::ResetBase | Action::EditAll { .. });

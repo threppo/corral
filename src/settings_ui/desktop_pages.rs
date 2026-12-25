@@ -1,5 +1,6 @@
 //! U2 page-specific compound rows. Geometry is shared by rendering, hit testing and focus.
 //! These are Corral designs from settings-redesign-spec section 7.
+use crate::lang::tr;
 use super::*;
 
 pub(super) fn owns(page: Page) -> bool {
@@ -9,16 +10,37 @@ pub(super) fn owns(page: Page) -> bool {
     )
 }
 pub(super) fn grid(kind: RowKind) -> bool {
-    matches!(kind, RowKind::ExploreTile | RowKind::TabStyleTile | RowKind::PresetTile)
+    matches!(kind, RowKind::ExploreTile | RowKind::TabStyleTile | RowKind::PresetTile | RowKind::Scene | RowKind::PictureTile)
 }
 pub(super) fn custom(kind: RowKind) -> bool {
-    grid(kind) || matches!(kind, RowKind::Status | RowKind::NumberedStep)
+    grid(kind) || kind == RowKind::Status
+}
+/// The click on one choice of a setting, drawn as a segment or as a picture.
+pub(super) fn choice_hit(row: &Row, value: i64) -> Hit {
+    if row.bind == Some(Field::SwipeAnimate) {
+        Hit::AnimationMode(value)
+    } else if row.secondary_bind.is_some() {
+        Hit::FoldMode(value)
+    } else {
+        row.bind.map_or(Hit::Nothing, |f| Hit::Radio(f, value))
+    }
+}
+/// Whether two clicks choose between values of the same setting.
+pub(super) fn same_choice(a: Hit, b: Hit) -> bool {
+    match (a, b) {
+        (Hit::Radio(f, _), Hit::Radio(g, _)) => f == g,
+        (Hit::FoldMode(_), Hit::FoldMode(_)) | (Hit::AnimationMode(_), Hit::AnimationMode(_)) => true,
+        _ => false,
+    }
 }
 /// The Look preset a tile stands for.
 pub(super) fn preset(row: &Row) -> Option<crate::look_presets::LookPreset> {
     crate::look_presets::LookPreset::ALL.get(usize::try_from(row.value).ok()?).copied()
 }
-pub(super) fn columns(kind: RowKind, width: f32) -> usize {
+pub(super) fn columns(kind: RowKind, count: usize, width: f32) -> usize {
+    if matches!(kind, RowKind::Scene | RowKind::PictureTile) {
+        return count.clamp(1, 3);
+    }
     // Four 132-DIP tab tiles cannot fit the minimum content width without cutting their labels.
     // Keep Welcome in two columns; tab previews wrap to two columns below 564 DIPs.
     if kind == RowKind::TabStyleTile && width >= 564.0 {
@@ -29,6 +51,14 @@ pub(super) fn columns(kind: RowKind, width: f32) -> usize {
         2
     }
 }
+/// The moving picture of a tile: a choice has a frame around it, a gesture does not.
+fn scene_picture(row: &Row, x: f32, y: f32, w: f32, dpi: u32) -> RectF {
+    let inset = if row.kind == RowKind::PictureTile { scf(8.0, dpi).round() } else { 0.0 };
+    let (left, top, width) = (x.round() + inset, y.round() + inset, (w - 2.0 * inset).round());
+    RectF::new(left, top, left + width, top + row.picture.map_or(0.0, |p| p.height(width)))
+}
+/// The text under it: size and line height.
+fn caption_size(kind: RowKind) -> (f32, f32) { if kind == RowKind::PictureTile { (14.0, 20.0) } else { (12.0, 16.0) } }
 /// The picture on a preset tile, and the DPI at which the sample Corral fits it with a margin.
 fn preset_picture(x: f32, y: f32, w: f32, dpi: u32) -> (RectF, u32) {
     let (inset, margin) = (scf(8.0, dpi), scf(10.0, dpi));
@@ -45,16 +75,22 @@ pub(super) fn row_height(row: &Row, width: f32, dpi: u32) -> Result<f32> {
     if row.kind == RowKind::PresetTile {
         return Ok(preset_picture(0.0, 0.0, width, dpi).0.bottom + scf(36.0, dpi));
     }
+    if matches!(row.kind, RowKind::Scene | RowKind::PictureTile) {
+        let picture = scene_picture(row, 0.0, 0.0, width, dpi);
+        let (size, line) = caption_size(row.kind);
+        let lines = wrap(tr(row.text), scf(size, dpi), 600, picture.right - picture.left - scf(4.0, dpi))?.len() as f32;
+        return Ok(picture.bottom + scf(if row.kind == RowKind::PictureTile { 16.0 } else { 8.0 } + lines * line, dpi));
+    }
     let reserved = match row.kind {
         RowKind::ExploreTile => 102.0,
         RowKind::Status => 104.0,
         _ => 36.0,
     };
     let text_width = (width - scf(reserved, dpi)).max(scf(40.0, dpi));
-    let title = wrap(row.text, scf(14.0, dpi), 600, text_width)?.len() as f32 * scf(20.0, dpi);
+    let title = wrap(tr(row.text), scf(14.0, dpi), 600, text_width)?.len() as f32 * scf(20.0, dpi);
     let desc = row
         .desc
-        .map(|s| wrap(s, scf(12.0, dpi), 400, text_width))
+        .map(|s| wrap(tr(s), scf(12.0, dpi), 400, text_width))
         .transpose()?
         .map_or(0.0, |v| v.len() as f32 * scf(16.0, dpi));
     Ok((title + desc + scf(26.0, dpi)).max(scf(
@@ -112,27 +148,44 @@ pub(super) fn draw(
     let t = kit::theme::Theme::new(theme.light);
     let (row, x, y, w, h) = (&lay.row, lay.x, lay.y, lay.w, lay.h);
     let px = |v| scf(v, dpi);
+    if matches!(row.kind, RowKind::Scene | RowKind::PictureTile) {
+        let bounds = RectF::new(x, y, x + w, y + h);
+        let choice = row.kind == RowKind::PictureTile;
+        let selected = choice && row.current_value(settings) == row.value;
+        let under = if !choice { theme.panel_bg } else if lay.enabled && control_pointer_state(bounds).0 { t.control_hover } else { t.surface };
+        if choice {
+            ctx.framed_rounded_rect(bounds, px(8.0), px(if selected { 2.0 } else { 1.0 }), under, if selected { t.accent } else { t.border })?;
+        }
+        let picture = scene_picture(row, x, y, w, dpi);
+        if let Some(scene) = row.picture {
+            if lay.enabled { super::scenes::show(ctx, picture, scene, under)?; } else { scene.draw(ctx, picture, scene.rest())?; }
+        }
+        let (size, line) = caption_size(row.kind);
+        let mut yy = picture.bottom + px(if choice { 7.0 } else { 6.0 });
+        for text_line in wrap(tr(row.text), px(size), if selected { 600 } else { 400 }, picture.right - picture.left - px(4.0))? {
+            text(ctx, &text_line, RectF::new(picture.left + px(2.0), yy, picture.right, yy + px(line)), size, if selected { 600 } else { 400 }, if choice { t.text } else { t.secondary }, dpi)?;
+            yy += px(line);
+        }
+        if !lay.enabled { ctx.fill_rect(bounds, super::with_alpha(theme.panel_bg, 150))?; }
+        return Ok(());
+    }
     if grid(row.kind) {
         let bounds = RectF::new(x, y, x + w, y + h);
         let hovered = control_pointer_state(bounds).0;
-        ctx.fill_rounded_rect(
-            bounds,
-            px(8.0),
-            if hovered { t.control_hover } else { t.surface },
-        )?;
         let selected = row.kind == RowKind::TabStyleTile && settings.get(Field::TabsStyle) == row.value
             || row.kind == RowKind::PresetTile && preset(row).is_some_and(|p| p.is_current(settings));
-        ctx.stroke_rounded_rect(
+        ctx.framed_rounded_rect(
             bounds,
             px(8.0),
             px(if selected { 2.0 } else { 1.0 }),
+            if hovered { t.control_hover } else { t.surface },
             if selected { t.accent } else { t.border },
         )?;
         if let Some(preset) = preset(row).filter(|_| row.kind == RowKind::PresetTile) {
             let (picture, small) = preset_picture(x, y, w, dpi);
             super::sample_corral::draw_preset(ctx, picture, small, settings, preset, theme)?;
             let label = RectF::new(picture.left + px(2.0), picture.bottom + px(7.0), picture.right, picture.bottom + px(27.0));
-            return text(ctx, row.text, label, 14.0, if selected { 600 } else { 400 }, t.text, dpi);
+            return text(ctx, tr(row.text), label, 14.0, if selected { 600 } else { 400 }, t.text, dpi);
         }
     }
     if row.kind == RowKind::TabStyleTile {
@@ -171,9 +224,11 @@ pub(super) fn draw(
                 let r = RectF::new(left, strip.top, left + tw, strip.bottom);
                 // Only Rounded has rounded tabs.
                 let radius = if row.value == 3 { 6.0 } else { 0.0 };
-                ctx.fill_rounded_rect(r, px(radius), if i == 0 { t.control } else { t.border })?;
+                let fill = if i == 0 { t.control } else { t.border };
                 if row.value >= 2 {
-                    ctx.stroke_rounded_rect(r, px(radius), px(1.0), t.border_strong)?;
+                    ctx.framed_rounded_rect(r, px(radius), px(1.0), fill, t.border_strong)?;
+                } else {
+                    ctx.fill_rounded_rect(r, px(radius), fill)?;
                 }
                 ctx.fill_rect(
                     RectF::new(
@@ -219,7 +274,7 @@ pub(super) fn draw(
         )?;
         return text(
             ctx,
-            row.text,
+            tr(row.text),
             RectF::new(x + px(39.0), y + px(86.0), x + w - px(10.0), y + px(106.0)),
             14.0,
             400,
@@ -265,23 +320,10 @@ pub(super) fn draw(
         )?;
         (x + px(48.0), x + w - px(56.0), y + px(12.0))
     } else {
-        let badge = RectF::new(x, y + px(12.0), x + px(24.0), y + px(36.0));
-        ctx.fill_rounded_rect(badge, px(12.0), t.accent_subtle)?;
-        ctx.draw_text_cached(
-            &row.value.to_string(),
-            badge,
-            &style(
-                kit::theme::font_family(),
-                px(14.0),
-                600,
-                t.text,
-                Align::Center,
-            ),
-        )?;
-        (x + px(36.0), x + w, y + px(12.0))
+        (x, x + w, y + px(12.0))
     };
     let off = row.kind == RowKind::Status && !settings.is_on(Field::EnableCorral);
-    let title = if off { "Corral is off" } else { row.text };
+    let title = if off { crate::lang::tr("Corral is off") } else { tr(row.text) };
     for line in wrap(title, px(14.0), 600, right - tx)? {
         text(
             ctx,
@@ -296,7 +338,7 @@ pub(super) fn draw(
     }
     yy += px(2.0);
     if let Some(desc) = if off { Some(content::CORRAL_OFF_DESC) } else { row.desc } {
-        for line in wrap(desc, px(12.0), 400, right - tx)? {
+        for line in wrap(tr(desc), px(12.0), 400, right - tx)? {
             text(
                 ctx,
                 &line,
@@ -312,7 +354,7 @@ pub(super) fn draw(
     Ok(())
 }
 
-/// Radio-group arrow movement shared with the shell (including tab preview Left/Right).
+/// Arrow movement within a group of choices.
 pub(super) fn radio_step(key: usize, position: usize, len: usize) -> usize {
     if matches!(key, 0x26 | 0x25) {
         position.saturating_sub(1)
@@ -321,28 +363,6 @@ pub(super) fn radio_step(key: usize, position: usize, len: usize) -> usize {
     }
 }
 
-/// Pure U2 segmented keyboard adapter; the shell saves/reloads after applying this result.
-pub(super) fn segment_arrow(hit: Hit, key: usize, settings: &Settings) -> Option<i64> {
-    if !matches!(key, 0x25 | 0x27) {
-        return None;
-    }
-    let value = match hit {
-        Hit::AnimationMode(_) => settings.swipe_animation_style as i64,
-        Hit::Radio(Field::QuickHideWhat, _) => settings.get(Field::QuickHideWhat),
-        _ => return None,
-    };
-    Some((value + if key == 0x25 { -1 } else { 1 }).clamp(0, 2))
-}
-pub(super) fn apply_segment(settings: &mut Settings, hit: Hit, value: i64) -> bool {
-    match hit {
-        Hit::AnimationMode(_) => content::apply_animation(settings, value),
-        Hit::Radio(Field::QuickHideWhat, _) if (0..=2).contains(&value) => {
-            settings.set(Field::QuickHideWhat, value);
-            true
-        }
-        _ => false,
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -375,7 +395,7 @@ mod tests {
                         .sections
                         .iter()
                         .flat_map(|s| &s.rows)
-                        .filter(|r| grid(r.row.kind))
+                        .filter(|r| grid(r.row.kind) && r.row.kind != RowKind::Scene)
                         .collect();
                     assert_eq!(rows.len(), if page == Page::Welcome { 10 } else { 4 });
                     let targets = focus_targets_with(&s, &[], page, dpi, w, h, 0)?;
@@ -441,7 +461,7 @@ mod tests {
     #[test]
     fn u2_segmented_mapping_both_directions_and_keyboard() -> Result<()> {
         let mut s = settings();
-        let row = content(Page::Pages).sections[2].rows[0];
+        let row = content(Page::Pages).sections[3].rows[0];
         for value in [0, 1, 2, 1, 0, 2] {
             assert!(content::apply_animation(&mut s, value));
             assert_eq!(row.current_value(&s), value);
@@ -452,32 +472,17 @@ mod tests {
         let before = s.clone();
         assert!(!content::apply_animation(&mut s, 3));
         assert_eq!(before, s);
-        for hit in [Hit::AnimationMode(0), Hit::Radio(Field::QuickHideWhat, 0)] {
-            apply_segment(&mut s, hit, 0);
-            for key in [0x27, 0x27, 0x27, 0x25, 0x25, 0x25] {
-                let v = segment_arrow(hit, key, &s).unwrap();
-                assert!(apply_segment(&mut s, hit, v));
-            }
-            assert_eq!(segment_arrow(hit, 0x0d, &s), None);
-        }
         for dpi in [96, 120, 144, 240] {
             for page in [Page::Pages, Page::Hide] {
                 let lay = layout_page(page, &s, dpi, scf(760.0, dpi), scf(520.0, dpi), 0)?;
-                let row = lay
-                    .sections
-                    .iter()
-                    .flat_map(|s| &s.rows)
-                    .find(|r| r.row.kind == RowKind::Segmented)
-                    .unwrap();
-                let r = control_rect(row, dpi)?;
-                for i in 0..3 {
+                let tiles: Vec<_> = lay.sections.iter().flat_map(|s| &s.rows).filter(|r| r.row.kind == RowKind::PictureTile).collect();
+                assert_eq!(tiles.len(), 3);
+                for (i, tile) in tiles.iter().enumerate() {
+                    let i = i as i64;
                     let hit = hit_test(
                         &s,
                         page,
-                        (
-                            (r.left + (i as f32 + 0.5) * (r.right - r.left) / 3.0) as i32,
-                            ((r.top + r.bottom) / 2.0) as i32,
-                        ),
+                        ((tile.x + tile.w / 2.0) as i32, (tile.y + tile.h / 2.0) as i32),
                         dpi,
                         sc(760.0, dpi),
                         sc(520.0, dpi),
@@ -615,9 +620,9 @@ mod tests {
             let before = layout_page(Page::Tabs, &s, dpi, w as f32, h as f32, sc(80.0, dpi))?;
             s.set(Field::TabsMouseover, 1);
             let after = layout_page(Page::Tabs, &s, dpi, w as f32, h as f32, sc(80.0, dpi))?;
-            for row in before.sections[1].rows.iter().take(3) {
+            for row in before.sections[2].rows.iter().take(3) {
                 assert_eq!(
-                    after.sections[1]
+                    after.sections[2]
                         .rows
                         .iter()
                         .find(|r| r.row.bind == row.row.bind)
@@ -628,8 +633,9 @@ mod tests {
             }
             s.set(Field::QuickHideEnabled, 0);
             let lay = layout_page(Page::Hide, &s, dpi, w as f32, h as f32, 0)?;
-            assert!(lay.sections[1].rows[0].enabled);
-            assert!(!lay.sections[2].rows[0].enabled);
+            assert!(lay.sections[0].rows[0].enabled);
+            let later = lay.sections.iter().flat_map(|s| &s.rows).find(|r| r.row.bind == Some(Field::AutoHideIdle)).unwrap();
+            assert!(!later.enabled);
             s.set(Field::QuickHideEnabled, 1);
         }
         Ok(())
@@ -652,11 +658,12 @@ mod tests {
                 (Some(Field::LayoutPreserve), 0)
             ]
         );
-        assert_eq!(layout.sections[0].rows[3].gates, &[Gate::MultiMonitor]);
-        assert_eq!(layout.sections[0].rows[3].button_text, Some("Swap"));
+        let rows: Vec<_> = layout.sections.iter().flat_map(|s| &s.rows).collect();
+        let swap = layout.sections.iter().find(|s| s.rows.iter().any(|r| r.button_text == Some("Swap"))).unwrap();
+        assert!(swap.gates.contains(&Gate::MultiMonitor));
         assert!(!s.multi_monitor_options_visible(1));
         assert!(s.multi_monitor_options_visible(2));
-        assert_eq!(layout.sections[1].rows[2].range, Some((0, 100, 1)));
+        assert!(rows.iter().any(|r| r.range == Some((0, 100, 1))));
         for dpi in [96, 120, 144, 240] {
             for page in PAGES {
                 let lay = layout_page(page, &s, dpi, scf(760.0, dpi), scf(520.0, dpi), 0)?;

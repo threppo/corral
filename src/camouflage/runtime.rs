@@ -410,7 +410,7 @@ pub fn resolve(s: &crate::settings::Settings, g: &crate::model::Group, rect: [i3
     if auto {
         let background = colorref_rgb(recolor_colorref(look.color, fx));
         let alpha = crate::group_paint::see_through_alpha(look.see_through as i64);
-        let colour = auto_text_color(composite_backdrop(background, mean, 255 - alpha));
+        let colour = auto_text_color(composite_backdrop(background, s.finish().behind(mean, s.background_blur_enabled), 255 - alpha));
         fx.text = rgb_colorref([(colour >> 16) as u8, (colour >> 8) as u8, colour as u8]);
         fx.label = fx.text;
     }

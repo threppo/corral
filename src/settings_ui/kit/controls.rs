@@ -28,9 +28,6 @@ pub enum Control {
     Slider,
     StepSlider,
     ValueChip,
-    Swatch,
-    CustomSwatch,
-    AutoSwatch,
     Stepper,
     WarningBox,
 }
@@ -131,6 +128,114 @@ fn text(
     style.align = align;
     ctx.draw_text_cached(label, r, &style)
 }
+/// What a colour circle shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SwatchFill {
+    Color(Rgba),
+    /// Half light, half dark.
+    Auto,
+    /// A colour wheel; its middle shows the picked colour, else a plus.
+    Custom(Option<Rgba>),
+}
+/// Box of a colour circle, and the circle in it: the room around it is for the ring of the chosen one.
+pub const SWATCH_BOX: f32 = 32.;
+pub const SWATCH_DOT: f32 = 24.;
+
+/// Contrast of two opaque colours (WCAG).
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let l = |c: Rgba| {
+        let f = |v: u8| {
+            let v = v as f32 / 255.;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    };
+    let (a, b) = (l(a) + 0.05, l(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+fn mixed(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Rgba::new(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), 255)
+}
+/// The colour wheel as premultiplied pixels, with an edge as smooth as the other circles.
+fn wheel(size: usize, ring: f32, opacity: f32) -> Vec<u8> {
+    let (mid, outer) = (size as f32 / 2., size as f32 / 2.);
+    let mut out = vec![0u8; size * size * 4];
+    for (i, px) in out.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i % size) as f32 + 0.5 - mid, (i / size) as f32 + 0.5 - mid);
+        let d = x.hypot(y);
+        let shown = (outer - d + 0.5).clamp(0., 1.) * (d - (outer - ring) + 0.5).clamp(0., 1.) * opacity;
+        if shown <= 0. { continue }
+        let hue = (y.atan2(x) / std::f32::consts::TAU + 0.25).rem_euclid(1.) * 6.;
+        // a little softer than pure hues
+        let [r, g, b] = [(hue - 3.).abs() - 1., 2. - (hue - 2.).abs(), 2. - (hue - 4.).abs()].map(|v| 0.24 + 0.7 * v.clamp(0., 1.));
+        for (p, v) in px.iter_mut().zip([b, g, r, 1.]) {
+            *p = (v * shown * 255. + 0.5) as u8;
+        }
+    }
+    out
+}
+/// One circle, painted once: its edge is antialiased a single time, so it stays smooth.
+pub fn draw_swatch(ctx: &Ctx, bounds: RectF, fill: SwatchFill, state: VisualState, theme: &Theme, dpi: u32) -> Result<()> {
+    let r = snap_rect(bounds, dpi);
+    let s = dpi as f32 / 96.;
+    let c = |v| theme.color(v, state.enabled);
+    // Whole pixels, the same on both sides.
+    let margin = ((r.right - r.left - SWATCH_DOT * s) / 2.).round();
+    let size = r.right - r.left - 2. * margin;
+    let top = r.top + (((r.bottom - r.top) - size) / 2.).round();
+    let dot = RectF::new(r.left + margin, top, r.left + margin + size, top + size);
+    let radius = size / 2.;
+    // A colour close to the page gets an edge of its own tone; the others need none.
+    let ink = if theme.light { Rgba::new(0, 0, 0, 255) } else { Rgba::new(255, 255, 255, 255) };
+    let edge = |v: Rgba| (contrast(v, theme.surface) < 1.6).then(|| mixed(v, ink, 0.24));
+    match fill {
+        SwatchFill::Color(v) => match edge(v) {
+            Some(rim) => ctx.framed_rounded_rect(dot, radius, s, c(v), c(rim))?,
+            None => ctx.fill_rounded_rect(dot, radius, c(v))?,
+        },
+        SwatchFill::Auto => {
+            let mid = (dot.left + dot.right) / 2.;
+            let mid = mid.round();
+            for (clip, v) in [
+                (RectF::new(r.left, r.top, mid, r.bottom), Rgba::new(255, 255, 255, 255)),
+                (RectF::new(mid, r.top, r.right, r.bottom), Rgba::new(27, 29, 34, 255)),
+            ] {
+                ctx.with_clip(clip, |ctx| match edge(v) {
+                    Some(rim) => ctx.framed_rounded_rect(dot, radius, s, c(v), c(rim)),
+                    None => ctx.fill_rounded_rect(dot, radius, c(v)),
+                })?;
+            }
+        }
+        SwatchFill::Custom(picked) => {
+            let ring = (4. * s).round();
+            let pixels = wheel(size as usize, ring, if state.enabled { 1. } else { 0.4 });
+            ctx.draw_bitmap(&pixels, size as u32, size as u32, dot, 1.)?;
+            match picked {
+                Some(v) => {
+                    let gap = ring + (2. * s).round();
+                    ctx.fill_rounded_rect(inset(dot, gap), radius - gap, c(v))?;
+                }
+                None => {
+                    let (x, y, arm) = ((dot.left + dot.right) / 2., (dot.top + dot.bottom) / 2., (4. * s).round());
+                    // As even or odd as the circle, so both edges of the lines fall on whole pixels.
+                    let line = (1.5 * s).round().max(1.);
+                    let half = if line as i32 % 2 == size as i32 % 2 { line } else { line + 1. } / 2.;
+                    let arm = arm + half.fract();
+                    ctx.fill_rect(RectF::new(x - arm, y - half, x + arm, y + half), c(theme.text))?;
+                    ctx.fill_rect(RectF::new(x - half, y - arm, x + half, y + arm), c(theme.text))?;
+                }
+            }
+        }
+    }
+    if state.selected {
+        ctx.stroke_rounded_rect(r, (r.right - r.left) / 2., 2. * s, c(theme.text))?;
+    } else if state.hovered || state.pressed {
+        ctx.stroke_rounded_rect(r, (r.right - r.left) / 2., s, c(theme.control_strong))?;
+    }
+    Ok(())
+}
+
 /// Draw one primitive. `value` is an unrounded 0..1 slider fraction; other controls ignore it.
 /// Composed rows draw their text, descriptions, chip and trailing primitive separately.
 pub fn draw_control(
@@ -192,33 +297,21 @@ pub fn draw_control(
     } else {
         radius
     };
-    if let Some(fill) = fill {
-        ctx.fill_rounded_rect(r, rad, c(fill))?;
-    }
-    if let Some(border) = border {
-        ctx.stroke_rounded_rect(inset(r, s / 2.), rad, s, c(border))?;
+    match (fill, border) {
+        (Some(fill), Some(border)) => ctx.framed_rounded_rect(r, rad, s, c(fill), c(border))?,
+        (Some(fill), None) => ctx.fill_rounded_rect(r, rad, c(fill))?,
+        _ => {}
     }
     let mid_y = (r.top + r.bottom) / 2.;
     let mid_x = (r.left + r.right) / 2.;
     match kind {
         Control::Toggle => {
-            if state.selected || hover {
-                ctx.fill_rounded_rect(
-                    r,
-                    10. * s,
-                    c(if state.selected {
-                        if hover {
-                            theme.accent_hover
-                        } else {
-                            theme.accent
-                        }
-                    } else {
-                        theme.subtle_hover
-                    }),
-                )?;
-            }
-            if !state.selected {
-                ctx.stroke_rounded_rect(inset(r, s / 2.), 10. * s, s, c(theme.control_strong))?;
+            if state.selected {
+                ctx.fill_rounded_rect(r, 10. * s, c(if hover { theme.accent_hover } else { theme.accent }))?;
+            } else if hover {
+                ctx.framed_rounded_rect(r, 10. * s, s, c(theme.subtle_hover), c(theme.control_strong))?;
+            } else {
+                ctx.stroke_rounded_rect(r, 10. * s, s, c(theme.control_strong))?;
             }
             let knob = if hover { 14. } else { 12. } * s;
             let x = if state.selected {
@@ -247,17 +340,12 @@ pub fn draw_control(
             } else {
                 4. * s
             };
-            ctx.fill_rounded_rect(
-                r,
-                rad,
-                c(if state.selected {
-                    theme.accent
-                } else {
-                    theme.control
-                }),
-            )?;
             if !state.selected {
-                ctx.stroke_rounded_rect(inset(r, s / 2.), rad, s, c(theme.control_strong))?;
+                ctx.framed_rounded_rect(r, rad, s, c(theme.control), c(theme.control_strong))?;
+            } else {
+                ctx.fill_rounded_rect(r, rad, c(theme.accent))?;
+            }
+            if !state.selected {
             } else if kind == Control::Radio {
                 ctx.fill_rounded_rect(
                     RectF::new(
@@ -306,8 +394,7 @@ pub fn draw_control(
                 c(theme.accent),
             )?;
             let thumb = RectF::new(x - 10. * s, mid_y - 10. * s, x + 10. * s, mid_y + 10. * s);
-            ctx.fill_rounded_rect(thumb, 10. * s, c(theme.control))?;
-            ctx.stroke_rounded_rect(thumb, 10. * s, s, c(theme.border))?;
+            ctx.framed_rounded_rect(thumb, 10. * s, s, c(theme.control), c(theme.border))?;
             let dot = if state.pressed {
                 10.
             } else if hover {
@@ -325,52 +412,6 @@ pub fn draw_control(
                 dot / 2.,
                 c(theme.accent),
             )?;
-        }
-        Control::Swatch | Control::CustomSwatch | Control::AutoSwatch => {
-            let circle = RectF::new(
-                mid_x - 10. * s,
-                mid_y - 10. * s,
-                mid_x + 10. * s,
-                mid_y + 10. * s,
-            );
-            ctx.fill_rounded_rect(
-                circle,
-                10. * s,
-                c(if kind == Control::AutoSwatch {
-                    Rgba::new(255, 255, 255, 255)
-                } else {
-                    theme.control
-                }),
-            )?;
-            if kind == Control::AutoSwatch {
-                ctx.with_clip(RectF::new(mid_x, r.top, r.right, r.bottom), |ctx| {
-                    ctx.fill_rounded_rect(circle, 10. * s, c(Rgba::new(27, 29, 34, 255)))
-                })?;
-            }
-            ctx.stroke_rounded_rect(circle, 10. * s, s, c(theme.border_strong))?;
-            if kind == Control::CustomSwatch {
-                text(
-                    ctx,
-                    "+",
-                    circle,
-                    Type::Caption,
-                    dpi,
-                    c(theme.control_strong),
-                    Align::Center,
-                )?;
-            }
-            if hover || state.selected {
-                ctx.stroke_rounded_rect(
-                    inset(r, s),
-                    14. * s,
-                    if state.selected { 2. * s } else { s },
-                    c(if state.selected {
-                        theme.text
-                    } else {
-                        theme.border_strong
-                    }),
-                )?;
-            }
         }
         Control::Stepper => {
             let [minus, center, plus] = stepper_parts(bounds, dpi);
@@ -499,15 +540,11 @@ pub fn draw_segmented(
             dpi,
         );
         if i == selected {
-            ctx.fill_rounded_rect(
+            ctx.framed_rounded_rect(
                 r,
                 4. * dpi as f32 / 96.,
-                theme.color(theme.control, state.enabled),
-            )?;
-            ctx.stroke_rounded_rect(
-                inset(r, 0.5 * dpi as f32 / 96.),
-                4. * dpi as f32 / 96.,
                 dpi as f32 / 96.,
+                theme.color(theme.control, state.enabled),
                 theme.color(theme.border, state.enabled),
             )?;
             let mid = left + width / 2.;
@@ -573,9 +610,6 @@ mod tests {
             Control::StepSlider,
 
             Control::ValueChip,
-            Control::Swatch,
-            Control::CustomSwatch,
-            Control::AutoSwatch,
 
             Control::Stepper,
 
@@ -677,9 +711,6 @@ mod tests {
             Control::Segmented,
             Control::Slider,
             Control::StepSlider,
-            Control::Swatch,
-            Control::CustomSwatch,
-            Control::AutoSwatch,
             Control::Stepper,
 
             Control::WarningBox,
@@ -723,7 +754,6 @@ mod tests {
                                 Control::Dropdown => (220., 32.),
                                 Control::Slider => (240., 24.),
                                 Control::StepSlider => (240., 32.),
-                                Control::Swatch | Control::CustomSwatch | Control::AutoSwatch => (28., 28.),
                                 Control::Stepper => (104., 32.),
                                 _ => (80., 32.),
                             };

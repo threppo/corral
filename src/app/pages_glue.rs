@@ -226,12 +226,20 @@ impl App {
             frame.draw(|ctx| {
                 ctx.clear(Rgba::TRANSPARENT);
                 ctx.draw_bitmap(self.surface.pixels(), self.surface.width(), self.surface.height(), RectF::new(0.0, 0.0, w as f32, h as f32), 1.0)?;
-                for window in &self.groups {
-                    let Some(group) = self.layout.groups.iter().find(|g| g.id == window.id) else { continue };
-                    if group.all_pages || !self.page_group_visible(group) || matches!(self.drag, Drag::MoveGroup { id, .. } if id == group.id) { continue; }
+                let shown: Vec<_> = self.groups.iter().filter(|window| self.layout.groups.iter().find(|g| g.id == window.id).is_some_and(|group|
+                    !group.all_pages && self.page_group_visible(group) && !matches!(self.drag, Drag::MoveGroup { id, .. } if id == group.id))).collect();
+                for window in &shown {
+                    let Some(cast) = window.shadow.filter(|c| c.strength > 0) else { continue };
+                    let ((sw, sh), m) = (cast.size(), cast.margin() as f32);
+                    let mut picture = vec![0u8; (sw * sh * 4) as usize];
+                    cast.paint(&mut picture);
+                    let (x, y) = (window.rect.left as f32 - m, window.rect.top as f32 - m);
+                    ctx.draw_bitmap(&picture, sw as u32, sh as u32, RectF::new(x, y, x + sw as f32, y + sh as f32), self.qh_group_alpha(window.id) as f32 / 255.0)?;
+                }
+                for window in &shown {
                     let r = window.rect;
                     ctx.draw_bitmap(window.surface.pixels(), window.surface.width(), window.surface.height(),
-                        RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32), self.qh_group_alpha(group.id) as f32 / 255.0)?;
+                        RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32), self.qh_group_alpha(window.id) as f32 / 255.0)?;
                 }
                 Ok(())
             }).map_err(|e| e.to_string())?;
@@ -279,7 +287,7 @@ impl App {
         self.pages.animation = None;
         self.pages.touches.clear();
         self.pages.touch_pan.reset();
-        unsafe { let _ = KillTimer(self.message_window, TIMER_FRAME); }
+        super::frames::stop(self.message_window, TIMER_FRAME);
     }
 
     /// The transition ended on `target`. Nothing is stored here: a carried Corral takes the Range number at
@@ -299,7 +307,7 @@ impl App {
             self.page_hide_moving_layers();
             self.page_frame(&animation.from, &animation.to, animation.ref_page, animation.candidate, animation.width, animation.tween.value(now).round() as i32);
             self.pages.animation = Some(animation);
-            unsafe { SetTimer(self.message_window, TIMER_FRAME, motion::FRAME_MS as u32, None); }
+            super::frames::start(self.message_window, TIMER_FRAME);
         }
     }
 
@@ -363,7 +371,7 @@ impl App {
         });
         let to = self.page_snapshot(next);
         let (Some(from), Ok(to)) = (shown, to) else {
-            unsafe { let _ = KillTimer(self.message_window, TIMER_FRAME); }
+            super::frames::stop(self.message_window, TIMER_FRAME);
             self.page_finish(animation.target);
             return;
         };
@@ -383,7 +391,7 @@ impl App {
     /// A transition that is running ends where it was going (another feature needs a settled picture).
     pub(super) fn page_finish_motion(&mut self) {
         if let Some(animation) = self.pages.animation.take() {
-            unsafe { let _ = KillTimer(self.message_window, TIMER_FRAME); }
+            super::frames::stop(self.message_window, TIMER_FRAME);
             self.page_finish(animation.target);
         }
     }
@@ -624,7 +632,7 @@ impl App {
     pub(super) fn pages_settle(&mut self) {
         if self.settings.swipe_enabled {
             if let Some(animation) = self.pages.animation.take() {
-                unsafe { let _ = KillTimer(self.message_window, TIMER_FRAME); }
+                super::frames::stop(self.message_window, TIMER_FRAME);
                 self.pages.current = animation.target;
                 self.page_refresh();
             }
@@ -713,12 +721,12 @@ impl App {
         match id {
             TIMER_FRAME => {
                 let Some(animation) = self.pages.animation.take() else {
-                    unsafe { let _ = KillTimer(self.message_window, TIMER_FRAME); }
+                    super::frames::stop(self.message_window, TIMER_FRAME);
                     return true;
                 };
                 let now = motion::now_ms();
                 if animation.tween.finished(now) || !motion::animations_enabled() {
-                    unsafe { let _ = KillTimer(self.message_window, TIMER_FRAME); }
+                    super::frames::stop(self.message_window, TIMER_FRAME);
                     self.page_finish(animation.target);
                 } else {
                     let offset = animation.tween.value(now).round() as i32;

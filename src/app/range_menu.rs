@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR};
 
 /// Posted to the message window: show the name dialog (wparam 1 = a new Range, lparam = window that gets the
 /// focus back).
@@ -120,17 +120,17 @@ pub(super) fn menu_text(label: &str) -> HSTRING {
 
 pub(crate) fn name_spec(new: bool, label: &str, value: &str, error: Option<NameError>) -> DialogSpec {
     let mut spec = if new {
-        DialogSpec::new("New Range", "", "Create")
+        DialogSpec::new(crate::lang::tr("New Range"), "", crate::lang::tr("Create"))
     } else {
-        DialogSpec::new(format!("Rename {label}"), "", "Save")
+        DialogSpec::new(crate::trf!("Rename {}", label), "", crate::lang::tr("Save"))
     };
     spec.field = Some(Field {
         label: String::new(),
         value: value.into(),
         hint: match error {
             Some(e) => super::range_keys::name_error(e),
-            None if new => "For example Gaming or Work.",
-            None => "Leave it empty to remove the name.",
+            None if new => crate::lang::tr("For example Gaming or Work."),
+            None => crate::lang::tr("Leave it empty to remove the name."),
         }.into(),
         required: new,
         max_chars: MAX_NAME_CHARS,
@@ -140,11 +140,11 @@ pub(crate) fn name_spec(new: bool, label: &str, value: &str, error: Option<NameE
 
 /// The name dialog when the Range gets its name so that an app can show it.
 fn for_link(spec: &mut DialogSpec, app: &str, label: &str, new: bool, error: bool) {
-    if !new { spec.title = format!("Name {label}"); }
-    spec.body = format!("It shows when {app} opens.");
+    if !new { spec.title = crate::trf!("Name {}", label); }
+    spec.body = crate::trf!("It shows when {} opens.", app);
     if let Some(field) = &mut spec.field {
         field.required = true;
-        if !error { field.hint = "For example Gaming or Work.".into(); }
+        if !error { field.hint = crate::lang::tr("For example Gaming or Work.").into(); }
     }
 }
 
@@ -191,11 +191,11 @@ impl App {
             let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
             if !self.layout.desktop_locked {
                 let full = if count >= MAX_RANGES { MF_GRAYED } else { MF_STRING };
-                let _ = AppendMenuW(sub, MF_STRING | full, base + NEW, w!("New Range..."));
-                let _ = AppendMenuW(sub, MF_STRING, base + RENAME, w!("Rename this Range..."));
+                let _ = AppendMenuW(sub, MF_STRING | full, base + NEW, &crate::lang::w("New Range..."));
+                let _ = AppendMenuW(sub, MF_STRING, base + RENAME, &crate::lang::w("Rename this Range..."));
             }
-            let _ = AppendMenuW(sub, MF_STRING, base + SETTINGS, w!("Range settings"));
-            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Ranges"));
+            let _ = AppendMenuW(sub, MF_STRING, base + SETTINGS, &crate::lang::w("Range settings"));
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &crate::lang::w("Ranges"));
         }
     }
 
@@ -233,16 +233,16 @@ impl App {
         if let Some(link) = &ask.link {
             // the desktop stays where it is: the Range shows when the app opens
             if let Err(e) = super::item_range::link_all(&mut ranges, &link.entries, Some(number)) { log(&format!("ranges: apps not linked: {e:?}")); }
-            self.commit_ranges("Link app to Range", ranges);
+            self.commit_ranges(crate::lang::tr("Link app to Range"), ranges);
             return Ok(());
         }
         if let Some(id) = ask.moving.filter(|id| self.layout.groups.iter().any(|g| g.id == *id)) {
             // one undo step for the new Range and the move
-            self.commit_ranges("Move to new Range", ranges);
+            self.commit_ranges(crate::lang::tr("Move to new Range"), ranges);
             self.put_on_range(id, number);
             return Ok(());
         }
-        self.commit_ranges(if ask.new { "New Range" } else { "Edit Range" }, ranges);
+        self.commit_ranges(if ask.new { crate::lang::tr("New Range") } else { crate::lang::tr("Edit Range") }, ranges);
         if ask.new { self.page_to(number); } else if number == self.pages.current { self.dots_show(number); }
         Ok(())
     }
@@ -268,14 +268,14 @@ impl App {
                     let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
                 }
                 let full = if count >= MAX_RANGES { MF_GRAYED } else { MF_STRING };
-                let _ = AppendMenuW(sub, MF_STRING | full, MOVE_NEW, w!("New Range..."));
+                let _ = AppendMenuW(sub, MF_STRING | full, MOVE_NEW, &crate::lang::w("New Range..."));
             }
             if let Some(checked) = every {
                 let flags = if checked { MF_STRING | MF_CHECKED } else { MF_STRING };
                 let id = super::group_menu::MENU_BASE + super::group_menu::corral_cmd::ALL_PAGES as usize;
-                let _ = AppendMenuW(sub, flags, id, w!("Show on every Range"));
+                let _ = AppendMenuW(sub, flags, id, &crate::lang::w("Show on every Range"));
             }
-            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Move to Range"));
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &crate::lang::w("Move to Range"));
         }
     }
 
@@ -292,7 +292,7 @@ impl App {
         if target >= self.pages_count() || self.layout.desktop_locked { return true; }
         let Some(group) = self.layout.groups.iter().find(|g| g.id == shown) else { return true };
         if !group.all_pages && group.swipe_index == target { return true; }
-        self.push_undo_before("Move to Range");
+        self.push_undo_before(crate::lang::tr("Move to Range"));
         self.put_on_range(shown, target);
         true
     }
@@ -327,7 +327,7 @@ impl App {
         let own = tabs::collect(&self.layout.groups, id).map_or_else(|| vec![id], |v| v.members);
         let others: Vec<Rect> = self.layout.groups.iter()
             .filter(|g| !own.contains(&g.id) && tabs::body_visible(&self.layout.groups, g))
-            .filter(|g| crate::pages::group_visible(true, g.swipe_index, g.all_pages, target))
+            .filter(|g| crate::pages::group_visible(self.settings.swipe_enabled, g.swipe_index, g.all_pages, target))
             .map(|g| self.open_rect(g)).collect();
         let Some(work) = self.monitor_for(&group.monitor).map(|m| m.work) else { return };
         let (ox, oy) = self.origin();

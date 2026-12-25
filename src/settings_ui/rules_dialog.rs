@@ -148,15 +148,15 @@ fn default_condition(index: usize) -> Condition {
 /// Operator labels of a condition's kind.
 fn op_labels(c: &Condition) -> Vec<&'static str> {
     match c {
-        Condition::ItemType { .. } | Condition::ShortcutTarget { .. } => vec!["is", "is not"],
+        Condition::ItemType { .. } | Condition::ShortcutTarget { .. } => vec![crate::lang::tr("is"), crate::lang::tr("is not")],
         Condition::Extension { .. } | Condition::TargetExtension { .. } => {
-            EXTENSION_OPS.iter().map(|o| o.0).collect()
+            EXTENSION_OPS.iter().map(|o| crate::lang::tr(o.0)).collect()
         }
         Condition::Name { .. } | Condition::TargetPath { .. } => {
-            TEXT_OPS.iter().map(|o| o.0).collect()
+            TEXT_OPS.iter().map(|o| crate::lang::tr(o.0)).collect()
         }
-        Condition::Size { .. } => vec!["is at least", "is less than"],
-        Condition::Modified { .. } => vec!["is newer than", "is older than"],
+        Condition::Size { .. } => vec![crate::lang::tr("is at least"), crate::lang::tr("is less than")],
+        Condition::Modified { .. } => vec![crate::lang::tr("is newer than"), crate::lang::tr("is older than")],
         Condition::Unknown { .. } => Vec::new(),
     }
 }
@@ -231,8 +231,8 @@ fn value_kind(c: &Condition) -> Value {
 
 fn choice_labels(c: &Condition) -> Vec<&'static str> {
     match c {
-        Condition::ItemType { .. } => ITEM_TYPES.iter().map(|o| o.0).collect(),
-        Condition::ShortcutTarget { .. } => TARGET_KINDS.iter().map(|o| o.0).collect(),
+        Condition::ItemType { .. } => ITEM_TYPES.iter().map(|o| crate::lang::tr(o.0)).collect(),
+        Condition::ShortcutTarget { .. } => TARGET_KINDS.iter().map(|o| crate::lang::tr(o.0)).collect(),
         _ => Vec::new(),
     }
 }
@@ -260,7 +260,7 @@ fn set_choice(c: &mut Condition, i: usize) {
 fn unit_labels(c: &Condition) -> Vec<&'static str> {
     match c {
         Condition::Size { .. } => SIZE_UNITS.iter().map(|o| o.0).collect(),
-        Condition::Modified { .. } => TIME_UNITS.iter().map(|o| o.0).collect(),
+        Condition::Modified { .. } => TIME_UNITS.iter().map(|o| crate::lang::tr(o.0)).collect(),
         _ => Vec::new(),
     }
 }
@@ -330,11 +330,11 @@ impl Form {
             }
             Condition::Size { value, .. } => match text.trim().parse::<u64>() {
                 Ok(n) => value.n = n,
-                Err(_) => self.parse_error = Some("Enter a whole number."),
+                Err(_) => self.parse_error = Some(crate::lang::tr("Enter a whole number.")),
             },
             Condition::Modified { value, .. } => match text.trim().parse::<u32>() {
                 Ok(n) => value.n = n,
-                Err(_) => self.parse_error = Some("Enter a whole number."),
+                Err(_) => self.parse_error = Some(crate::lang::tr("Enter a whole number.")),
             },
             _ => {}
         }
@@ -392,7 +392,7 @@ impl EditorState {
             self.rule
                 .destination
                 .is_none()
-                .then(|| "Choose where matching icons go.".to_string())
+                .then(|| crate::lang::tr("Choose where matching icons go.").to_string())
         })
     }
 
@@ -641,14 +641,14 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
     };
     let inner = WIDTH_DIP - 48.;
     let mut y = 24.;
-    b.text(Type::DialogTitle, 24., y, inner, "Round-up rule", t.text);
+    b.text(Type::DialogTitle, 24., y, inner, crate::lang::tr("Round-up rule"), t.text);
     y += 36.;
     b.text(
         Type::Body,
         24.,
         y,
         inner,
-        "Icons that match these conditions go to the Corral you pick.",
+        crate::lang::tr("Icons that match these conditions go to the Corral you pick."),
         t.secondary,
     );
     y += 36.;
@@ -662,7 +662,7 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
             y,
             inner,
             32.,
-            "An icon matches when this is true:",
+            crate::lang::tr("An icon matches when this is true:"),
             t.text,
         );
     } else {
@@ -672,14 +672,14 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
             y,
             150.,
             32.,
-            "An icon matches when",
+            crate::lang::tr("An icon matches when"),
             t.text,
         );
         let seg = b.rect(180., y, 112., 32.);
         let selected = usize::from(st.mode() == MatchMode::Any);
         b.scene.draws.push(Draw::Segmented {
             rect: seg,
-            labels: ["All", "Any"],
+            labels: [crate::lang::tr("All"), crate::lang::tr("Any")],
             selected,
         });
         let half = b.d(56.);
@@ -695,7 +695,7 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
             true,
             false,
         );
-        b.text_in(Type::Body, 304., y, 300., 32., "of these are true:", t.text);
+        b.text_in(Type::Body, 304., y, 300., 32., crate::lang::tr("of these are true:"), t.text);
     }
     y += 44.;
 
@@ -704,14 +704,14 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
     for i in st.scroll..last {
         let form = &st.forms[i];
         let conj = if i == 0 {
-            "Where"
+            crate::lang::tr("Where")
         } else if st.mode() == MatchMode::Any {
             "or"
         } else {
             "and"
         };
         b.text_in(Type::Body, 24., y, 72., 32., conj, t.secondary);
-        let kind_label = kind_index(&form.cond).map_or("Needs an update", |k| KIND_LABELS[k]);
+        let kind_label = kind_index(&form.cond).map_or(crate::lang::tr("Needs an update"), |k| crate::lang::tr(KIND_LABELS[k]));
         b.combo(104., y, 170., kind_label, Act::Kind(i));
         if kind_index(&form.cond).is_some() {
             let ops = op_labels(&form.cond);
@@ -754,7 +754,7 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
                 y,
                 338.,
                 32.,
-                "Saved by a newer version of Corral. It is kept as it is.",
+                crate::lang::tr("Saved by a newer version of Corral. It is kept as it is."),
                 t.secondary,
             );
         }
@@ -783,16 +783,11 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
         }
     }
     if st.forms.len() > st.visible {
-        let text = format!(
-            "Conditions {} to {} of {}. Scroll to see the others.",
-            st.scroll + 1,
-            last,
-            st.forms.len()
-        );
+        let text = crate::trf!("Conditions {} to {} of {}. Scroll to see the others.", st.scroll + 1, last, st.forms.len());
         b.text(Type::Caption, 104., y - 4., 552., &text, t.secondary);
         y += 24.;
     }
-    b.link(100., y, "+  Add a condition", Act::Add, t.link);
+    b.link(100., y, crate::lang::tr("+  Add a condition"), Act::Add, t.link);
     y += 44.;
     let divider = b.rect(24., y, inner, 1.);
     b.boxed(divider, Some(t.border), None, 0.);
@@ -816,13 +811,13 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
         y,
         180.,
         32.,
-        "Send matching icons to",
+        crate::lang::tr("Send matching icons to"),
         t.text,
     );
     let dest = rules_page::destination_text(st.rule.destination.as_ref(), &st.groups);
     b.combo(212., y, 240., &dest, Act::Destination);
     y += 44.;
-    b.text_in(Type::Body, 24., y, 180., 32., "Rule name", t.text);
+    b.text_in(Type::Body, 24., y, 180., 32., crate::lang::tr("Rule name"), t.text);
     b.field(212., y, 444., EditKey::Name, &st.rule.name);
     y += 36.;
     b.text(
@@ -830,7 +825,7 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
         212.,
         y,
         444.,
-        "Leave it empty to name the rule automatically.",
+        crate::lang::tr("Leave it empty to name the rule automatically."),
         t.secondary,
     );
     y += 24.;
@@ -839,7 +834,7 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
     let error = st.error();
     let caption = match &error {
         Some(error) => error.clone(),
-        None if st.caption.is_empty() => "Checking today's desktop\u{2026}".to_string(),
+        None if st.caption.is_empty() => crate::lang::tr("Checking today's desktop\u{2026}").to_string(),
         None => st.caption.clone(),
     };
     let wrapped =
@@ -869,7 +864,7 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
             24.,
             y,
             inner,
-            "Date rules are checked only when Round-up runs, not on a timer.",
+            crate::lang::tr("Date rules are checked only when Round-up runs, not on a timer."),
             t.secondary,
         );
         y += 16.;
@@ -881,14 +876,14 @@ fn editor_scene(st: &EditorState, theme: &Theme, dpi: u32) -> Scene {
     y += 21.;
     if !st.is_new {
         let (label, color) = if st.rule.preset.is_some() {
-            ("Reset to default", t.link)
+            (crate::lang::tr("Reset to default"), t.link)
         } else {
-            ("Delete rule", t.danger)
+            (crate::lang::tr("Delete rule"), t.danger)
         };
         b.link(20., y, label, Act::DeleteRule, color);
     }
-    b.button(472., y, 88., "Cancel", Act::Cancel, true, false);
-    b.button(568., y, 88., "Save", Act::Save, error.is_none(), true);
+    b.button(472., y, 88., crate::lang::tr("Cancel"), Act::Cancel, true, false);
+    b.button(568., y, 88., crate::lang::tr("Save"), Act::Save, error.is_none(), true);
     y += 53.;
     b.scene.size = (b.d(WIDTH_DIP) as i32, b.d(y) as i32);
     b.scene
@@ -951,11 +946,11 @@ fn draw_scene(
                 stroke,
                 radius,
             } => {
-                if let Some(fill) = fill {
-                    ctx.fill_rounded_rect(*rect, *radius, *fill)?;
-                }
-                if let Some(stroke) = stroke {
-                    ctx.stroke_rounded_rect(*rect, *radius, scf(1., dpi).max(1.), *stroke)?;
+                match (fill, stroke) {
+                    (Some(fill), Some(stroke)) => ctx.framed_rounded_rect(*rect, *radius, scf(1., dpi), *fill, *stroke)?,
+                    (Some(fill), None) => ctx.fill_rounded_rect(*rect, *radius, *fill)?,
+                    (None, Some(stroke)) => ctx.stroke_rounded_rect(*rect, *radius, scf(1., dpi), *stroke)?,
+                    (None, None) => {}
                 }
             }
             Draw::Text {
@@ -1413,7 +1408,7 @@ fn refresh_caption(hwnd: HWND) {
                 &zone,
             ),
             (Err(message), _) => message.clone(),
-            (_, None) => "The time zone could not be read.".into(),
+            (_, None) => crate::lang::tr("The time zone could not be read.").into(),
         }
     };
     rebuild(hwnd, false);
@@ -1461,7 +1456,7 @@ fn on_act(hwnd: HWND, act: Act) {
             let items: Vec<_> = KIND_LABELS
                 .iter()
                 .enumerate()
-                .map(|(k, l)| ((*l).to_string(), Some(k) == current))
+                .map(|(k, l)| (crate::lang::tr(l).to_string(), Some(k) == current))
                 .collect();
             if let Some(k) = pick(hwnd, &items, anchor) {
                 let d = unsafe { &mut *ptr };
@@ -1554,16 +1549,16 @@ fn on_act(hwnd: HWND, act: Act) {
                 hwnd,
                 light,
                 if reset.is_some() {
-                    "Reset rule?"
+                    crate::lang::tr("Reset rule?")
                 } else {
-                    "Remove rule?"
+                    crate::lang::tr("Remove rule?")
                 },
                 if reset.is_some() {
-                    "Reset this rule to its default conditions?"
+                    crate::lang::tr("Reset this rule to its default conditions?")
                 } else {
-                    "Remove this Round-up rule?"
+                    crate::lang::tr("Remove this Round-up rule?")
                 },
-                if reset.is_some() { "Reset" } else { "Remove" },
+                if reset.is_some() { crate::lang::tr("Reset") } else { crate::lang::tr("Remove") },
                 reset.is_none(),
             );
             let d = unsafe { &mut *ptr };
@@ -1826,7 +1821,7 @@ fn run(owner: HWND, state: EditorState, theme: &Theme) -> (EditorState, bool) {
         let created = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             w!("CorralRulesDialog"),
-            w!("Round-up rule"),
+            &crate::lang::w("Round-up rule"),
             STYLE,
             pos.left,
             pos.top,
@@ -1919,13 +1914,17 @@ pub fn edit_rule(
     above: &[Rule],
     theme: &Theme,
 ) -> EditOutcome {
-    let (state, accepted) = run(owner, EditorState::new(rule, is_new, groups, above), theme);
+    let mut start = rule.clone();
+    start.name = rule.shown_name().to_string();
+    let (state, accepted) = run(owner, EditorState::new(&start, is_new, groups, above), theme);
     if !accepted {
         EditOutcome::Cancel
     } else if state.deleted {
         EditOutcome::Delete
     } else {
-        let mut rule = state.rule;
+        let shown = state.rule.name.clone();
+        let mut rule = Rule { name: rule.name.clone(), ..state.rule };
+        rule.take_name(&shown);
         rule.conditions = state.forms.into_iter().map(|f| f.cond).collect();
         EditOutcome::Ok(rule)
     }
@@ -1933,19 +1932,19 @@ pub fn edit_rule(
 
 /// "Rename…": the rule name alone, with "Reset to default" returning to the generated name.
 pub fn rename_rule(owner: HWND, rule: &mut Rule, theme: &Theme) -> bool {
-    let mut spec = crate::dialog::DialogSpec::new("Rename rule", "", "Save");
+    let mut spec = crate::dialog::DialogSpec::new(crate::lang::tr("Rename rule"), "", crate::lang::tr("Save"));
     spec.field = Some(crate::dialog::Field {
-        label: "Rule name".into(),
-        value: rule.name.clone(),
-        hint: "Leave it empty to name the rule automatically.".into(),
+        label: crate::lang::tr("Rule name").into(),
+        value: rule.shown_name().to_string(),
+        hint: crate::lang::tr("Leave it empty to name the rule automatically.").into(),
         required: false,
         max_chars: 255,
     });
-    spec.left_action = Some("Reset to default".into());
+    spec.left_action = Some(crate::lang::tr("Reset to default").into());
     let result = crate::dialog::show(owner, theme.light, spec);
     match result.action {
         crate::dialog::Action::Primary => {
-            rule.name = result.text.trim().into();
+            rule.take_name(result.text.trim());
             true
         }
         crate::dialog::Action::Left => {

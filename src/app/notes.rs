@@ -25,7 +25,7 @@ use windows::core::w;
 const PAD_X_DIP: i32 = 12;
 const PAD_Y_DIP: i32 = 10;
 const LINE_H_DIP: i32 = 22;
-const CHECK_SZ_DIP: i32 = 14;
+const CHECK_SZ_DIP: i32 = 16;
 const ADD_BTN_W_DIP: i32 = 96;
 const ADD_BTN_H_DIP: i32 = 24;
 const ADD_BTN_GAP_DIP: i32 = 6;
@@ -262,7 +262,7 @@ pub(crate) fn add_task_rect(body: Rect, dpi: u32, scroll_px: i32, text: &str) ->
     let y0 = body.top + pad_y + row_count * line_h + gap - scroll_px;
     let x0 = body.left + pad_x;
     let max_w = (body.width() - pad_x * 2).max(40);
-    let w = to_px(ADD_BTN_W_DIP, dpi).min(max_w);
+    let w = to_px(if crate::lang::polish() { 124 } else { ADD_BTN_W_DIP }, dpi).min(max_w);
     let h = to_px(ADD_BTN_H_DIP, dpi);
     Rect::new(x0, y0, x0 + w, y0 + h)
 }
@@ -396,7 +396,7 @@ pub(super) fn draw_notes_body(
                 shadow: None,
             };
             ctx.draw_text(
-                "Double-click to write a note",
+                crate::lang::tr("Double-click to write a note"),
                 RectF::new(
                     body.left as f32 + pad_x,
                     body.top as f32 + pad_y,
@@ -412,7 +412,7 @@ pub(super) fn draw_notes_body(
         let base_font = 13.0 * scale;
         let heading_font = 14.0 * scale;
         let shadow = if text_color.r > 180 {
-            Some((Rgba::new(0, 0, 0, 110), 1.0, 1.0))
+            Some(Rgba::new(0, 0, 0, 110))
         } else {
             None
         };
@@ -429,7 +429,7 @@ pub(super) fn draw_notes_body(
                     let box_left = body.left as f32 + pad_x;
                     let box_top = y0 + (line_h - check_sz) * 0.5;
                     let box_r = RectF::new(box_left, box_top, box_left + check_sz, box_top + check_sz);
-                    let rad = 3.5 * scale;
+                    let rad = 5.0 * scale;
                     if checked {
                         ctx.fill_rounded_rect(box_r, rad, Rgba::new(224, 150, 56, 235))?;
                         let check_style = TextStyle {
@@ -442,8 +442,7 @@ pub(super) fn draw_notes_body(
                         };
                         ctx.draw_text("\u{E73E}", box_r, &check_style)?;
                     } else {
-                        ctx.fill_rounded_rect(box_r, rad, Rgba::new(0, 0, 0, 48))?;
-                        ctx.stroke_rounded_rect(box_r, rad, (1.2 * scale).max(1.0), Rgba { a: 185, ..text_color })?;
+                        ctx.framed_rounded_rect(box_r, rad, scale, Rgba { a: 14, ..text_color }, Rgba { a: 150, ..text_color })?;
                     }
                     let tx = box_r.right + 8.0 * scale;
                     let tr = RectF::new(tx, y0, (body.right as f32 - pad_x).max(tx + 1.0), y1);
@@ -511,23 +510,19 @@ pub(super) fn draw_notes_body(
 
 fn draw_add_task_button(ctx: &Ctx, r: Rect, scale: f32, text_color: Rgba) -> windows::core::Result<()> {
     let rf = RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
-    let rad = 5.0 * scale;
-    let fill = if text_color.r > 180 {
-        Rgba::new(255, 255, 255, 18)
-    } else {
-        Rgba::new(0, 0, 0, 14)
-    };
-    ctx.fill_rounded_rect(rf, rad, fill)?;
-    ctx.stroke_rounded_rect(rf, rad, (1.0 * scale).max(1.0), Rgba { a: 55, ..text_color })?;
     let label_style = TextStyle {
         family: style::FONT,
         size_px: 12.0 * scale,
-        weight: 500,
-        color: Rgba { a: 205, ..text_color },
-        align: Align::Center,
+        weight: 400,
+        color: Rgba { a: 160, ..text_color },
+        align: Align::Left,
         shadow: None,
     };
-    ctx.draw_text("+  Add task", rf, &label_style)
+    // The plus lies where the boxes of the tasks are, the words under the text of the tasks.
+    let gap = (CHECK_SZ_DIP as f32 + 8.0) * scale;
+    let plus = TextStyle { size_px: 15.0 * scale, align: Align::Center, ..label_style };
+    ctx.draw_text("+", RectF::new(rf.left, rf.top - scale, rf.left + CHECK_SZ_DIP as f32 * scale, rf.bottom - scale), &plus)?;
+    ctx.draw_text(crate::lang::tr("Add task"), RectF::new(rf.left + gap, rf.top, rf.right.max(rf.left + gap), rf.bottom), &label_style)
 }
 
 unsafe extern "system" fn note_edit_subclass(
@@ -761,7 +756,7 @@ impl App {
         let GroupContent::Notes { text } = &group.content else {
             return;
         };
-        if !text.trim().is_empty() && self.privacy_refuses("edit notes") { return; }
+        if !text.trim().is_empty() && self.privacy_refuses("Turn off Privacy mode to edit notes") { return; }
         let Some(gw) = self.groups.iter().find(|w| w.id == group_id) else {
             return;
         };
@@ -928,7 +923,7 @@ impl App {
             return false;
         }
         if let Some(line_idx) = self.note_checkbox_line(group_id, point) {
-            if self.privacy_refuses("tick a task") { return true; }
+            if self.privacy_refuses("Turn off Privacy mode to tick a task") { return true; }
             let Some(text) = self.layout.groups.iter().find(|g| g.id == group_id).and_then(|g| {
                 match &g.content {
                     GroupContent::Notes { text } => Some(text.clone()),
@@ -995,17 +990,18 @@ impl App {
         let y = ((work_h - h) / 3).max(20);
         let rect_dip = Rect::new(x, y, x + w, y + h);
         let id = self.add_created_group(
-            "Notes".to_string(),
+            crate::lang::tr("Notes").to_string(),
             monitor.name,
             rect_dip,
             GroupContent::Notes {
-                text: "- [ ] First task\n- [ ] Second task".to_string(),
+                text: crate::lang::tr("- [ ] First task\n- [ ] Second task").to_string(),
             },
             None,
         );
         if let Some(g) = self.layout.groups.iter_mut().find(|g| g.id == id) {
             g.roll = RollState::Expanded;
         }
+        self.make_room_on_range(id, self.pages.current);
         self.record_desk_edit();
         self.save();
         self.refresh_all();

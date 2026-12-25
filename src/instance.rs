@@ -87,7 +87,7 @@ pub fn quit(exe: &Path) -> Result<Was, String> {
         unsafe { let _ = PostMessageW(*hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)); }
     }
     if !wait(Duration::from_secs(5), || { let pids = others(exe); settings.iter().all(|(_, pid)| !pids.contains(pid)) }) {
-        return Err("Another Corral Settings window is still open. Close it and try again.".into());
+        return Err(crate::lang::tr("Another Corral Settings window is still open. Close it and try again.").into());
     }
     let pids = others(exe);
     let engines = windows_of(w!("CorralMessage"), &pids);
@@ -104,7 +104,7 @@ pub fn quit(exe: &Path) -> Result<Was, String> {
         unsafe { let _ = PostMessageW(*hwnd, WM_HOTKEY, WPARAM(crate::app::HOTKEY_QUIT as usize), LPARAM(0)); }
     }
     if !wait(Duration::from_secs(20), || others(exe).is_empty()) {
-        return Err("Corral is still busy, for example with an open window or menu. Close it and try again.".into());
+        return Err(crate::lang::tr("Corral is still busy, for example with an open window or menu. Close it and try again.").into());
     }
     Ok(was)
 }
@@ -117,6 +117,7 @@ pub fn start(exe: &Path, was: Was, layout: &Path, settings: &Path) -> std::io::R
         Was::Desktop => &["--desktop", "--autostart"],
     };
     Command::new(exe).args(mode).arg("--settings-path").arg(settings).arg("--layout").arg(layout)
+        .env(crate::watchdog::WATCHED_START, "1")
         .creation_flags(DETACHED_PROCESS.0 | CREATE_NEW_PROCESS_GROUP.0)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().map(Some)

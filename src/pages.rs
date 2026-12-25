@@ -1540,7 +1540,7 @@ mod tests {
 
     #[test]
     fn the_stored_choice_picks_the_curve_and_duration_and_animations_off_swaps() {
-        assert_eq!(transition(1, true), Some((Curve::Out, 240.0)));
+        assert_eq!(transition(1, true), Some((Curve::Out, 300.0)));
         assert_eq!(transition(2, true), Some((Curve::Bounce, 360.0)));
         assert_eq!(transition(0, true), None);
         assert_eq!(transition(1, false), None, "Windows animations off beat Slide");
@@ -1551,12 +1551,12 @@ mod tests {
     }
 
     #[test]
-    fn a_full_width_slide_takes_240_ms_and_a_bounce_overshoots_then_settles() {
+    fn a_full_width_slide_takes_300_ms_and_a_bounce_overshoots_then_settles() {
         let mut t = Tween::at_rest(0.0);
         retarget_offset(&mut t, 0.0, -1000.0, 1000, 1, true);
-        assert!(!t.finished(239.0) && t.finished(240.0));
+        assert!(!t.finished(299.0) && t.finished(300.0));
         let mut last = 0.0;
-        for ms in 0..=240 {
+        for ms in 0..=300 {
             let v = t.value(f64::from(ms));
             assert!(v <= last + 1e-9 && v >= -1000.0 - 1e-9, "monotone, no overshoot");
             last = v;
@@ -1574,19 +1574,19 @@ mod tests {
         for at in [0.0, 0.4, 0.9] {
             let mut t = Tween::at_rest(0.0);
             retarget_offset(&mut t, 0.0, -1000.0, 1000, 1, true);
-            let now = 240.0 * at;
+            let now = 300.0 * at;
             let shown = t.value(now);
             // back to the start: the distance left is |shown|, but never less than half the base time
             retarget_offset(&mut t, now, 0.0, 1000, 1, true);
             assert!((t.value(now) - shown).abs() < 1e-6, "no jump at {at}");
             if shown != 0.0 {
-                assert!(!t.finished(now + 119.0) && t.finished(now + 240.0));
+                assert!(!t.finished(now + 149.0) && t.finished(now + 300.0));
             }
         }
         // a long retarget (two pages) is not slower than a normal one
         let mut t = Tween::at_rest(0.0);
         retarget_offset(&mut t, 0.0, -2000.0, 1000, 1, true);
-        assert!(t.finished(240.0));
+        assert!(t.finished(300.0));
     }
 
     #[test]

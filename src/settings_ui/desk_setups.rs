@@ -41,7 +41,7 @@ pub fn refresh(path: &Path) -> DeskSetups {
     let status = live
         .as_ref()
         .map(DeskSetups::status)
-        .unwrap_or_else(|| UNKNOWN.into());
+        .unwrap_or_else(|| crate::lang::tr(UNKNOWN).into());
     STATUS.with(|v| *v.borrow_mut() = status);
     live.unwrap_or_else(|| {
         crate::model::load_with_backup(path)
@@ -63,22 +63,18 @@ pub fn rows(bank: &DeskSetups) -> Vec<Row> {
         .into_iter()
         .map(|setup| {
             let active = bank.active.as_ref() == Some(&setup.id);
-            let suffix = if active {
-                ", this setup"
-            } else if setup.origin == "legacy" {
-                ", from an earlier version"
-            } else {
-                ""
-            };
+            let taken = super::backups::format_taken(setup.last_used_ms.max(0) as u64);
+            let count = setup.groups.len();
             Row {
                 id: setup.id.clone(),
                 name: setup.name.clone(),
-                caption: format!(
-                    "{} Corrals · last used {}{}",
-                    setup.groups.len(),
-                    super::backups::format_taken(setup.last_used_ms.max(0) as u64),
-                    suffix
-                ),
+                caption: if active {
+                    crate::trf!("{} Corrals · last used {}, this setup", count, taken)
+                } else if setup.origin == "legacy" {
+                    crate::trf!("{} Corrals · last used {}, from an earlier version", count, taken)
+                } else {
+                    crate::trf!("{} Corrals · last used {}", count, taken)
+                },
                 active,
             }
         })
@@ -86,7 +82,7 @@ pub fn rows(bank: &DeskSetups) -> Vec<Row> {
 }
 
 pub fn forget_spec(name: &str) -> DialogSpec {
-    let mut spec = DialogSpec::new(format!("Forget \"{name}\"?"), FORGET_TEXT, "Forget");
+    let mut spec = DialogSpec::new(crate::trf!("Forget \"{}\"?", name), crate::lang::tr(FORGET_TEXT), crate::lang::tr("Forget"));
     spec.primary.danger = true;
     spec
 }
@@ -188,21 +184,15 @@ fn draw(
 ) -> Result<()> {
     dialog::draw_frame(ctx, width, height, height - 74., theme, dpi)?;
     ctx.draw_text_cached(
-        "Saved desk setups",
+        crate::lang::tr("Saved desk setups"),
         snap_rect(RectF::new(25., 25., width - 25., 53.), dpi),
         &Type::DialogTitle.style(dpi, theme.text),
     )?;
     let view = viewport(height, width);
     ctx.with_clip(snap_rect(view, dpi), |ctx| {
-        ctx.fill_rounded_rect(snap_rect(view, dpi), 8. * dpi as f32 / 96., theme.surface)?;
-        ctx.stroke_rounded_rect(
-            snap_rect(view, dpi),
-            8. * dpi as f32 / 96.,
-            dpi as f32 / 96.,
-            theme.border,
-        )?;
+        ctx.framed_rounded_rect(snap_rect(view, dpi), 8. * dpi as f32 / 96., dpi as f32 / 96., theme.surface, theme.border)?;
         if rows.is_empty() {
-            for (i, text) in wrapped(EMPTY, width - 74., Type::Caption)
+            for (i, text) in wrapped(crate::lang::tr(EMPTY), width - 74., Type::Caption)
                 .iter()
                 .enumerate()
             {
@@ -298,7 +288,7 @@ fn draw(
         width,
         height,
         &dialog::Button {
-            label: "Done".into(),
+            label: crate::lang::tr("Done").into(),
             danger: false,
         },
         None,
@@ -520,9 +510,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     .hover
                     .map(|i| {
                         if st.rows[i].active {
-                            "In use"
+                            crate::lang::tr("In use")
                         } else {
-                            "Forget this setup"
+                            crate::lang::tr("Forget this setup")
                         }
                     })
                     .unwrap_or("");
@@ -629,7 +619,7 @@ pub fn show(owner: HWND, light: bool, rows: Vec<Row>) -> Option<String> {
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             w!("CorralSavedDeskSetups"),
-            w!("Saved desk setups"),
+            &crate::lang::w("Saved desk setups"),
             WS_POPUP | WS_SYSMENU,
             r.left,
             r.top,

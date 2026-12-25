@@ -97,6 +97,14 @@ pub fn build_s(dec: &dyn Decoder, key: &SKey) -> Outcome {
     let path = match &key.source {
         SourceId::Solid(c) => return Outcome::Level(Arc::new(Level::solid(*c, k))),
         SourceId::File { path, .. } => path,
+        SourceId::Live(_) => {
+            let (cw, ch) = canvas_size(key.canvas);
+            let size = mapping::working_size(cw, ch, k);
+            return match dec.live(key.canvas, size) {
+                Some(bgrx) => Outcome::Level(Arc::new(Level::new(size.0, size.1, k, bgrx, None))),
+                None => Outcome::Transient("no picture of the live wallpaper".into()),
+            };
+        }
     };
     let (iw, ih) = match dec.dimensions(path) {
         Ok(d) => d,

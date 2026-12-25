@@ -44,7 +44,11 @@ pub fn log_folder() -> Option<PathBuf> {
 
 /// "Version 0.7.0", or "Version 0.7.0, portable".
 pub fn version() -> &'static str {
-    if is_portable() { concat!("Version ", env!("CARGO_PKG_VERSION"), ", portable") } else { concat!("Version ", env!("CARGO_PKG_VERSION")) }
+    static TEXT: [std::sync::OnceLock<String>; 2] = [const { std::sync::OnceLock::new() }; 2];
+    TEXT[usize::from(crate::lang::polish())].get_or_init(|| {
+        let portable = if is_portable() { crate::lang::tr(", portable") } else { "" };
+        format!("{}{}{portable}", crate::lang::tr("Version "), env!("CARGO_PKG_VERSION"))
+    })
 }
 
 #[cfg(test)]

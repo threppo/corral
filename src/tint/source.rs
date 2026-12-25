@@ -1,7 +1,7 @@
 //! Where each monitor's picture comes from (wallpaper-blur-spec 3.1): the public desktop-wallpaper
 //! COM interface, then the system-wide wallpaper path, then a flat colour. Decoding is by WIC,
 //! scaled straight to the working size so a large picture never exists at full size in memory.
-//! Nothing here captures the screen.
+//! Nothing here captures the screen; a live wallpaper is read by [`super::live`].
 
 use super::placement::Mode;
 
@@ -17,6 +17,8 @@ pub fn exceeds_limit(w: u32, h: u32) -> bool {
 pub enum SourceId {
     File { path: String, mtime: u64, size: u64 },
     Solid(u32),
+    /// What a live wallpaper shows; the number moves when the picture has clearly changed.
+    Live(u64),
 }
 
 /// (modification time in nanoseconds since the epoch, size in bytes) of a readable file.
@@ -104,6 +106,10 @@ pub trait Decoder {
     fn dimensions(&self, path: &str) -> Result<(u32, u32), String>;
     /// The `region` (`x, y, w, h` in picture pixels) scaled to `w x h`, straight-alpha BGRA.
     fn scaled(&self, path: &str, region: (u32, u32, u32, u32), w: u32, h: u32) -> Result<Vec<u8>, String>;
+    /// The live wallpaper under `canvas` at `size`, opaque BGRX; `None` when there is none.
+    fn live(&self, _canvas: [i32; 4], _size: (usize, usize)) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 // ---- Windows --------------------------------------------------------------------------------------
@@ -120,13 +126,15 @@ use windows::core::{HSTRING, Interface, PCWSTR};
 /// The calling thread must have COM initialised.
 pub struct WicDecoder {
     factory: IWICImagingFactory,
+    /// The picture behind [`SourceId::Live`].
+    pub live: Option<std::sync::Arc<super::live::Frame>>,
 }
 
 impl WicDecoder {
     pub fn new() -> Result<WicDecoder, String> {
         let factory: IWICImagingFactory =
             unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.map_err(|e| e.to_string())?;
-        Ok(WicDecoder { factory })
+        Ok(WicDecoder { factory, live: None })
     }
 
     fn frame(&self, path: &str) -> Result<IWICBitmapFrameDecode, String> {
@@ -141,6 +149,10 @@ impl WicDecoder {
 }
 
 impl Decoder for WicDecoder {
+    fn live(&self, canvas: [i32; 4], size: (usize, usize)) -> Option<Vec<u8>> {
+        self.live.as_ref()?.part(canvas, size)
+    }
+
     fn dimensions(&self, path: &str) -> Result<(u32, u32), String> {
         let frame = self.frame(path)?;
         let (mut w, mut h) = (0u32, 0u32);

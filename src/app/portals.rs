@@ -727,7 +727,7 @@ impl App {
     pub(super) fn portal_choose_folder(&mut self, id: u64) {
         let Some(root) = self.portals.get(&id).map(|v| v.root.clone()) else { return };
         let owner = self.groups.iter().find(|g| g.id == id).map_or(self.surface_hwnd, |g| g.hwnd);
-        let Some(path) = pick_folder_with(owner, Some("Choose folder"), Some(&root)) else { return };
+        let Some(path) = pick_folder_with(owner, Some(crate::lang::tr("Choose folder")), Some(&root)) else { return };
         if portal::same_folder(&path, &root) {
             return;
         }
@@ -777,8 +777,8 @@ impl App {
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id).cloned() else { return };
         if self.portal_title(&group) != group.title {
             let owner = self.groups.iter().find(|g| g.id == id).map_or(self.surface_hwnd, |g| g.hwnd);
-            crate::dialog::notice(owner, crate::dialog::system_light(), "Return to the Gate root to rename it",
-                "A Gate shows the current subfolder name. Return to its root folder before setting a custom title; that title is saved for the root.");
+            crate::dialog::notice(owner, crate::dialog::system_light(), crate::lang::tr("Return to the Gate root to rename it"),
+                crate::lang::tr("A Gate shows the current subfolder name. Return to its root folder before setting a custom title; that title is saved for the root."));
             return;
         }
         self.begin_naming(id);

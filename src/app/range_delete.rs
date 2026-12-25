@@ -11,9 +11,9 @@ impl App {
     /// The caller checked that Range `number` exists and that the desktop is idle.
     pub(super) fn delete_range(&mut self, number: i32) -> Result<(), String> {
         let count = self.pages_count();
-        if count < 2 { return Err("This is your only Range.".into()); }
+        if count < 2 { return Err(crate::lang::tr("This is your only Range.").into()); }
         self.finish_note_edit(true);
-        self.push_undo_before("Delete Range");
+        self.push_undo_before(crate::lang::tr("Delete Range"));
         let target = pages::after_delete(number, number);
         let moved: Vec<u64> = self.layout.groups.iter()
             .filter(|g| !g.all_pages && g.swipe_index == number && tabs::body_visible(&self.layout.groups, g)).map(|g| g.id).collect();

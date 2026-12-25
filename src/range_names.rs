@@ -81,17 +81,17 @@ pub fn shortcut_label(c: Combo) -> String {
     let mut parts: Vec<String> = [(MOD_WIN, "Win"), (MOD_CTRL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift")]
         .iter().filter(|(bit, _)| c.mods & bit != 0).map(|(_, name)| name.to_string()).collect();
     parts.push(match c.key {
-        0x20 => "Space".into(),
+        0x20 => crate::lang::tr("Space").into(),
         0x70..=0x7B => format!("F{}", c.key - 0x6F),
         0x30..=0x39 | 0x41..=0x5A => char::from(c.key as u8).to_string(),
-        _ => "Tilde".into(),
+        _ => crate::lang::tr("Tilde").into(),
     });
     parts.join(" + ")
 }
 
 /// Corral's own fixed shortcut on `c`.
 fn reserved(c: Combo) -> Option<&'static str> {
-    if c == FIND { Some("Find anything") } else if c == QUIT { Some("Quit Corral") } else { None }
+    if c == FIND { Some(crate::lang::tr("Find anything")) } else if c == QUIT { Some(crate::lang::tr("Quit Corral")) } else { None }
 }
 
 /// Give the named Range `number` a shortcut, or take it away. `Ok(false)` = nothing changed.
@@ -101,7 +101,7 @@ pub fn set_shortcut(ranges: &mut [NamedRange], number: i32, shortcut: Option<u32
     if let Some(stored) = shortcut {
         let c = combo(stored).ok_or(ShortcutError::Invalid)?;
         let taken = reserved(c).map(str::to_string)
-            .or_else(|| (glance.enabled && (glance.toggle == Some(c) || glance.hold == Some(c))).then(|| "Glance".into()))
+            .or_else(|| (glance.enabled && (glance.toggle == Some(c) || glance.hold == Some(c))).then(|| crate::lang::tr("Glance").into()))
             .or_else(|| ranges.iter().find(|r| r.number != number && r.shortcut == Some(stored)).map(|r| r.name.clone()));
         if let Some(by) = taken { return Err(ShortcutError::Taken(by)); }
     }
@@ -235,12 +235,12 @@ pub fn name_of(ranges: &[NamedRange], number: i32) -> Option<&str> {
 
 /// What the user reads: the name, or "Range 2" for the Range with number 1.
 pub fn label(ranges: &[NamedRange], number: i32) -> String {
-    name_of(ranges, number).map_or_else(|| format!("Range {}", number.saturating_add(1)), str::to_string)
+    name_of(ranges, number).map_or_else(|| crate::trf!("Range {}", number.saturating_add(1)), str::to_string)
 }
 
 /// The Range whose label without a name would read `name`.
 fn generic(name: &str) -> Option<i32> {
-    (0..=MAX_NUMBER).find(|n| same(&format!("Range {}", n + 1), name))
+    (0..=MAX_NUMBER).find(|n| same(&crate::trf!("Range {}", n + 1), name))
 }
 
 /// Name Range `number`, or remove its name when `name` is empty or the Range's own generic label (which would

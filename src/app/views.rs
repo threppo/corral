@@ -253,7 +253,7 @@ impl App {
 
     pub(super) fn update_item_hover(&mut self, index: usize, point: Option<(i32, i32)>) {
         let id = self.groups[index].id;
-        let hit = point.filter(|_| self.group_view(id) != View::Icons && self.header_press.is_none() && matches!(self.drag, Drag::None))
+        let hit = point.filter(|_| self.header_press.is_none() && matches!(self.drag, Drag::None))
             .and_then(|p| self.item_in_group(index, p)).map(|name| (id, name));
         if self.item_hover != hit {
             let old = self.item_hover.take().map(|h| h.0);

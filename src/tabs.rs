@@ -649,16 +649,19 @@ pub fn arm_step(state: ArmState, zone: Option<u64>, now_ms: u64) -> (ArmState, b
 
 /// The label near the pointer while armed (tabs-spec 3.2).
 pub fn join_label(target_tabs: usize, source_tabs: usize) -> &'static str {
-    if source_tabs > 1 { "Merge tabs" } else if target_tabs > 1 { "Add to tabs" } else { "Combine as tabs" }
+    if source_tabs > 1 { crate::lang::tr("Merge tabs") } else if target_tabs > 1 { crate::lang::tr("Add to tabs") } else { crate::lang::tr("Combine as tabs") }
 }
 
 /// The confirmation sentence (tabs-spec 3.4): titles are the selected tabs', counts are tabs per side.
 pub fn join_sentence(target: &str, target_tabs: usize, source: &str, source_tabs: usize) -> String {
-    let side = |title: &str, n: usize| if n > 1 { format!("\"{title}\" ({n} tabs)") } else { format!("\"{title}\"") };
+    let side = |title: &str, n: usize| if n > 1 { crate::trf!("\"{}\" ({} tabs)", title, n) } else { crate::trf!("\"{}\"", title) };
     let total = target_tabs.max(1) + source_tabs.max(1);
-    let total = if total == 2 { "two tabs".to_string() } else { format!("{total} tabs") };
-    format!("{} and {} will share one place, as {total}. Hold Shift and drag a tab away to separate them again.",
-        side(target, target_tabs), side(source, source_tabs))
+    let (target, source) = (side(target, target_tabs), side(source, source_tabs));
+    if total == 2 {
+        crate::trf!("{} and {} will share one place, as two tabs. Hold Shift and drag a tab away to separate them again.", target, source)
+    } else {
+        crate::trf!("{} and {} will share one place, as {} tabs. Hold Shift and drag a tab away to separate them again.", target, source, total)
+    }
 }
 
 // ---- reordering and tearing off (tabs-spec 5) -------------------------------------------------------

@@ -1628,6 +1628,8 @@ fn built_in_rules_use_the_suggested_lists() {
         )]
     );
     let program = preset_rule("program_shortcuts").unwrap();
+    assert_eq!(documents.summary(), "pdf, doc, docx, xls, xlsx, ppt and 7 more");
+    assert_eq!(program.summary(), "", "its name says it");
     assert_eq!(
         program.conditions,
         vec![

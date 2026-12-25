@@ -74,7 +74,7 @@ pub(super) fn second_click_of_turn_on(since_turn_on_ms: Option<u128>, double_cli
 
 /// While Corral is off a click on the icon turns it on (there are no Corrals to show).
 pub(super) fn tray_tip(off: bool) -> &'static str {
-    if off { "Corral is off. Click to turn it on" } else { "Show Corrals" }
+    if off { crate::lang::tr("Corral is off. Click to turn it on") } else { crate::lang::tr("Show Corrals") }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,7 +338,7 @@ impl App {
     fn taskbar_create(&mut self) {
         // a hidden top-level tool window: no taskbar button, but it gets the TaskbarCreated broadcast
         let created = unsafe {
-            CreateWindowExW(WS_EX_TOOLWINDOW, w!("CorralTaskbarItem"), w!("Show Corrals"), WS_POPUP,
+            CreateWindowExW(WS_EX_TOOLWINDOW, w!("CorralTaskbarItem"), &crate::lang::w("Show Corrals"), WS_POPUP,
                 0, 0, 0, 0, HWND::default(), HMENU::default(), self.instance, None)
         };
         let hwnd = match created {
@@ -487,10 +487,10 @@ impl App {
         let choice = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let off = self.settings.disabled;
-            let show = if off { w!("Turn Corral on") } else if self.peek.is_on() { w!("Hide Corrals") } else { w!("Show Corrals") };
+            let show = if off { &crate::lang::w("Turn Corral on") } else if self.peek.is_on() { &crate::lang::w("Hide Corrals") } else { &crate::lang::w("Show Corrals") };
             let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, show);
             if !off {
-                let _ = AppendMenuW(menu, MF_STRING, MENU_FIND, w!("Find anything...\tCtrl+Alt+F"));
+                let _ = AppendMenuW(menu, MF_STRING, MENU_FIND, &crate::lang::w("Find anything...\tCtrl+Alt+F"));
                 let checked = if self.settings.privacy_mode { MF_CHECKED } else { MF_UNCHECKED };
                 let _ = AppendMenuW(menu, MF_STRING | checked, MENU_PRIVACY, &self.privacy_menu_text());
                 if let Ok(preset_menu) = CreatePopupMenu() {
@@ -500,17 +500,17 @@ impl App {
                     }
                     if self.previous_look_settings.is_some() {
                         let _ = AppendMenuW(preset_menu, MF_SEPARATOR, 0, None);
-                        let _ = AppendMenuW(preset_menu, MF_STRING, MENU_PRESET_REVERT, w!("Revert last preset"));
+                        let _ = AppendMenuW(preset_menu, MF_STRING, MENU_PRESET_REVERT, &crate::lang::w("Revert last preset"));
                     }
-                    let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, w!("Look presets"));
+                    let _ = AppendMenuW(menu, MF_POPUP, preset_menu.0 as usize, &crate::lang::w("Look presets"));
                 }
                 self.append_ranges_menu(menu, MENU_RANGES_FIRST);
             }
-            let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Configure Corral..."));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, &crate::lang::w("Configure Corral..."));
             crate::app_icon::set_menu_item_icon(menu, MENU_SETTINGS as u32, windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd));
             if !off {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(menu, MF_STRING, MENU_HIDE, w!("Hide this icon"));
+                let _ = AppendMenuW(menu, MF_STRING, MENU_HIDE, &crate::lang::w("Hide this icon"));
             }
             let _ = SetMenuDefaultItem(menu, MENU_SHOW as u32, 0);
             // the documented tray-menu dance: owner foreground before, a WM_NULL after

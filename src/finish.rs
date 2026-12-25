@@ -51,30 +51,38 @@ impl Finish {
         usize::try_from(index).ok().and_then(|i| Self::ALL.get(i).copied()).unwrap_or_default()
     }
 
+    /// The average wallpaper colour as it is behind the paint of this finish. Glass dims glare for its light
+    /// text, so the Auto text colour must not judge by the bare wallpaper.
+    pub fn behind(self, mean: Rgb, blurred: bool) -> Rgb {
+        if self != Self::Glass || !blurred { return mean }
+        let shape = Shape { rect: Rect::new(0, 0, 0, 0), radii: [0.0; 4], folded: false, title_below: false };
+        self.lens(shape, 96, WHITE).map_or(mean, |lens| lens.grade(mean.map(f32::from)).map(|v| v as u8))
+    }
+
     /// How the blurred wallpaper is seen through this finish; `None` shows it as it is. `ink` is the
     /// Corral's text colour, which glass keeps readable.
-    pub fn lens(self, shapes: &[Shape], dpi: u32, ink: Rgb) -> Option<Lens<'_>> {
+    pub fn lens(self, shape: Shape, dpi: u32, ink: Rgb) -> Option<Lens> {
         let s = dpi as f32 / 96.0;
         Some(match self {
-            Self::Glass => Lens { shapes, band: 20.0 * s, bend: 64.0 * s, dispersion: 0.14, saturation: 1.5, gain: 1.08, lift: 6.0,
+            Self::Glass => Lens { shape, band: 12.0 * s, bend: 22.0 * s, saturation: 1.45, gain: 1.0,
                 ink: Some(if ink.iter().map(|c| *c as u32).sum::<u32>() > 384 { Ink::Light } else { Ink::Dark }) },
-            Self::Frost => Lens { shapes, band: 0.0, bend: 0.0, dispersion: 0.0, saturation: 1.7, gain: 1.12, lift: 0.0, ink: None },
-            Self::Aurora => Lens { shapes, band: 0.0, bend: 0.0, dispersion: 0.0, saturation: 1.8, gain: 1.0, lift: 0.0, ink: None },
+            Self::Frost => Lens { shape, band: 0.0, bend: 0.0, saturation: 1.25, gain: 1.05, ink: None },
+            Self::Aurora => Lens { shape, band: 0.0, bend: 0.0, saturation: 1.6, gain: 1.0, ink: None },
             Self::Flat | Self::Hairline | Self::Fade => return None,
         })
     }
 }
 
-/// One rounded shape of a Corral: its body, or a title bar standing apart from it.
+/// The pane of a Corral: title strip and body together.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub rect: Rect,
     /// `[tl, tr, br, bl]`.
     pub radii: [f32; 4],
-    /// 0..1: how much of its light shows (a title bar that appears on hover).
-    pub shown: f32,
-    /// A title bar: it is lit, but it never dissolves.
-    pub title: bool,
+    /// Only the title is left of it: it is lit, but it never dissolves.
+    pub folded: bool,
+    /// The title is at the bottom, so the pane dissolves upwards.
+    pub title_below: bool,
 }
 
 /// Depth inside a shape and the outward direction of the nearest edge.
@@ -85,10 +93,6 @@ struct Edge {
 }
 
 impl Shape {
-    fn contains(&self, x: i32, y: i32) -> bool {
-        self.rect.contains(x, y)
-    }
-
     /// Signed distance to the rounded edge at a pixel centre (positive inside). `soften` raises the corner
     /// radius, so a wide band turns around a corner instead of creasing along its diagonal.
     fn edge(&self, x: i32, y: i32, soften: f32) -> Edge {
@@ -115,28 +119,25 @@ enum Ink { Light, Dark }
 
 /// How a finish bends and colours the wallpaper behind it.
 #[derive(Clone, Copy, Debug)]
-pub struct Lens<'a> {
-    shapes: &'a [Shape],
+pub struct Lens {
+    shape: Shape,
     /// Width of the polished edge in pixels, and how far it bends the picture.
     band: f32,
     bend: f32,
-    /// How much further blue bends than red: a trace of colour in the edge.
-    dispersion: f32,
     saturation: f32,
     gain: f32,
-    /// Added to every channel (0..255).
-    lift: f32,
     /// Text the glass adapts to: it dims glare behind light text and lifts shadows behind dark text.
     ink: Option<Ink>,
 }
 
-impl Lens<'_> {
+impl Lens {
     /// Offset of the sampled wallpaper point for the surface pixel `(x, y)`, or `None` away from the edge.
     pub fn bend_at(&self, x: i32, y: i32) -> Option<(f32, f32)> {
         if self.band <= 0.0 { return None }
-        let shape = self.shapes.iter().find(|s| s.contains(x, y))?;
+        let shape = &self.shape;
+        if !shape.rect.contains(x, y) { return None }
         let r = &shape.rect;
-        // A title bar is thin: its two edges share the height.
+        // A folded Corral is thin: its two edges share the height.
         let band = self.band.min(r.height().min(r.width()) as f32 * 0.42);
         let near = (x - r.left).min(r.right - 1 - x).min(y - r.top).min(r.bottom - 1 - y) as f32;
         if near >= band { return None }
@@ -146,11 +147,6 @@ impl Lens<'_> {
         let t = 1.0 - (e.depth.max(0.0) / band);
         let amount = self.bend * (band / self.band) * (1.0 - (1.0 - t * t).max(0.0).sqrt());
         Some((-e.normal.0 * amount, -e.normal.1 * amount))
-    }
-
-    /// Relative bend of red, green and blue.
-    pub fn spread(&self) -> [f32; 3] {
-        [1.0 - self.dispersion, 1.0, 1.0 + self.dispersion]
     }
 
     /// The wallpaper colour (RGB, 0..255) as the finish shows it.
@@ -163,7 +159,7 @@ impl Lens<'_> {
         };
         // Glare keeps its hue: dimming scales the colour, lifting adds light to it.
         let dim = if luma > 0.0 { (target / luma).min(1.0) } else { 1.0 };
-        c.map(|v| ((target + (v - luma) * dim * self.saturation) * self.gain + self.lift).clamp(0.0, 255.0))
+        c.map(|v| ((target + (v - luma) * dim * self.saturation) * self.gain).clamp(0.0, 255.0))
     }
 }
 
@@ -208,8 +204,8 @@ pub fn in_bands(pixels: &mut [u8], mask: &[u8], w: usize, h: usize, pass: impl F
 }
 
 /// What the light pass needs besides the pixels.
-pub struct Light<'a> {
-    pub shapes: &'a [Shape],
+pub struct Light {
+    pub shape: Shape,
     pub dpi: u32,
     /// The Corral's own fade, 0..255.
     pub fade: u8,
@@ -242,103 +238,86 @@ impl Finish {
     fn light_band(self, pixels: &mut [u8], mask: &[u8], w: usize, first: usize, rows: usize, light: &Light) {
         let s = light.dpi as f32 / 96.0;
         let fade = light.fade as f32 / 255.0;
-        for shape in light.shapes {
-            let r = shape.rect;
-            let height = r.height().max(1) as f32;
-            for y in r.top.max(first as i32)..r.bottom.min((first + rows) as i32) {
-                let from_top = (y - r.top) as f32 + 0.5;
-                let v = from_top / height;
-                // Inside the pane, below the light from above, most finishes add nothing.
-                let reach = self.reach(s);
-                let quiet = match self {
-                    Self::Glass => from_top >= self.sheen_px(s, height),
-                    Self::Hairline => !shape.title,
-                    Self::Aurora => true,
-                    _ => false,
-                } && (y - r.top) as f32 >= reach && (r.bottom - 1 - y) as f32 >= reach;
-                let inner = (r.left + reach.ceil() as i32)..(r.right - reach.ceil() as i32);
-                let mut next = r.left.max(0);
-                while next < r.right.min(w as i32) {
-                    let x = next;
-                    next += 1;
-                    if quiet && inner.contains(&x) {
-                        next = inner.end;
-                        continue;
-                    }
-                    let i = ((y as usize - first) * w + x as usize) * 4;
-                    if self == Self::Hairline && shape.title && shape.shown < 1.0 {
-                        // No pane, so nothing is left of a title bar while it is hidden.
-                        scale(&mut pixels[i..i + 4], shape.shown);
-                    }
-                    let cover = mask[i + 3] as f32 / 255.0 * fade * shape.shown;
-                    if self == Self::Fade {
-                        if !shape.title { dissolve(&mut pixels[i..i + 4], v); }
-                        continue;
-                    }
-                    if cover <= 0.0 { continue }
-                    let u = (x - r.left) as f32 / r.width().max(1) as f32;
-                    self.light_pixel(&mut pixels[i..i + 4], shape, (x, y), (u, v), from_top, s, cover, light);
+        let r = light.shape.rect;
+        let height = r.height().max(1) as f32;
+        let reach = self.reach(s);
+        for y in r.top.max(first as i32)..r.bottom.min((first + rows) as i32) {
+            let from_top = (y - r.top) as f32 + 0.5;
+            let v = from_top / height;
+            // Away from the edges some finishes add nothing.
+            let quiet = matches!(self, Self::Hairline | Self::Aurora) && (y - r.top) as f32 >= reach && (r.bottom - 1 - y) as f32 >= reach;
+            let inner = (r.left + reach.ceil() as i32)..(r.right - reach.ceil() as i32);
+            let mut next = r.left.max(0);
+            while next < r.right.min(w as i32) {
+                let x = next;
+                next += 1;
+                if quiet && inner.contains(&x) {
+                    next = inner.end;
+                    continue;
                 }
+                let i = ((y as usize - first) * w + x as usize) * 4;
+                if self == Self::Fade {
+                    if !light.shape.folded { dissolve(&mut pixels[i..i + 4], if light.shape.title_below { 1.0 - v } else { v }); }
+                    continue;
+                }
+                let cover = mask[i + 3] as f32 / 255.0 * fade;
+                if cover <= 0.0 { continue }
+                let u = (x - r.left) as f32 / r.width().max(1) as f32;
+                self.light_pixel(&mut pixels[i..i + 4], (x, y), (u, v), from_top, s, cover, light);
             }
         }
     }
 
     /// Reach of the widest edge effect in pixels; further in, only the pane's own gradient is left.
     fn reach(self, s: f32) -> f32 {
-        s * match self { Self::Aurora => 34.0, Self::Glass => 18.0, _ => 3.0 }
-    }
-
-    /// How far the light from above falls down a glass pane.
-    fn sheen_px(self, s: f32, height: f32) -> f32 {
-        (90.0 * s).min(height * 0.6)
+        s * match self { Self::Aurora => 30.0, _ => 3.0 }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn light_pixel(self, p: &mut [u8], shape: &Shape, (x, y): (i32, i32), (u, v): (f32, f32), from_top: f32, s: f32, cover: f32, light: &Light) {
-        let reach = self.reach(s);
+    fn light_pixel(self, p: &mut [u8], (x, y): (i32, i32), (u, v): (f32, f32), from_top: f32, s: f32, cover: f32, light: &Light) {
+        let shape = &light.shape;
         let r = &shape.rect;
         let near = (x - r.left).min(r.right - 1 - x).min(y - r.top).min(r.bottom - 1 - y) as f32;
-        let edge = (near < reach).then(|| shape.edge(x, y, 0.0));
+        // The rounded corners reach further in than the straight edges.
+        let corner = shape.radii.iter().fold(0.0f32, |a, b| a.max(*b));
+        let edge = (near < self.reach(s).max(corner)).then(|| shape.edge(x, y, 0.0));
         // A line of `width` px along the edge, antialiased inwards.
         let line = |e: &Edge, width: f32| (width - e.depth + 0.5).clamp(0.0, 1.0);
+        let hair = crate::render::line_px(s);
         match self {
             Self::Glass => {
-                // Soft light falling on the pane from above.
-                let sheen = (1.0 - from_top / self.sheen_px(s, r.height() as f32)).max(0.0);
-                over(p, WHITE, 0.17 * sheen * sheen * cover);
-                let Some(e) = edge else { return };
-                // Lit from the top left; the light leaves through the opposite corner.
-                let facing = e.normal.0 * -0.50 + e.normal.1 * -0.866;
-                let spec = if facing > 0.0 { facing.powf(1.6) } else { 0.55 * (-facing).powf(2.4) };
-                // The highlight runs out along the edges instead of framing the pane evenly.
-                let along = if e.normal.1 < 0.0 { 1.0 - 0.55 * u } else if e.normal.1 > 0.0 { 0.35 + 0.65 * u } else if e.normal.0 < 0.0 { 1.0 - 0.7 * v } else { 0.4 + 0.6 * v };
-                let depth = e.depth.max(0.0) / s;
-                over(p, WHITE, (0.03 + 0.26 * spec * along) * (-depth / 4.0).exp() * cover);
-                over(p, WHITE, (0.16 + 0.80 * spec * along) * line(&e, 1.1 * s) * cover);
-            }
-            Self::Frost => {
-                if !shape.title { over(p, BLACK, 0.26 * v * v * cover); }
-                let sheen = (1.0 - from_top / (46.0 * s)).max(0.0);
-                over(p, WHITE, 0.085 * sheen * cover);
+                // Soft light from above, a little deeper towards the bottom.
+                let sheen = (1.0 - from_top / (64.0 * s)).max(0.0);
+                over(p, WHITE, 0.075 * sheen * sheen * cover);
+                if !shape.folded { over(p, BLACK, 0.20 * v * cover); }
                 if let Some(e) = edge {
                     let up = (-e.normal.1).max(0.0);
-                    over(p, WHITE, (0.07 + 0.33 * up) * line(&e, 1.0 * s.max(1.0)) * cover);
+                    over(p, WHITE, (0.13 + 0.21 * up) * line(&e, hair) * cover);
+                }
+            }
+            Self::Frost => {
+                if !shape.folded { over(p, BLACK, 0.18 * v * v * cover); }
+                let sheen = (1.0 - from_top / (46.0 * s)).max(0.0);
+                over(p, WHITE, 0.05 * sheen * cover);
+                if let Some(e) = edge {
+                    let up = (-e.normal.1).max(0.0);
+                    over(p, WHITE, (0.07 + 0.15 * up) * line(&e, hair) * cover);
                 }
             }
             Self::Hairline => {
                 if let Some(e) = edge {
-                    over(p, light.ink, (0.60 - 0.25 * v) * line(&e, 1.0 * s.max(1.0)) * cover);
+                    over(p, light.ink, (0.55 - 0.20 * v) * line(&e, hair) * cover);
                 }
             }
             Self::Aurora => {
                 let Some(e) = edge else { return };
                 // The two colours run across the diagonal.
-                let t = (0.62 * u + 0.38 * if shape.title { 0.0 } else { v }).clamp(0.0, 1.0);
+                let t = (0.62 * u + 0.38 * if shape.folded { 0.0 } else { v }).clamp(0.0, 1.0);
                 let t = t * t * (3.0 - 2.0 * t);
                 let c: Rgb = std::array::from_fn(|i| (light.accents[0][i] as f32 + (light.accents[1][i] as f32 - light.accents[0][i] as f32) * t) as u8);
                 let depth = e.depth.max(0.0) / s;
-                over(p, c, 0.46 * (-depth / 7.5).exp() * cover);
-                over(p, std::array::from_fn(|i| c[i].saturating_add((255 - c[i]) / 4)), 0.95 * line(&e, 1.5 * s) * cover);
+                over(p, c, 0.34 * (-depth / 7.0).exp() * cover);
+                over(p, std::array::from_fn(|i| c[i].saturating_add((255 - c[i]) / 4)), 0.90 * line(&e, hair) * cover);
             }
             Self::Flat | Self::Fade => {}
         }
@@ -365,7 +344,7 @@ mod tests {
     use super::*;
 
     fn pane(w: i32, h: i32) -> Shape {
-        Shape { rect: Rect::new(0, 0, w, h), radii: [12.0; 4], shown: 1.0, title: false }
+        Shape { rect: Rect::new(0, 0, w, h), radii: [12.0; 4], folded: false, title_below: false }
     }
 
     #[test]
@@ -385,10 +364,10 @@ mod tests {
         let (w, h) = (120usize, 80usize);
         let before: Vec<u8> = (0..w * h).flat_map(|_| [20, 30, 40, 90]).collect();
         let mask = vec![255u8; w * h * 4];
-        let shapes = [pane(w as i32, h as i32)];
+        let shape = pane(w as i32, h as i32);
         for finish in Finish::ALL {
             let mut px = before.clone();
-            finish.paint_light(&mut px, &mask, w, h, &Light { shapes: &shapes, dpi: 144, fade: 255, accents: [[90, 220, 255], [255, 80, 200]], ink: WHITE });
+            finish.paint_light(&mut px, &mask, w, h, &Light { shape, dpi: 144, fade: 255, accents: [[90, 220, 255], [255, 80, 200]], ink: WHITE });
             assert_eq!(px == before, finish == Finish::Flat, "{finish:?}");
             assert!(px.chunks_exact(4).all(|p| p[3] > 0 && p[..3].iter().all(|c| *c <= p[3])), "{finish:?}");
         }
@@ -399,9 +378,9 @@ mod tests {
         let (w, h) = (700usize, 500usize);
         let before: Vec<u8> = (0..w * h).flat_map(|i| [(i % 90) as u8, (i / 7 % 90) as u8, 40, 90]).collect();
         let mask = vec![255u8; w * h * 4];
-        let shapes = [pane(w as i32, h as i32)];
+        let shape = pane(w as i32, h as i32);
         for finish in Finish::ALL.into_iter().filter(|f| *f != Finish::Flat) {
-            let light = Light { shapes: &shapes, dpi: 144, fade: 255, accents: [[90, 220, 255], [255, 80, 200]], ink: WHITE };
+            let light = Light { shape, dpi: 144, fade: 255, accents: [[90, 220, 255], [255, 80, 200]], ink: WHITE };
             let (mut split, mut whole) = (before.clone(), before.clone());
             finish.paint_light(&mut split, &mask, w, h, &light);
             finish.light_band(&mut whole, &mask, w, 0, h, &light);
@@ -412,9 +391,9 @@ mod tests {
     #[test]
     fn light_stays_inside_the_mask_and_follows_the_fade() {
         let (w, h) = (60usize, 40usize);
-        let shapes = [pane(w as i32, h as i32)];
+        let shape = pane(w as i32, h as i32);
         for finish in Finish::ALL {
-            let light = |fade| Light { shapes: &shapes, dpi: 96, fade, accents: [[0, 200, 255]; 2], ink: WHITE };
+            let light = |fade| Light { shape, dpi: 96, fade, accents: [[0, 200, 255]; 2], ink: WHITE };
             let mut px = vec![0u8; w * h * 4];
             finish.paint_light(&mut px, &vec![0u8; w * h * 4], w, h, &light(255));
             assert!(px.iter().all(|v| *v == 0), "{finish:?} outside its shape");
@@ -425,33 +404,33 @@ mod tests {
 
     #[test]
     fn glass_bends_inwards_at_the_rim_only() {
-        let shapes = [pane(400, 300)];
-        let lens = Finish::Glass.lens(&shapes, 96, WHITE).unwrap();
+        let shape = pane(400, 300);
+        let lens = Finish::Glass.lens(shape, 96, WHITE).unwrap();
         let left = lens.bend_at(0, 150).unwrap();
-        assert!(left.0 > 10.0 && left.1 == 0.0, "{left:?}");
-        assert!(lens.bend_at(399, 150).unwrap().0 < -10.0);
+        assert!(left.0 > 4.0 && left.1 == 0.0, "{left:?}");
+        assert!(lens.bend_at(399, 150).unwrap().0 < -4.0);
         assert!(lens.bend_at(6, 150).unwrap().0 < left.0, "weaker further in");
         assert!(lens.bend_at(200, 150).is_none());
-        assert!(lens.bend_at(500, 150).is_none(), "outside every shape");
-        assert!(Finish::Flat.lens(&shapes, 96, WHITE).is_none());
+        assert!(lens.bend_at(500, 150).is_none(), "outside the pane");
+        assert!(Finish::Flat.lens(shape, 96, WHITE).is_none());
     }
 
     #[test]
     fn grading_keeps_greys_grey_and_makes_colours_stronger() {
-        let shapes = [pane(10, 10)];
-        let lens = Finish::Frost.lens(&shapes, 96, WHITE).unwrap();
+        let shape = pane(10, 10);
+        let lens = Finish::Frost.lens(shape, 96, WHITE).unwrap();
         let g = lens.grade([100.0; 3]);
         assert!((g[0] - g[2]).abs() < 0.01);
         let c = lens.grade([60.0, 90.0, 160.0]);
-        assert!(c[2] - c[0] > 100.0 * 0.96);
+        assert!(c[2] - c[0] > 100.0);
         assert!(lens.grade([255.0, 0.0, 255.0]).iter().all(|v| (0.0..=255.0).contains(v)));
     }
 
     #[test]
     fn glass_adapts_to_its_text() {
-        let shapes = [pane(10, 10)];
-        let light = Finish::Glass.lens(&shapes, 96, WHITE).unwrap();
-        let dark = Finish::Glass.lens(&shapes, 96, [27, 29, 34]).unwrap();
+        let shape = pane(10, 10);
+        let light = Finish::Glass.lens(shape, 96, WHITE).unwrap();
+        let dark = Finish::Glass.lens(shape, 96, [27, 29, 34]).unwrap();
         assert!(light.grade([255.0; 3])[0] < 170.0, "glare is dimmed behind light text");
         assert!(dark.grade([0.0; 3])[0] > 95.0, "shadows are lifted behind dark text");
         for lens in [light, dark] {
@@ -477,8 +456,8 @@ mod tests {
     fn a_dissolving_body_keeps_its_top_and_stays_clickable() {
         let (w, h) = (4usize, 100usize);
         let mut px: Vec<u8> = (0..w * h).flat_map(|_| [10, 10, 10, 200]).collect();
-        let shapes = [Shape { radii: [0.0; 4], ..pane(w as i32, h as i32) }];
-        Finish::Fade.paint_light(&mut px, &vec![255; w * h * 4], w, h, &Light { shapes: &shapes, dpi: 96, fade: 255, accents: [[0; 3]; 2], ink: WHITE });
+        let shape = Shape { radii: [0.0; 4], ..pane(w as i32, h as i32) };
+        Finish::Fade.paint_light(&mut px, &vec![255; w * h * 4], w, h, &Light { shape, dpi: 96, fade: 255, accents: [[0; 3]; 2], ink: WHITE });
         let a = |y: usize| px[(y * w) * 4 + 3];
         assert_eq!(a(0), 200);
         assert!(a(99) >= 1 && a(99) < 40, "{}", a(99));

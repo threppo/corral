@@ -775,7 +775,7 @@ fn render(
     let label_alpha = if settings.desktop_blend_icons {
         camouflage::label_alpha(blend_style, strength as f64 / 100.0)
     } else { 255 };
-    for (i,title) in ["Work","Personal"].iter().enumerate() {
+    for (i,title) in [crate::lang::tr("Work"),crate::lang::tr("Personal")].iter().enumerate() {
         let x = pad + i as f32*(fw+gap);
         let rect = [x.round() as i32,top.round() as i32,(x+fw).round() as i32,bottom.round() as i32];
         let palette = camouflage::derive_tint_palette(color_rgb(chosen));
@@ -819,10 +819,10 @@ fn render(
             let mut mask=Surface::new(w,h)?;
             let radius = paint.radius();
             mask.draw(|ctx| {ctx.clear(Rgba::TRANSPARENT);ctx.fill_corner_shape(RectF::new(x,top,x+fw,bottom),[radius;4],Rgba::new(255,255,255,255))})?;
-            let shapes = group_paint::finish_shapes(&paint);
-            if blur { tint::composite_backdrop_from(body.pixels_mut(),mask.pixels(),w as usize,h as usize,(0,0),255,finish.lens(&shapes, dpi, paint.text_rgb()).as_ref(),&sampled); }
+            let shape = group_paint::finish_shape(&paint);
+            if blur { tint::composite_backdrop_from(body.pixels_mut(),mask.pixels(),w as usize,h as usize,(0,0),255,finish.lens(shape, dpi, paint.text_rgb()).as_ref(),&sampled); }
             finish.paint_light(body.pixels_mut(), mask.pixels(), w as usize, h as usize, &crate::finish::Light {
-                shapes: &shapes, dpi, fade: 255, accents: crate::finish::accents(&camouflage::coarse_grid_4x4(&camouflage::sample_rect(&sampled, rect, 32))), ink: paint.text_rgb(),
+                shape, dpi, fade: 255, accents: crate::finish::accents(&camouflage::coarse_grid_4x4(&camouflage::sample_rect(&sampled, rect, 32))), ink: paint.text_rgb(),
             });
         }
         let mut icons=Surface::new(w,h)?;
@@ -850,10 +850,10 @@ fn render(
             let dest=RectF::new(0.0,0.0,w as f32,h as f32);
             ctx.draw_bitmap(body.pixels(),w,h,dest,1.0)?;
             ctx.draw_bitmap(icons.pixels(),w,h,dest,1.0)?;
-            for (j,label) in ["Document","Folder"].iter().enumerate() {
+            for (j,label) in [crate::lang::tr("Document"),crate::lang::tr("Folder")].iter().enumerate() {
                 let cx=x+fw*(j as f32+0.5)/2.0;
                 let y=top+title_h+scf(50.0,dpi);
-                ctx.draw_text(label,RectF::new(cx-fw/4.0,y,cx+fw/4.0,y+scf(30.0,dpi)),&TextStyle{family:crate::style::FONT,size_px:scf(12.0,dpi),weight:400,color:rgba(if settings.text_color_auto{text_color}else{0x00ff_ffff},label_alpha),align:Align::Center,shadow:Some((Rgba::new(0,0,0,((160u32 * label_alpha as u32 + 127) / 255) as u8),1.0,1.0))})?;
+                ctx.draw_text(label,RectF::new(cx-fw/4.0,y,cx+fw/4.0,y+scf(30.0,dpi)),&TextStyle{family:crate::style::FONT,size_px:scf(12.0,dpi),weight:400,color:rgba(if settings.text_color_auto{text_color}else{0x00ff_ffff},label_alpha),align:Align::Center,shadow:Some(Rgba::new(0,0,0,((160u32 * label_alpha as u32 + 127) / 255) as u8))})?;
             }
             group_paint::paint_chrome(&mut group_paint::CtxSink(ctx), &paint)
         })?;

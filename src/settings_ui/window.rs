@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, EndPaint, GetDC, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
@@ -49,6 +49,11 @@ use settings::style_request::{WM_COLOR_STATUS, status};
 const TIMER_LIVE_COLOR: usize = 0xC033;
 const TIMER_LOOK: usize = 0xC034;
 const TIMER_DESK_SETUP: usize = 0xC035;
+/// The clock of the moving pictures (`scenes.rs`), and the shortest time between two of their frames.
+const PICTURES: usize = 0xC036;
+const PICTURE_FRAME_MS: f64 = 30.0;
+/// Nobody has touched the PC for this long: the pictures stand still.
+const PICTURES_IDLE_MS: u32 = 60_000;
 const LIVE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
 
 struct State {
@@ -66,6 +71,8 @@ struct State {
     theme: Theme,
     surface: Option<Surface>,
     caption_visible: bool,
+    /// When the moving pictures last moved.
+    picture_at: f64,
     look_drag: Option<(SliderKind, i32, i32)>,
     look_dirty: Option<SliderKind>,
     look_last_send: Option<std::time::Instant>,
@@ -691,18 +698,12 @@ fn keyboard(hwnd: HWND, key: usize) -> bool {
         invalidate(hwnd);
         return true;
     }
-    if let Some(value) = super::desktop_pages::segment_arrow(hit, key, &st.settings) {
-        super::desktop_pages::apply_segment(&mut st.settings, hit, value);
-        save(st);
-        invalidate(hwnd);
-        return true;
-    }
-    if let Hit::Radio(field, _) = hit {
-        if matches!(key, 0x26 | 0x28) || (field == Field::TabsStyle && matches!(key, 0x25 | 0x27)) {
+    if super::desktop_pages::same_choice(hit, hit) {
+        if matches!(key, 0x25..=0x28) {
             let group: Vec<_> = targets
                 .iter()
                 .enumerate()
-                .filter(|(_, (h, _))| matches!(h,Hit::Radio(f,_)if *f==field))
+                .filter(|(_, (h, _))| super::desktop_pages::same_choice(*h, hit))
                 .collect();
             if let Some(position) = group.iter().position(|(i, _)| *i == current) {
                 let next = super::desktop_pages::radio_step(key, position, group.len());
@@ -718,17 +719,6 @@ fn keyboard(hwnd: HWND, key: usize) -> bool {
                 focus_refresh(hwnd);
                 return true;
             }
-        }
-    }
-    if let Hit::FoldMode(_) = hit {
-        if matches!(key, 0x25 | 0x27) {
-            let mode = (super::content::fold_open_mode(&st.settings)
-                + if key == 0x25 { -1 } else { 1 })
-            .clamp(0, 2);
-            super::content::apply_fold_open_mode(&mut st.settings, mode);
-            save(st);
-            invalidate(hwnd);
-            return true;
         }
     }
     if let Hit::Combo { field, .. } = hit {
@@ -755,13 +745,6 @@ fn keyboard(hwnd: HWND, key: usize) -> bool {
             }
             return true;
         }
-    }
-    if matches!(
-        hit,
-        Hit::FoldMode(_) | Hit::AnimationMode(_) | Hit::Radio(Field::QuickHideWhat, _)
-    ) && matches!(key, 0x20 | 0x0d)
-    {
-        return true;
     }
     if matches!(key, 0x20 | 0x0d)
         || (key == 0x28 && key_down(0x12) && matches!(hit, Hit::Combo { .. }))
@@ -888,6 +871,7 @@ fn write_settings_if(
 }
 
 fn accept_settings(st: &mut State, stored: Settings) {
+    crate::lang::init(stored.language);
     st.base = stored.clone();
     st.settings = stored;
     st.page.refresh_globals(color_state::Globals::from_settings(&st.settings));
@@ -1275,7 +1259,7 @@ fn open_popover(hwnd: HWND, channel: ColorChannel, screen: windows::Win32::Found
         RECT { left: screen.x, top: screen.y, right: screen.x + 1, bottom: screen.y + 1 },
         opening,
         light,
-        inherited.then_some(color_popover::INHERITED_CAPTION),
+        inherited.then_some(crate::lang::tr(color_popover::INHERITED_CAPTION)),
         &mut live,
     );
     finish_session(hwnd, result.cancelled);
@@ -1397,6 +1381,54 @@ fn display_settings(st: &State) -> Settings {
     s.desktop_tint_icons_color = e.tint_color;
     s.desktop_tint_icons_color_source = e.tint_source.as_str().into();
     s
+}
+
+/// The pictures of this page may move: Windows' animations are on, this window is in front and somebody is there.
+fn pictures_play(hwnd: HWND) -> bool {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: plain queries; `last` has its size set.
+    unsafe {
+        super::scenes::any() && crate::motion::animations_enabled() && GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool()
+            && !(GetLastInputInfo(&mut last).as_bool() && GetTickCount().wrapping_sub(last.dwTime) > PICTURES_IDLE_MS)
+    }
+}
+
+fn start_pictures(hwnd: HWND) {
+    if pictures_play(hwnd) { crate::app::frames::start(hwnd, PICTURES) }
+}
+
+/// One frame of the moving pictures, painted into the window on its own: nothing else on the page changes.
+fn picture_frame(hwnd: HWND, st: &mut State) {
+    use crate::app::frames;
+    if !frames::wanted(hwnd, PICTURES) { return }
+    let now = crate::motion::now_ms();
+    let play = pictures_play(hwnd);
+    if play && now - st.picture_at < PICTURE_FRAME_MS { return frames::done(hwnd, PICTURES) }
+    st.picture_at = now;
+    let (w, h) = client_size(hwnd);
+    let below = super::caption_bottom_padding(st.dpi, st.caption_visible);
+    let again = if play {
+        super::scenes::frame(RectF::new(0.0, 0.0, w as f32, (h - below) as f32), super::pointer())
+    } else {
+        frames::stop(hwnd, PICTURES);
+        super::scenes::stop()
+    };
+    if let Some(surface) = st.surface.as_mut().filter(|s| s.width() == w as u32 && s.height() == h as u32) {
+        if super::scenes::paint(surface, &again).is_ok() {
+            // SAFETY: the window's own DC, released below; the surface DC is a live memory DC of the same size.
+            unsafe {
+                let dc = GetDC(hwnd);
+                for ((_, r, _), _) in &again {
+                    let (x, y) = (r.left as i32, r.top as i32);
+                    let _ = BitBlt(dc, x, y, r.right as i32 - x, r.bottom as i32 - y, surface.dc(), x, y, SRCCOPY);
+                }
+                ReleaseDC(hwnd, dc);
+            }
+        }
+    }
+    frames::done(hwnd, PICTURES);
 }
 
 fn paint(hwnd: HWND, st: &mut State) {
@@ -1606,19 +1638,7 @@ fn draw_choice_popup(
 
     let r = RectF::new(0.0, 0.0, w as f32, h as f32);
     ctx.clear(st.theme.group_fill);
-    ctx.fill_rounded_rect(r, 8.0 * scale, st.theme.group_fill)?;
-    let stroke = sc(1.0, st.dpi) as f32;
-    ctx.stroke_rounded_rect(
-        RectF::new(
-            stroke / 2.0,
-            stroke / 2.0,
-            w as f32 - stroke / 2.0,
-            h as f32 - stroke / 2.0,
-        ),
-        8.0 * scale,
-        stroke,
-        st.theme.group_outline,
-    )?;
+    ctx.framed_rounded_rect(r, 8.0 * scale, scale, st.theme.group_fill, st.theme.group_outline)?;
     for (i, label) in st.labels.iter().enumerate().skip(st.first) {
         let Some(r) = popup_row_rect(i, st.first, st.dpi, w, h) else {
             break;
@@ -1656,7 +1676,7 @@ fn draw_choice_popup(
                 weight: 400,
                 color: if !st.enabled[i] {
                     st.theme.nav_text_disabled
-                } else if label.starts_with("Delete") || label.starts_with("Remove") {
+                } else if label.starts_with(crate::lang::tr("Delete")) || label.starts_with(crate::lang::tr("Remove")) {
                     super::kit::theme::Theme::new(st.theme.light).danger
                 } else {
                     st.theme.header_text
@@ -1955,14 +1975,14 @@ fn show_choice_items(
 
 fn spacing_spec(value: u32) -> crate::dialog::DialogSpec {
     let mut spec = crate::dialog::DialogSpec::new(
-        "Corral spacing",
-        "Enter a whole number from 0 to 100.",
-        "Save",
+        crate::lang::tr("Corral spacing"),
+        crate::lang::tr("Enter a whole number from 0 to 100."),
+        crate::lang::tr("Save"),
     );
     spec.field = Some(crate::dialog::Field {
-        label: "Pixels apart".into(),
+        label: crate::lang::tr("Pixels apart").into(),
         value: value.to_string(),
-        hint: "0–100 pixels".into(),
+        hint: crate::lang::tr("0–100 pixels").into(),
         required: false,
         max_chars: 0,
     });
@@ -1970,16 +1990,16 @@ fn spacing_spec(value: u32) -> crate::dialog::DialogSpec {
 }
 fn disable_corral_spec() -> crate::dialog::DialogSpec {
     crate::dialog::DialogSpec::new(
-        "Turn off Corral?",
-        "Your Corrals and Gates are hidden and Windows shows the desktop icons. To turn Corral back on, use its icon in the notification area or this page, and everything returns to where it was. Your files are not touched.",
-        "Turn off",
+        crate::lang::tr("Turn off Corral?"),
+        crate::lang::tr("Your Corrals and Gates are hidden and Windows shows the desktop icons. To turn Corral back on, use its icon in the notification area or this page, and everything returns to where it was. Your files are not touched."),
+        crate::lang::tr("Turn off"),
     )
 }
 fn start_with_windows_failed(hwnd: HWND) {
     let light = state_mut(hwnd).map(|st| st.theme.light).unwrap_or_else(|| system_theme().light);
     crate::dialog::show(hwnd, light, crate::dialog::DialogSpec::new(
-        "Start with Windows",
-        "Windows did not accept the change, so nothing changed. Try again, or check that the Task Scheduler service is running.",
+        crate::lang::tr("Start with Windows"),
+        crate::lang::tr("Windows did not accept the change, so nothing changed. Try again, or check that the Task Scheduler service is running."),
         "OK",
     ));
 }
@@ -1989,11 +2009,11 @@ fn files_of(hwnd: HWND) -> Option<(bool, PathBuf, PathBuf)> {
 }
 fn update_spec(tag: &str) -> crate::dialog::DialogSpec {
     let mut spec = crate::dialog::DialogSpec::new(
-        format!("Update Corral to {tag}?"),
-        "Corral downloads it from GitHub, checks the file and restarts, so your desktop icons show for a moment. Your Corrals and settings are copied first. If the new version doesn't start, Corral goes back to this one.",
-        "Update",
+        crate::trf!("Update Corral to {}?", tag),
+        crate::lang::tr("Corral downloads it from GitHub, checks the file and restarts, so your desktop icons show for a moment. Your Corrals and settings are copied first. If the new version doesn't start, Corral goes back to this one."),
+        crate::lang::tr("Update"),
     );
-    spec.left_action = Some("What's new".into());
+    spec.left_action = Some(crate::lang::tr("What's new").into());
     spec
 }
 fn update_clicked(hwnd: HWND) {
@@ -2164,7 +2184,7 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
                 } else {
                     notify(
                         hwnd,
-                        "Enter a whole number from 0 to 100. Spacing was not changed.",
+                        crate::lang::tr("Enter a whole number from 0 to 100. Spacing was not changed."),
                         false,
                     );
                 }
@@ -2181,14 +2201,6 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
         Hit::NewRange => new_range(hwnd),
         Hit::ColorTarget { anchor } => select_color_target(hwnd, anchor),
         Hit::StyleMenu { .. } => {} // Legacy IDs are no longer reachable from the redesigned pages.
-        Hit::Help(label) => {
-            if let Some(help) = super::help::lookup(label) {
-                let light = state_mut(hwnd)
-                    .map(|s| s.theme.light)
-                    .unwrap_or_else(|| system_theme().light);
-                crate::dialog::notice(hwnd, light, help.title, help.body);
-            }
-        }
         Hit::ResetAppearance => reset_appearance(hwnd),
         Hit::LookAction(action) => look_action(hwnd, action, point),
         Hit::Nothing => {}
@@ -2336,6 +2348,10 @@ fn on_click(hwnd: HWND, point: (i32, i32)) {
                 if value != current {
                     apply_choice(&mut st.settings, field, value);
                     save(st);
+                    if field == Field::Language {
+                        // the open window, its title included, speaks the new language at once
+                        unsafe { let _ = SetWindowTextW(hwnd, &crate::lang::w("Corral Settings")); }
+                    }
                     if !super::desktop_pages::owns(page) {
                         clamp_scroll(st, hwnd);
                     }
@@ -2352,7 +2368,7 @@ fn run_style_request(hwnd: HWND, action: settings::style_request::Action) -> Res
     use settings::style_request::Request;
     let prepared = (|| -> Result<_, String> {
         let Some(st) = state_mut(hwnd) else {
-            return Err("The settings window was closed.".into());
+            return Err(crate::lang::tr("The settings window was closed.").into());
         };
         let layout_path = st.layout_path.clone();
         let mut nonce = 0;
@@ -2371,7 +2387,7 @@ fn run_style_request(hwnd: HWND, action: settings::style_request::Action) -> Res
             latest.style_result = None;
             Ok(())
         })
-        .map_err(|e| format!("Cannot request appearance change: {e}"))?;
+        .map_err(|e| crate::trf!("Cannot request appearance change: {}", e))?;
         Ok((st.path.clone(), nonce))
     })();
     let (path, nonce) = prepared?;
@@ -2397,7 +2413,7 @@ fn run_style_request(hwnd: HWND, action: settings::style_request::Action) -> Res
                     let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(hwnd, true);
                 }
             }
-            return Err("The settings window was closed.".into());
+            return Err(crate::lang::tr("The settings window was closed.").into());
         }
         let latest = settings::load_with_backup(&path);
         if let Some(answer) = latest.style_result.as_ref().filter(|r| r.nonce == nonce) {
@@ -2436,7 +2452,7 @@ fn run_style_request(hwnd: HWND, action: settings::style_request::Action) -> Res
     match result {
         Some((true, _)) => Ok(()),
         Some((false, message)) => Err(message),
-        None => Err("The engine did not confirm this appearance change.".into()),
+        None => Err(crate::lang::tr("The engine did not confirm this appearance change.").into()),
     }
 }
 
@@ -2531,11 +2547,11 @@ fn apply_style_command(hwnd: HWND, cmd: super::style_menus::Cmd) {
             crate::dialog::notice(
                 hwnd,
                 light,
-                "Titlebar buttons are hidden",
-                "You can still open a Corral's options: right-click its titlebar.",
+                crate::lang::tr("Titlebar buttons are hidden"),
+                crate::lang::tr("You can still open a Corral's options: right-click its titlebar."),
             );
         }
-        Notice::TitleStaysBelow => notify(hwnd, menus::TITLE_STAYS_BELOW_TEXT, true),
+        Notice::TitleStaysBelow => notify(hwnd, crate::lang::tr(menus::TITLE_STAYS_BELOW_TEXT), true),
         Notice::None => {}
     }
 }
@@ -2553,21 +2569,13 @@ fn select_color_target(hwnd: HWND, anchor: (i32, i32)) {
     };
     let mut entries = vec![Entry::Item {
         id: 1,
-        text: "All Corrals".into(),
+        text: crate::lang::tr("All Corrals").into(),
         checked: selected == Scope::All,
         enabled: true,
     }];
     entries.extend(targets.iter().enumerate().map(|(i, t)| Entry::Item {
         id: i + 2,
-        text: format!(
-            "{}{}",
-            t.title,
-            if color_state::has_own_look(&t.style) {
-                " · own look"
-            } else {
-                ""
-            }
-        ),
+        text: if color_state::has_own_look(&t.style) { crate::trf!("{} · own look", t.title) } else { t.title.clone() },
         checked: selected == Scope::Corral(t.id),
         enabled: true,
     }));
@@ -2816,9 +2824,9 @@ fn edit_range(hwnd: HWND, number: i32, anchor: (i32, i32)) {
     if named || several {
         let choices = if named { super::ranges::choices(&ranges, number) } else { Vec::new() };
         let item = |id, text: &str| Entry::Item { id, text: text.into(), checked: false, enabled: true };
-        let mut entries = vec![item(NAME, if named { "Rename…" } else { "Name this Range…" })];
-        if named { entries.push(item(APPS, "Show when an app opens…")); }
-        if several { entries.push(item(DELETE, "Delete Range…")); }
+        let mut entries = vec![item(NAME, if named { crate::lang::tr("Rename…") } else { crate::lang::tr("Name this Range…") })];
+        if named { entries.push(item(APPS, crate::lang::tr("Show when an app opens…"))); }
+        if several { entries.push(item(DELETE, crate::lang::tr("Delete Range…"))); }
         if named { entries.push(Entry::Sep); }
         entries.extend(choices.iter().enumerate().map(|(i, (text, _, checked, enabled))| Entry::Item {
             id: SHORTCUT + i,
@@ -2865,7 +2873,7 @@ fn pick_range_app(hwnd: HWND, ranges: &[crate::range_names::NamedRange], number:
     let choices = super::ranges::app_choices(ranges, number, &open);
     let mut entries: Vec<Entry> = choices.iter().enumerate()
         .map(|(i, (text, _, checked, enabled))| Entry::Item { id: FIRST + i, text: text.clone(), checked: *checked, enabled: *enabled }).collect();
-    entries.push(Entry::Item { id: CHOOSE, text: "Choose a program…".into(), checked: false, enabled: true });
+    entries.push(Entry::Item { id: CHOOSE, text: crate::lang::tr("Choose a program…").into(), checked: false, enabled: true });
     match show_corral_menu(hwnd, &entries, anchor)? {
         CHOOSE => pick_program(hwnd).map(|exe| RangeEdit::App { exe, on: true }),
         id => choices.get(id.checked_sub(FIRST)?).map(|(_, exe, on, _)| RangeEdit::App { exe: exe.clone(), on: !on }),
@@ -2878,8 +2886,9 @@ fn pick_program(owner: HWND) -> Option<String> {
     use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        dialog.SetTitle(w!("Choose a program")).ok()?;
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Programs"), pszSpec: w!("*.exe") }]).ok()?;
+        dialog.SetTitle(&crate::lang::w("Choose a program")).ok()?;
+        let programs = crate::lang::w("Programs");
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: windows::core::PCWSTR(programs.as_ptr()), pszSpec: w!("*.exe") }]).ok()?;
         dialog.Show(owner).ok()?;
         let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let path = name.to_string().ok();
@@ -2945,14 +2954,14 @@ fn run_desk_request(
     }
     let (settings_path, layout_path, nonce) = {
         let Some(st) = state_mut(hwnd) else {
-            return Err("The settings window was closed.".into());
+            return Err(crate::lang::tr("The settings window was closed.").into());
         };
         let layout_path = st.layout_path.clone();
         let mut nonce = 0;
         save_with(st, |latest| {
             if latest.desk_setup_request.is_some() {
                 return Err(std::io::Error::other(
-                    "Corral is still working on the last change. Try again in a moment.",
+                    crate::lang::tr("Corral is still working on the last change. Try again in a moment."),
                 ));
             }
             nonce = backups::issue_nonce(
@@ -2978,7 +2987,7 @@ fn run_desk_request(
     let started = std::time::Instant::now();
     loop {
         if !pump_messages() || !unsafe { IsWindow(hwnd) }.as_bool() {
-            return Err("The settings window was closed.".into());
+            return Err(crate::lang::tr("The settings window was closed.").into());
         }
         let latest = settings::load_with_backup(&settings_path);
         if let Some(result) = latest
@@ -3014,9 +3023,9 @@ fn run_desk_request(
                 if let Some(st) = state_mut(hwnd) {
                     accept_settings(st, latest);
                 }
-                return Err("Corral did not answer, so nothing was changed. Make sure Corral is running and try again.".into());
+                return Err(crate::lang::tr("Corral did not answer, so nothing was changed. Make sure Corral is running and try again.").into());
             }
-            return Err("Corral is still working on this change. Check the list again in a moment.".into());
+            return Err(crate::lang::tr("Corral is still working on this change. Check the list again in a moment.").into());
         }
         unsafe {
             MsgWaitForMultipleObjects(None, false, 100, QS_ALLINPUT);
@@ -3029,7 +3038,7 @@ fn run_desk_request(
 fn run_request(hwnd: HWND, action: BackupAction) -> Answer {
     let gone = || Answer {
         ok: false,
-        message: "The settings window was closed.".to_string(),
+        message: crate::lang::tr("The settings window was closed.").to_string(),
     };
     let (path, nonce) = {
         let Some(st) = state_mut(hwnd) else {
@@ -3050,7 +3059,7 @@ fn run_request(hwnd: HWND, action: BackupAction) -> Answer {
         if let Err(e) = result {
             return Answer {
                 ok: false,
-                message: format!("Cannot request backup action: {e}"),
+                message: crate::trf!("Cannot request backup action: {}", e),
             };
         }
         (st.path.clone(), nonce)
@@ -3108,7 +3117,7 @@ fn run_request(hwnd: HWND, action: BackupAction) -> Answer {
                 }
                 break Answer {
                     ok: false,
-                    message: backups::TIMEOUT_MESSAGE.to_string(),
+                    message: crate::lang::tr(backups::TIMEOUT_MESSAGE).to_string(),
                 };
             }
             backups::Poll::StillWorking => {
@@ -3118,7 +3127,7 @@ fn run_request(hwnd: HWND, action: BackupAction) -> Answer {
                 }
                 break Answer {
                     ok: true,
-                    message: backups::STILL_WORKING_MESSAGE.to_string(),
+                    message: crate::lang::tr(backups::STILL_WORKING_MESSAGE).to_string(),
                 };
             }
             backups::Poll::Pending => {
@@ -3149,7 +3158,7 @@ fn save_backup(hwnd: HWND) {
             .unwrap_or_default()
             .as_millis() as u64,
     );
-    let Some(title) = backup_dialog::name_dialog(hwnd, &theme, dpi, "Name this backup", &default)
+    let Some(title) = backup_dialog::name_dialog(hwnd, &theme, dpi, crate::lang::tr("Name this backup"), &default)
     else {
         return;
     };
@@ -3170,7 +3179,7 @@ fn backup_more(hwnd: HWND, index: usize, anchor: (i32, i32)) {
         .enumerate()
         .map(|(i, text)| Entry::Item {
             id: i + 1,
-            text: (*text).into(),
+            text: crate::lang::tr(text).into(),
             checked: false,
             enabled: true,
         })
@@ -3184,7 +3193,7 @@ fn backup_more(hwnd: HWND, index: usize, anchor: (i32, i32)) {
     let request = match action {
         backups::MenuAction::Rename => {
             let Some(title) =
-                backup_dialog::name_dialog(hwnd, &theme, dpi, "Rename backup", &tile.title)
+                backup_dialog::name_dialog(hwnd, &theme, dpi, crate::lang::tr("Rename backup"), &tile.title)
             else {
                 return;
             };
@@ -3368,7 +3377,7 @@ fn tooltip_text_for(st: &mut State, owner: HWND) -> *mut u16 {
                     ),
                     Ok(Hit::BackupMore(_))
                 ) {
-                    text = "More".into();
+                    text = crate::lang::tr("More").into();
                 }
             }
         }
@@ -3393,15 +3402,15 @@ fn tooltip_text_for(st: &mut State, owner: HWND) -> *mut u16 {
                     Ok(Hit::LookAction(LookAction::Color {
                         choice: ColorChoice::Eyedropper,
                         ..
-                    })) => "Eyedropper".into(),
+                    })) => crate::lang::tr("Eyedropper").into(),
                     Ok(Hit::LookAction(LookAction::Color {
                         choice: ColorChoice::Custom,
                         ..
-                    })) => "Custom color".into(),
+                    })) => crate::lang::tr("Custom color").into(),
                     Ok(Hit::LookAction(LookAction::Color {
                         choice: ColorChoice::Auto,
                         ..
-                    })) => "Automatic text color".into(),
+                    })) => crate::lang::tr("Automatic text color").into(),
                     _ => String::new(),
                 };
             }
@@ -3550,9 +3559,9 @@ fn shortcut_arrows_menu(hwnd: HWND, _anchor: (i32, i32)) {
         (st.settings.hide_shortcut_overlays, st.theme.light)
     };
     let mut spec = crate::dialog::DialogSpec::new(
-        "Shortcut arrows",
-        "Hide the small arrow on these kinds of shortcuts inside Corrals. Icons on the desktop itself keep their arrows.",
-        "Done",
+        crate::lang::tr("Shortcut arrows"),
+        crate::lang::tr("Hide the small arrow on these kinds of shortcuts inside Corrals. Icons on the desktop itself keep their arrows."),
+        crate::lang::tr("Done"),
     );
     spec.secondary = None;
     spec.single_button_full_width = false;
@@ -3582,9 +3591,9 @@ fn group_entries(groups: &[GroupInfo], current: Option<u64>) -> Vec<Entry> {
         let mut v = vec![Entry::Item {
             id: 0,
             text: if only_portals {
-                "Only Folder Gate groups found."
+                crate::lang::tr("Only Folder Gate groups found.")
             } else {
-                "No groups found"
+                crate::lang::tr("No groups found")
             }
             .into(),
             checked: false,
@@ -3593,7 +3602,7 @@ fn group_entries(groups: &[GroupInfo], current: Option<u64>) -> Vec<Entry> {
         if only_portals {
             v.push(Entry::Item {
                 id: 0,
-                text: "Create an ordinary Corral to use Round-up.".into(),
+                text: crate::lang::tr("Create an ordinary Corral to use Round-up.").into(),
                 checked: false,
                 enabled: false,
             });
@@ -3685,13 +3694,13 @@ fn remove_or_reset(hwnd: HWND, ru: &crate::round_up::RoundUp, index: usize, ligh
     if !crate::dialog::confirm(
         hwnd,
         light,
-        if reset { "Reset rule?" } else { "Remove rule?" },
+        if reset { crate::lang::tr("Reset rule?") } else { crate::lang::tr("Remove rule?") },
         if reset {
-            "Reset this rule to its default conditions?"
+            crate::lang::tr("Reset this rule to its default conditions?")
         } else {
-            "Remove this Round-up rule?"
+            crate::lang::tr("Remove this Round-up rule?")
         },
-        if reset { "Reset" } else { "Remove" },
+        if reset { crate::lang::tr("Reset") } else { crate::lang::tr("Remove") },
         !reset,
     ) {
         return;
@@ -3734,17 +3743,17 @@ fn rules_action(hwnd: HWND, action: Action) {
                 enabled,
             };
             let entries = vec![
-                item(1, "Move up", index > 0),
-                item(2, "Move down", index + 1 < ru.rules.len()),
+                item(1, crate::lang::tr("Move up"), index > 0),
+                item(2, crate::lang::tr("Move down"), index + 1 < ru.rules.len()),
                 Entry::Sep,
-                item(3, "Edit\u{2026}", true),
-                item(4, "Rename\u{2026}", true),
+                item(3, crate::lang::tr("Edit\u{2026}"), true),
+                item(4, crate::lang::tr("Rename\u{2026}"), true),
                 item(
                     5,
                     if rule.preset.is_none() {
-                        "Delete\u{2026}"
+                        crate::lang::tr("Delete\u{2026}")
                     } else {
-                        "Reset to default\u{2026}"
+                        crate::lang::tr("Reset to default\u{2026}")
                     },
                     true,
                 ),
@@ -3785,12 +3794,12 @@ fn rules_action(hwnd: HWND, action: Action) {
             // Switching a rule on needs a Corral that exists (or the desktop): ask first.
             let mut rule = rule.clone();
             let usable = rule.destination.is_some()
-                && rules_page::destination_text(rule.destination.as_ref(), &groups) != "Corral missing";
+                && rules_page::destination_text(rule.destination.as_ref(), &groups) != crate::lang::tr("Corral missing");
             if !usable {
                 let anchor = (nav_width(unsafe { &*state_ptr(hwnd) }.dpi) + 48, 160);
                 let current = rule.destination.as_ref();
                 let Some(chosen) =
-                    pick_destination(hwnd, &groups, current, "Leave on the desktop", anchor)
+                    pick_destination(hwnd, &groups, current, crate::lang::tr("Leave on the desktop"), anchor)
                 else {
                     return;
                 };
@@ -3835,7 +3844,7 @@ fn rules_action(hwnd: HWND, action: Action) {
             };
             let current = rule.destination.as_ref();
             if let Some(chosen) =
-                pick_destination(hwnd, &groups, current, "Leave on the desktop", anchor)
+                pick_destination(hwnd, &groups, current, crate::lang::tr("Leave on the desktop"), anchor)
             {
                 commit_rules(hwnd, |s| s.round_up.rules[index].destination = Some(chosen));
             }
@@ -3843,7 +3852,7 @@ fn rules_action(hwnd: HWND, action: Action) {
         Action::DefaultDest { anchor } => {
             let current = Some(&ru.default_destination);
             if let Some(chosen) =
-                pick_destination(hwnd, &groups, current, "Leave it on the desktop", anchor)
+                pick_destination(hwnd, &groups, current, crate::lang::tr("Leave it on the desktop"), anchor)
             {
                 commit_rules(hwnd, |s| s.round_up.default_destination = chosen);
             }
@@ -3890,9 +3899,9 @@ fn rules_action(hwnd: HWND, action: Action) {
             if crate::dialog::confirm(
                 hwnd,
                 theme.light,
-                "Dismiss this rule?",
-                "It will not be converted. A copy of your old settings stays next to your settings file.",
-                "Dismiss",
+                crate::lang::tr("Dismiss this rule?"),
+                crate::lang::tr("It will not be converted. A copy of your old settings stays next to your settings file."),
+                crate::lang::tr("Dismiss"),
                 true,
             ) {
                 commit_rules(hwnd, |s| {
@@ -4143,7 +4152,7 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             match wparam.0 {
                 status::APPLIED => st.notice.clear(),
                 status::QUEUED_IN_FILE => {
-                    st.notice = "Saved. Corral will show this as soon as it can.".into()
+                    st.notice = crate::lang::tr("Saved. Corral will show this as soon as it can.").into()
                 }
                 // colour-state-spec 3.4: the previous colors are back, with a caption.
                 status::FILE_SAVE_FAILED | status::ENGINE_SAVE_FAILED => {
@@ -4241,6 +4250,7 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                     invalidate(hwnd);
                 }
             }
+            start_pictures(hwnd);
         }
         // Corral is closed just now and this process starts it again.
         WM_CLOSE if matches!(crate::update::state(), crate::update::State::Installing(_)) => return LRESULT(0),
@@ -4249,6 +4259,12 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 clamp_scroll(st, hwnd);
             }
             invalidate(hwnd);
+            return LRESULT(0);
+        }
+        crate::app::frames::WM_FRAME if wparam.0 == PICTURES => {
+            if let Some(st) = state_mut(hwnd) {
+                picture_frame(hwnd, st);
+            }
             return LRESULT(0);
         }
         WM_TIMER if wparam.0 == TIMER_DESK_SETUP => {
@@ -4338,6 +4354,7 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         WM_PAINT => {
             // SAFETY: pointer valid while the window exists.
             paint(hwnd, unsafe { &mut *ptr });
+            start_pictures(hwnd);
             return LRESULT(0);
         }
         WM_SIZE => {
@@ -4359,6 +4376,7 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
             let st = unsafe { &mut *ptr };
+            crate::motion::refresh_system();
             crate::render::clear_text_measurements();
             st.theme = system_theme();
             caption_theme(hwnd, &st.theme);
@@ -4406,6 +4424,7 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             // SAFETY: state pointer valid; no nested calls hold references.
             let st = unsafe { &mut *ptr };
             let p = point_of(lparam);
+            start_pictures(hwnd);
             if let Some((kind, left, right)) = st.look_drag {
                 let value = look_pages::slider_value_at(kind, p.0, left, right);
                 look_pages::set_slider_pointer(Some((kind, p.0.clamp(left, right) as f32)));
@@ -4611,6 +4630,7 @@ fn window_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_DESTROY => {
             super::uia::destroy(hwnd);
+            crate::app::frames::stop(hwnd, PICTURES);
             if let Some(st) = state_mut(hwnd) {
                 if st.look_pending {
                     flush_look_globals(st);
@@ -4684,6 +4704,7 @@ pub fn run_settings_window(
         let dpi = GetDpiForSystem().max(96);
         crate::autostart::refresh();
         let loaded = settings::load_with_backup(settings_path);
+        crate::lang::init(loaded.language);
         let page = initial_page(&loaded, layout_path);
         let state = Box::new(State {
             base: loaded.clone(),
@@ -4701,6 +4722,7 @@ pub fn run_settings_window(
             theme: system_theme(),
             surface: None,
             caption_visible: false,
+            picture_at: 0.0,
             look_drag: None,
             look_dirty: None,
             look_last_send: None,
@@ -4747,7 +4769,7 @@ pub fn run_settings_window(
         let hwnd = match CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("CorralSettings"),
-            w!("Corral Settings"),
+            &crate::lang::w("Corral Settings"),
             STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -4779,6 +4801,7 @@ pub fn run_settings_window(
         let _ = SetWindowPos(hwnd, None, x, y, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE);
         // wallpaper-blur-spec 6: the engine asks for a repaint when the preview picture is ready.
         crate::tint::set_notify_window(hwnd.0 as isize);
+        crate::motion::refresh_system();
         caption_theme(hwnd, &(*raw).theme);
         if (*raw).view.page == Page::Backups {
             backups::expand(backups::load_tiles(&(*raw).layout_path));
@@ -4949,6 +4972,7 @@ mod q33e_tests {
             theme: Theme::light(),
             surface: None,
             caption_visible: false,
+            picture_at: 0.0,
             look_drag: None,
             look_dirty: None,
             look_last_send: None,

@@ -117,6 +117,14 @@ pub(super) fn band_hits(band: Rect, cells: &[(usize, Rect)]) -> Vec<usize> {
     cells.iter().filter(|(_, cell)| band.overlap_area(cell) > 0).map(|(i, _)| *i).collect()
 }
 
+/// Ctrl+A. For each item: whether it can be selected on this desktop or in this folder, and whether the place with the
+/// keyboard shows it. With all of that place selected already, the rest of the desktop joins in; a folder has no rest.
+pub(super) fn select_all(state: &[(bool, bool)], selected: &[bool], folder: bool) -> Vec<bool> {
+    let here = || state.iter().zip(selected).filter(|((_, here), _)| *here);
+    let wider = !folder && here().next().is_some() && here().all(|(_, selected)| *selected);
+    state.iter().map(|&(any, here)| if wider { any } else { here }).collect()
+}
+
 /// Column-major reading order of loose icons (as on a desktop sorted by name and arranged in
 /// columns): by cell column, then top to bottom. `items` = (key, cell origin).
 pub(super) fn visual_order(items: &[(usize, (i32, i32))], cell: (i32, i32)) -> Vec<usize> {
@@ -364,6 +372,17 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn ctrl_a_takes_the_place_first_and_never_a_folder_from_elsewhere() {
+        // two icons of this Corral, one elsewhere on the desktop, one file of a Gate
+        let state = [(true, true), (true, true), (true, false), (false, false)];
+        assert_eq!(select_all(&state, &[false; 4], false), [true, true, false, false]);
+        assert_eq!(select_all(&state, &[true, false, true, true], false), [true, true, false, false]);
+        assert_eq!(select_all(&state, &[true, true, false, false], false), [true, true, true, false]);
+        assert_eq!(select_all(&state, &[true, true, false, false], true), [true, true, false, false], "a folder has nothing wider");
+        assert_eq!(select_all(&[(true, false)], &[false], false), [false], "an empty Corral");
     }
 
     #[test]

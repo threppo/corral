@@ -282,7 +282,7 @@ impl App {
         let choice = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             for (index, (_, text)) in creation::CHOOSER_ITEMS.iter().enumerate() {
-                let _ = AppendMenuW(menu, MF_STRING, index + 1, &HSTRING::from(*text));
+                let _ = AppendMenuW(menu, MF_STRING, index + 1, &crate::lang::w(text));
             }
             // QA hook: CORRAL_QA_MENU_CHOICE=<1-based item> answers the chooser without UI (automated trials only).
             let qa_choice = std::env::var("CORRAL_QA_MENU_CHOICE").ok().and_then(|v| v.parse::<i32>().ok());
@@ -298,7 +298,7 @@ impl App {
         };
         let Some(&(choice, _)) = creation::CHOOSER_ITEMS.get(choice.wrapping_sub(1)) else { return };
         let created = match choice {
-            ChooserChoice::Corral => self.create_group(geometry, GroupContent::Items { items: Vec::new() }, creation::DEFAULT_TITLE.to_string()),
+            ChooserChoice::Corral => self.create_group(geometry, GroupContent::Items { items: Vec::new() }, crate::lang::tr(creation::DEFAULT_TITLE).to_string()),
             ChooserChoice::FolderGate => {
                 // the preview is hidden while the picker is open; the previewed monitor and rect are kept
                 self.creation_preview = None;
@@ -311,7 +311,7 @@ impl App {
                 self.create_group(
                     geometry,
                     GroupContent::Notes { text: String::new() },
-                    "Notes".to_string(),
+                    crate::lang::tr("Notes").to_string(),
                 )
             }
         };

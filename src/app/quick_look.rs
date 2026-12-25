@@ -227,7 +227,7 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * 1024;
     const GB: u64 = 1024 * 1024 * 1024;
-    if bytes >= GB {
+    let text = if bytes >= GB {
         format!("{:.1} GB", bytes as f64 / GB as f64)
     } else if bytes >= MB {
         format!("{:.1} MB", bytes as f64 / MB as f64)
@@ -235,7 +235,8 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / KB as f64)
     } else {
         format!("{bytes} B")
-    }
+    };
+    if crate::lang::polish() { text.replace('.', ",") } else { text }
 }
 
 /// Read up to `MAX_TEXT_BYTES` of a local file into display lines; returns `None` if binary (NUL byte).
@@ -254,7 +255,7 @@ pub(crate) fn load_text_preview(path: &Path) -> Option<(Vec<String>, bool)> {
         .map(|l| l.replace('\t', "    "))
         .collect();
     if lines.is_empty() {
-        lines.push("(Empty file)".to_string());
+        lines.push(crate::lang::tr("(Empty file)").to_string());
     }
     let truncated = total_len > MAX_TEXT_BYTES || text.lines().count() > MAX_TEXT_LINES;
     Some((lines, truncated))
@@ -326,7 +327,7 @@ fn load_image_preview(path: &str, max_w: u32, max_h: u32) -> Option<PreviewConte
 fn load_folder_preview(path: &Path) -> PreviewContent {
     let Ok(rd) = std::fs::read_dir(path) else {
         return PreviewContent::Meta {
-            note: "Folder contents unavailable.".to_string(),
+            note: crate::lang::tr("Folder contents unavailable.").to_string(),
         };
     };
     let mut dirs = Vec::new();
@@ -370,9 +371,9 @@ fn build_preview(
 ) -> (PreviewContent, String) {
     if !is_safe_local_path(parsing_name) {
         let kind = if parsing_name.starts_with("::") {
-            "System item"
+            crate::lang::tr("System item")
         } else {
-            "Network path (skipped for instant preview)"
+            crate::lang::tr("Network path (skipped for instant preview)")
         };
         return (
             PreviewContent::Meta {
@@ -384,9 +385,9 @@ fn build_preview(
     if is_cloud_placeholder(parsing_name) {
         return (
             PreviewContent::Meta {
-                note: "Online-only cloud file — skipped to avoid triggering a download.".to_string(),
+                note: crate::lang::tr("Online-only cloud file — skipped to avoid triggering a download.").to_string(),
             },
-            "Cloud file".to_string(),
+            crate::lang::tr("Cloud file").to_string(),
         );
     }
     let path = Path::new(parsing_name);
@@ -406,14 +407,14 @@ fn build_preview(
             PreviewContent::Folder { entries, more } => {
                 let count = entries.len() + more;
                 if count == 0 {
-                    "Empty folder".to_string()
+                    crate::lang::tr("Empty folder").to_string()
                 } else if count == 1 {
-                    "Folder · 1 item".to_string()
+                    crate::lang::tr("Folder · 1 item").to_string()
                 } else {
-                    format!("Folder · {count} items")
+                    crate::trf!("Folder · {} items", count)
                 }
             }
-            _ => "Folder".to_string(),
+            _ => crate::lang::tr("Folder").to_string(),
         };
         return (content, subtitle);
     }
@@ -445,7 +446,7 @@ fn build_preview(
                     parts.push(sz);
                 }
                 if truncated {
-                    parts.push("preview truncated".to_string());
+                    parts.push(crate::lang::tr("preview truncated").to_string());
                 }
                 return (PreviewContent::Text { lines }, parts.join(" · "));
             }
@@ -457,11 +458,11 @@ fn build_preview(
 
     let mut parts = Vec::new();
     if is_link {
-        parts.push("Shortcut".to_string());
+        parts.push(crate::lang::tr("Shortcut").to_string());
     } else if let Some(ext) = ext_part {
-        parts.push(format!("{ext} file"));
+        parts.push(crate::trf!("{} file", ext));
     } else {
-        parts.push("File".to_string());
+        parts.push(crate::lang::tr("File").to_string());
     }
     if let Some(sz) = size_part {
         parts.push(sz);
@@ -573,7 +574,7 @@ impl App {
     }
 
     pub(super) fn open_quick_look(&mut self, target: Option<u64>, gate: Option<u64>, parsing_name: &str) {
-        if self.privacy_refuses("preview files") { return; }
+        if self.privacy_refuses("Turn off Privacy mode to preview files") { return; }
         let Some((parsing_name, display_name, is_folder, is_link, icon)) = self
             .items
             .iter()
@@ -617,7 +618,7 @@ impl App {
             ql.gate = gate;
             ql.parsing_name = parsing_name;
             ql.display_name = display_name;
-            ql.subtitle = "Loading preview…".to_string();
+            ql.subtitle = crate::lang::tr("Loading preview…").to_string();
             ql.icon = icon;
             ql.content = PreviewContent::Loading;
             ql.scroll_line = 0;
@@ -640,7 +641,7 @@ impl App {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 w!("CorralQuickLook"),
-                w!("Quick Look"),
+                &crate::lang::w("Quick Look"),
                 WS_POPUP | WS_VISIBLE,
                 origin.0,
                 origin.1,
@@ -670,7 +671,7 @@ impl App {
             gate,
             parsing_name,
             display_name,
-            subtitle: "Loading preview…".to_string(),
+            subtitle: crate::lang::tr("Loading preview…").to_string(),
             icon,
             content: PreviewContent::Loading,
             scroll_line: 0,
@@ -841,10 +842,9 @@ fn draw_quick_look(
     let px = |d| to_px(d, dpi) as f32;
     ctx.clear(Rgba::TRANSPARENT);
 
-    let card = RectF::new(0.5, 0.5, w as f32 - 0.5, h as f32 - 0.5);
+    let card = RectF::new(0.0, 0.0, w as f32, h as f32);
     let radius = px(12);
-    ctx.fill_rounded_rect(card, radius, Rgba::new(22, 24, 30, 246))?;
-    ctx.stroke_rounded_rect(card, radius, 1.0, Rgba::new(255, 255, 255, 42))?;
+    ctx.framed_rounded_rect(card, radius, 1.0, Rgba::new(22, 24, 30, 246), Rgba::new(74, 77, 84, 250))?;
 
     let pad = px(PAD_DIP);
     let header_h = px(HEADER_H_DIP);
@@ -899,7 +899,7 @@ fn draw_quick_look(
             ctx.fill_rounded_rect(body, px(8), Rgba::new(15, 17, 22, 220))?;
             let center_style = TextStyle { align: Align::Center, ..sub_style };
             ctx.draw_text(
-                "Loading preview…",
+                crate::lang::tr("Loading preview…"),
                 RectF::new(body.left, body.top + body_h * 0.45, body.right, body.top + body_h * 0.55 + px(20)),
                 &center_style,
             )?;
@@ -968,7 +968,7 @@ fn draw_quick_look(
             let mut y = body.top + px(8);
             if entries.is_empty() {
                 ctx.draw_text(
-                    "This folder is empty.",
+                    crate::lang::tr("This folder is empty."),
                     RectF::new(body.left + px(12), y, body.right - px(12), y + row_h),
                     &sub_style,
                 )?;
@@ -984,7 +984,7 @@ fn draw_quick_look(
                 }
                 if *more > 0 && y + row_h <= body.bottom {
                     ctx.draw_text(
-                        &format!("… and {more} more"),
+                        &crate::trf!("… and {} more", more),
                         RectF::new(body.left + px(32), y, body.right - px(10), y + row_h),
                         &sub_style,
                     )?;
@@ -1023,7 +1023,7 @@ fn draw_quick_look(
         shadow: None,
     };
     ctx.draw_text(
-        "Space / Esc Close   ·   ← / → Next item   ·   Enter Open",
+        crate::lang::tr("Space / Esc Close   ·   ← / → Next item   ·   Enter Open"),
         RectF::new(pad, footer_top + px(5), w as f32 - pad, h as f32 - px(4)),
         &hint_style,
     )

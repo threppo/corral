@@ -541,14 +541,14 @@ mod tests {
     }
 
     #[test]
-    fn fold_opens_in_180_ms_and_closes_in_140_ms() {
+    fn fold_opens_in_250_ms_and_closes_in_167_ms() {
         let mut t = Tween::at_rest(0.0);
         retarget_fold(&mut t, 0.0, true, true);
-        assert!(!t.finished(179.0) && t.finished(180.0));
-        assert_eq!(t.value(180.0), OPEN);
+        assert!(!t.finished(249.0) && t.finished(250.0));
+        assert_eq!(t.value(250.0), OPEN);
         retarget_fold(&mut t, 1000.0, false, true);
-        assert!(!t.finished(1139.0) && t.finished(1140.0));
-        assert_eq!(t.value(1140.0), 0.0);
+        assert!(!t.finished(1166.0) && t.finished(1167.0));
+        assert_eq!(t.value(1167.0), 0.0);
         // with Windows animations off the rect switches in one frame
         retarget_fold(&mut t, 2000.0, true, false);
         assert_eq!(t.value(2000.0), OPEN);
@@ -559,12 +559,12 @@ mod tests {
         for at in [0.0, 0.4, 0.9] {
             let mut t = Tween::at_rest(0.0);
             retarget_fold(&mut t, 0.0, true, true);
-            let now = 180.0 * at;
+            let now = 250.0 * at;
             let shown = t.value(now);
             retarget_fold(&mut t, now, false, true);
             assert!((t.value(now) - shown).abs() < 1e-6, "no jump at {at}");
             if shown > 0.0 {
-                let expected = (140.0 * shown).max(motion::FRAME_MS);
+                let expected = (167.0 * shown).max(motion::FRAME_MS);
                 assert!(!t.finished(now + expected - 1.0) && t.finished(now + expected + 0.5), "at {at}");
             }
         }
@@ -577,10 +577,10 @@ mod tests {
         assert!(close_on_dock(true, false, 0.4), "closing or opening mid-flight");
         assert!(!close_on_dock(true, false, 0.0));
         assert!(close_on_dock(false, false, 1.0));
-        // the close really ends folded: 140 ms IN from the open picture lands on 0
+        // the close really ends folded: 167 ms IN from the open picture lands on 0
         let mut t = Tween::at_rest(OPEN);
         retarget_fold(&mut t, 0.0, false, true);
-        assert_eq!(t.value(140.0), 0.0);
+        assert_eq!(t.value(167.0), 0.0);
         assert_eq!(fold_follow(false, true, true), FoldFollow::Close);
         assert_eq!(fold_follow(true, false, true), FoldFollow::Open);
         assert_eq!(fold_follow(true, false, false), FoldFollow::Clear);

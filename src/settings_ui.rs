@@ -37,11 +37,11 @@ mod content;
 mod desk_setups;
 mod ranges;
 mod desktop_pages;
-mod help;
 pub mod kit;
 pub(super) mod look_pages;
 mod rules_dialog;
 mod rules_page;
+mod scenes;
 pub(crate) mod settings_merge;
 pub(super) mod sample_corral;
 mod style_menus;
@@ -60,6 +60,7 @@ use windows::core::Result;
 
 use crate::render::{Align, RectF, Rgba, Surface, TextStyle, measure_text};
 use crate::settings::{Field, Settings};
+use crate::lang::tr;
 use content::{Gate, Row, RowKind, combo_choices, content};
 
 /// Nav pages in display order. Business/Licensing/Deployment are omitted.
@@ -114,6 +115,11 @@ impl Page {
             Page::Backups => "Backups",
             Page::About => "About",
         }
+    }
+
+    /// The name shown.
+    pub fn title(self) -> &'static str {
+        tr(self.label())
     }
 
     /// Page by its English name (nav label without the trademark sign), for the `--page` option.
@@ -329,6 +335,7 @@ pub fn render_settings_editor(
     editor: Option<&crate::color_state::Effective>,
 ) -> Result<()> {
     let _pointer_regions = PointerRegions::begin(matches!(view.page, Page::Rules | Page::Personalization | Page::Camouflage));
+    scenes::begin();
     if let Some(effective) = editor {
         look_pages::set_effective(effective);
     } else {
@@ -409,7 +416,7 @@ fn draw_nav(
     height: i32,
 ) -> Result<()> {
     let icons = icon_family();
-    for (index, label) in [(1, "Look"), (3, "Desktop"), (9, "Organize")] {
+    for (index, label) in [(1, crate::lang::tr("Look")), (3, crate::lang::tr("Desktop")), (9, crate::lang::tr("Organize"))] {
         let (_, y, _, _) = nav_item_rect(index, dpi, height);
         ctx.draw_text_cached(
             label,
@@ -466,7 +473,7 @@ fn draw_nav(
             rect.bottom - scf(1.0, dpi),
         );
         ctx.draw_text_cached(
-            page.label(),
+            page.title(),
             text_rect,
             &style(
                 kit::theme::font_family(),
@@ -617,6 +624,8 @@ fn pointer_region_state(rect: RectF, segments: usize, pointer: Option<(f32, f32,
     let (x, _, down) = pointer.unwrap();
     Some((if segments == 0 { 0 } else { (((x - rect.left) / (rect.right - rect.left)) * segments as f32) as usize }, down))
 }
+/// The pointer over the window.
+fn pointer() -> Option<(f32, f32)> { CONTROL_POINTER.with(|p| p.get()).map(|(x, y, _)| (x, y)) }
 /// Whether the move changed a hover/pressed state used by the last full page paint.
 pub fn set_control_pointer(point: Option<(f32, f32)>, pressed: bool) -> bool {
     let next = point.map(|(x, y)| (x, y, pressed));
@@ -627,15 +636,9 @@ pub fn set_focus_ring(rect: Option<RectF>) {
     FOCUS_RING.with(|r| r.set(rect));
 }
 pub fn toggle_expander(page: Page, text: &'static str) {
-    let default = content(page)
-        .sections
-        .iter()
-        .flat_map(|s| &s.rows)
-        .find(|r| r.text == text)
-        .is_some_and(|r| r.expanded);
     EXPANDERS.with(|e| {
         let mut e = e.borrow_mut();
-        let v = e.entry((page, text)).or_insert(default);
+        let v = e.entry((page, text)).or_insert(false);
         *v = !*v;
     });
 }
@@ -644,7 +647,7 @@ fn expander_open(page: Page, row: &Row) -> bool {
         e.borrow()
             .get(&(page, row.text))
             .copied()
-            .unwrap_or(row.expanded)
+            .unwrap_or(false)
     })
 }
 fn control_width(row: &Row, dpi: u32) -> Result<f32> {
@@ -652,7 +655,7 @@ fn control_width(row: &Row, dpi: u32) -> Result<f32> {
         RowKind::Toggle => scf(40.0, dpi),
         RowKind::Dropdown => scf(220.0, dpi),
         RowKind::Button | RowKind::ButtonRow => (measure_text(
-            row.button_text.unwrap_or(row.text),
+            tr(row.button_text.unwrap_or(row.text)),
             kit::theme::font_family(),
             scf(14.0, dpi),
             400,
@@ -664,27 +667,29 @@ fn control_width(row: &Row, dpi: u32) -> Result<f32> {
                 .choices
                 .iter()
                 .map(|(label, _)| {
-                    measure_text(label, kit::theme::font_family(), 14.0, 600).map(|size| size.0)
+                    measure_text(tr(label), kit::theme::font_family(), 14.0, 600).map(|size| size.0)
                 })
                 .collect::<Result<_>>()?;
             scf(kit::controls::segmented_width(&labels), dpi)
         }
-        RowKind::Color => scf(349.0, dpi),
+        RowKind::Color => scf(385.0, dpi),
         RowKind::ValueSlider => scf(328.0, dpi),
         RowKind::Stepper => scf(104.0, dpi),
         _ => 0.0,
     })
 }
-/// Reserve the bullet column before wrapping; adding a prefix after measurement loses text to ellipsis.
-fn inline_help_lines(text: &str, row_width: f32, dpi: u32) -> Result<Vec<String>> {
-    wrap(
-        text,
-        scf(12.0, dpi),
-        400,
-        (row_width - scf(40.0, dpi)).max(1.0),
-    )
+/// The width of the small picture beside a row, with its gap.
+const PICTURE_COLUMN: f32 = 52.0;
+/// The width a row takes before its text: a tick or dot, and the small picture.
+fn leading(row: &Row, dpi: u32) -> f32 {
+    let tick = if matches!(row.kind, RowKind::RadioRow | RowKind::CheckRow) { 32.0 } else { 0.0 };
+    scf(tick + if row.picture.is_some() { PICTURE_COLUMN } else { 0.0 }, dpi)
 }
-
+/// Whether the control goes under the text: only where the text beside it would have no room. A switch always fits.
+fn stacks(row: &Row, width: f32, dpi: u32) -> Result<bool> {
+    let control = control_width(row, dpi)?;
+    Ok(control > 0.0 && width - leading(row, dpi) - control - scf(16.0, dpi) < scf(150.0, dpi))
+}
 fn row_height(row: &Row, inner_w: f32, dpi: u32) -> Result<f32> {
     if desktop_pages::custom(row.kind) {
         return desktop_pages::row_height(row, inner_w, dpi);
@@ -692,7 +697,7 @@ fn row_height(row: &Row, inner_w: f32, dpi: u32) -> Result<f32> {
     if row.kind == RowKind::InfoBox {
         let text_w = (inner_w - scf(28.0, dpi)).max(1.0);
         let title_h =
-            wrap(row.text, scf(14.0, dpi), 600, text_w)?.len().max(1) as f32 * scf(20.0, dpi);
+            wrap(tr(row.text), scf(14.0, dpi), 600, text_w)?.len().max(1) as f32 * scf(20.0, dpi);
         let body_h = row
             .description()
             .map(|d| wrap(&d, scf(12.0, dpi), 400, text_w))
@@ -707,18 +712,14 @@ fn row_height(row: &Row, inner_w: f32, dpi: u32) -> Result<f32> {
         return Ok(scf(48.0, dpi));
     }
     let cw = control_width(row, dpi)?;
-    let stack = inner_w < scf(488.0, dpi) && cw > 0.0;
-    let leading = if matches!(row.kind, RowKind::RadioRow | RowKind::CheckRow) {
-        scf(32.0, dpi)
-    } else {
-        0.0
-    };
+    let stack = stacks(row, inner_w, dpi)?;
+    let leading = leading(row, dpi);
     let tw = if stack {
         inner_w - leading
     } else {
         (inner_w - leading - cw - scf(if cw > 0.0 { 16.0 } else { 0.0 }, dpi)).max(scf(40.0, dpi))
     };
-    let title = wrap(row.text, scf(14.0, dpi), 400, tw)?.len().max(1) as f32 * scf(20.0, dpi);
+    let title = wrap(tr(row.text), scf(14.0, dpi), 400, tw)?.len().max(1) as f32 * scf(20.0, dpi);
     let desc = if let Some(d) = row.description() {
         wrap(&d, scf(12.0, dpi), 400, tw)?.len() as f32 * scf(16.0, dpi)
     } else {
@@ -773,7 +774,7 @@ fn page_header_with_master(
     let x0 = left + scf(24.0, dpi) + ((avail - column) / 2.0).max(0.0).floor();
     let right = x0 + column;
     // Welcome (frame 002) sits 1 px lower, has 20 px sub-header lines and starts its first card 2 px later.
-    let welcome = title.starts_with("Welcome");
+    let welcome = title == tr("Welcome to Corral");
     let mut y = scf(8.0, dpi) - scroll as f32;
 
     // Approved page title: 28 DIP / 36 DIP semibold.
@@ -855,7 +856,7 @@ fn layout_page_with(
 ) -> Result<PageLay> {
     let data = content(page);
     let master_width = if data.master.is_some() {
-        ["On", "Off"]
+        [crate::lang::tr("On"), crate::lang::tr("Off")]
             .iter()
             .map(|label| {
                 measure_text(label, kit::theme::font_family(), scf(14.0, dpi), 400)
@@ -876,8 +877,8 @@ fn layout_page_with(
         right,
         mut y,
     } = page_header_with_master(
-        data.title,
-        data.subtitle,
+        tr(data.title),
+        tr(data.subtitle),
         dpi,
         width,
         scroll,
@@ -893,16 +894,7 @@ fn layout_page_with(
         y = bar.bottom;
         scope = Some(bar);
         preview = Some(RectF::new(x0, y, right, y + scf(200.0, dpi)));
-        y += scf(208.0, dpi);
-        for line in wrap(
-            "Your wallpaper with a sample Corral. It follows every change on this page.",
-            scf(12.0, dpi),
-            400,
-            right - x0,
-        )? {
-            preview_caption.push((line, RectF::new(x0, y, right, y + scf(16.0, dpi))));
-            y += scf(16.0, dpi);
-        }
+        y += scf(200.0, dpi);
     } else if page == Page::Camouflage {
         y += scf(16.0, dpi);
         // Monitor-shaped box (no letterbox bars), at most 45 % of the window height, centred.
@@ -912,7 +904,7 @@ fn layout_page_with(
         preview = Some(RectF::new(bx, y, bx + bw, y + bh));
         y += bh + scf(8.0, dpi);
         for line in wrap(
-            "Live view of your main desktop, with your real Corrals and Folder Gates.",
+            crate::lang::tr("Live view of your main desktop."),
             scf(12.0, dpi),
             400,
             right - x0,
@@ -946,7 +938,7 @@ fn layout_page_with(
                 || section
                     .rows
                     .first()
-                    .is_some_and(|r| r.kind == RowKind::Expander))
+                    .is_some_and(|r| matches!(r.kind, RowKind::Expander | RowKind::Scene)))
         {
             y += scf(
                 if section
@@ -996,7 +988,7 @@ fn layout_page_with(
                 .is_some_and(|r| r.text == "Advanced" && !expander_open(page, r));
         if source.first().is_some_and(|r| desktop_pages::grid(r.kind)) {
             let columns =
-                desktop_pages::columns(source[0].kind, (right - cx) / (dpi as f32 / 96.0));
+                desktop_pages::columns(source[0].kind, source.len(), (right - cx) / (dpi as f32 / 96.0));
             let gap = scf(12.0, dpi);
             let tile_w = ((right - cx - gap * (columns - 1) as f32) / columns as f32).floor();
             for chunk in source.chunks(columns) {
@@ -1015,7 +1007,9 @@ fn layout_page_with(
                         y: ry.round(),
                         w: tile_w,
                         h,
-                        enabled: true,
+                        // what a page is about shows even while it is off
+                        enabled: row.kind == RowKind::Scene || row_state(row, settings).1
+                            && (row.bind == Some(Field::QuickHideWhat) || data.master.is_none_or(|f| settings.is_on(f))),
                     });
                 }
                 ry += h + gap;
@@ -1047,13 +1041,6 @@ fn layout_page_with(
                 // About notice: 14-DIP vertical padding and a 6-DIP text gap.
                 h += scf(12.0, dpi);
             }
-            if row.kind == RowKind::Expander && expander_open(page, row) {
-                for line in row.lines {
-                    h += inline_help_lines(line, inner_w, dpi)?.len() as f32 * scf(16.0, dpi)
-                        + scf(6.0, dpi);
-                }
-                h += scf(14.0, dpi);
-            }
             let enabled = enabled
                 && (row.kind == RowKind::Expander
                     || page == Page::Camouflage && settings.is_on(Field::BlendOptionsVisible)
@@ -1061,7 +1048,7 @@ fn layout_page_with(
                     || data.master.is_none_or(|f| settings.is_on(f)));
             let mut row = *row;
             if row.bind == Some(Field::AutoShowOnBoot) && settings.is_on(Field::AutoHideIdle) {
-                row.desc = Some("Not available while idle hiding is on.");
+                row.desc = Some(crate::lang::tr("Not available while idle hiding is on."));
                 // The reason must be measured as well as drawn.
                 h = h.max(row_height(&row, inner_w, dpi)?.ceil());
             }
@@ -1098,7 +1085,7 @@ fn layout_page_with(
                 ),
             )
         }),
-        title: data.title,
+        title: tr(data.title),
         title_rect,
         title_px: head_px,
         subtitle,
@@ -1158,9 +1145,10 @@ pub fn parse_spacing(text: &str) -> Option<u32> {
 }
 
 fn control_rect(row: &RowLay, dpi: u32) -> Result<RectF> {
-    let w = control_width(&row.row, dpi)?.min(row.w);
-    let stack = row.w < scf(488.0, dpi);
-    let x = if stack { row.x } else { row.x + row.w - w };
+    let before = leading(&row.row, dpi);
+    let w = control_width(&row.row, dpi)?.min(row.w - before);
+    let stack = stacks(&row.row, row.w, dpi)?;
+    let x = if stack { row.x + before } else { row.x + row.w - w };
     let top = if stack {
         row.y + row.h - scf(42.0, dpi)
     } else {
@@ -1196,8 +1184,6 @@ pub enum Hit {
         titlebar: bool,
         anchor: (i32, i32),
     },
-    /// "How to ..." link; the label keys `help::lookup`.
-    Help(&'static str),
     SwapMonitors,
     SavedDeskSetups,
     /// Settings > Ranges: "Edit…" of a Range; menu anchored below the button.
@@ -1300,6 +1286,8 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
                         return Ok(Hit::Radio(Field::TabsStyle, row.row.value));
                     }
                     RowKind::PresetTile => return Ok(Hit::LookPreset(row.row.value as usize)),
+                    RowKind::PictureTile => return Ok(desktop_pages::choice_hit(&row.row, row.row.value)),
+                    RowKind::Scene => return Ok(Hit::Nothing),
                     RowKind::Status => return Ok(Hit::Toggle(Field::EnableCorral)),
                     _ => {}
                 }
@@ -1323,15 +1311,7 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
                     as usize)
                     .min(row.row.choices.len().saturating_sub(1));
                 if let Some((_, v)) = row.row.choices.get(i) {
-                    return Ok(if row.row.bind == Some(Field::SwipeAnimate) {
-                        Hit::AnimationMode(*v)
-                    } else if row.row.secondary_bind.is_some() {
-                        Hit::FoldMode(*v)
-                    } else if let Some(f) = row.row.bind {
-                        Hit::Radio(f, *v)
-                    } else {
-                        Hit::Nothing
-                    });
+                    return Ok(desktop_pages::choice_hit(&row.row, *v));
                 }
             }
             if row.row.button_text == Some("Swap") && inside(control_rect(row, dpi)?) {
@@ -1425,9 +1405,6 @@ fn hit_test_layout(page: Page, point: (i32, i32), dpi: u32, lay: &PageLay) -> Re
                         });
                     }
                     if inside(full) {
-                        if let Some(help) = help::lookup(row.row.text) {
-                            return Ok(Hit::Help(help.label));
-                        }
                     }
                     if inside(full) && row.row.text == "Swap monitors" {
                         return Ok(Hit::SwapMonitors);
@@ -1560,7 +1537,7 @@ fn draw_page(
     )?;
     if let Some((f, r)) = lay.master {
         ctx.draw_text_cached(
-            if settings.is_on(f) { "On" } else { "Off" },
+            if settings.is_on(f) { crate::lang::tr("On") } else { crate::lang::tr("Off") },
             RectF::new(r.left, r.top, r.right - scf(52.0, dpi), r.bottom),
             &style(
                 kit::theme::font_family(),
@@ -1636,7 +1613,7 @@ fn draw_page(
     }
     for section in &lay.sections {
         ctx.draw_text_cached(
-            section.header,
+            tr(section.header),
             section.header_rect,
             &style(
                 kit::theme::font_family(),
@@ -1652,30 +1629,10 @@ fn draw_page(
             .first()
             .is_some_and(|r| desktop_pages::grid(r.row.kind))
         {
-            ctx.fill_rounded_rect(
-                card,
-                scf(8.0, dpi),
-                if section
-                    .rows
-                    .first()
-                    .is_some_and(|r| r.row.kind == RowKind::InfoBox)
-                {
-                    kit::theme::Theme::new(theme.light).surface_raised
-                } else {
-                    theme.group_fill
-                },
-            )?;
-            if !section
-                .rows
-                .first()
-                .is_some_and(|r| r.row.kind == RowKind::InfoBox)
-            {
-                ctx.stroke_rounded_rect(
-                    card,
-                    scf(8.0, dpi),
-                    scf(1.0, dpi).max(1.0),
-                    theme.group_outline,
-                )?;
+            if section.rows.first().is_some_and(|r| r.row.kind == RowKind::InfoBox) {
+                ctx.fill_rounded_rect(card, scf(8.0, dpi), kit::theme::Theme::new(theme.light).surface_raised)?;
+            } else {
+                ctx.framed_rounded_rect(card, scf(8.0, dpi), scf(1.0, dpi), theme.group_fill, theme.group_outline)?;
             }
         }
         for (i, row) in section.rows.iter().enumerate() {
@@ -1845,7 +1802,7 @@ fn draw_row(
         )?;
         let tx = x + scf(28.0, dpi);
         let mut yy = y + scf(12.0, dpi);
-        for line in wrap(row.text, scf(14.0, dpi), 600, w - scf(28.0, dpi))? {
+        for line in wrap(tr(row.text), scf(14.0, dpi), 600, w - scf(28.0, dpi))? {
             text(
                 &line,
                 RectF::new(tx, yy, x + w, yy + scf(20.0, dpi)),
@@ -1882,7 +1839,7 @@ fn draw_row(
             )?;
         }
         text(
-            row.text,
+            tr(row.text),
             RectF::new(
                 x + scf(if row.text == "Advanced" { 0.0 } else { 28.0 }, dpi),
                 y,
@@ -1899,67 +1856,33 @@ fn draw_row(
             RectF::new(x + w - scf(20.0, dpi), y, x + w, y + scf(48.0, dpi)),
             &style(icon_family(), scf(12.0, dpi), 400, secondary, Align::Center),
         )?;
-        if open {
-            let mut yy = y + scf(48.0, dpi);
-            for line in row.lines {
-                for (i, l) in inline_help_lines(line, w, dpi)?.iter().enumerate() {
-                    if i == 0 {
-                        text(
-                            "•",
-                            RectF::new(
-                                x + scf(28.0, dpi),
-                                yy,
-                                x + scf(40.0, dpi),
-                                yy + scf(16.0, dpi),
-                            ),
-                            12.0,
-                            400,
-                            secondary,
-                        )?;
-                    }
-                    text(
-                        l,
-                        RectF::new(x + scf(40.0, dpi), yy, x + w, yy + scf(16.0, dpi)),
-                        12.0,
-                        400,
-                        secondary,
-                    )?;
-                    yy += scf(16.0, dpi);
-                }
-                yy += scf(6.0, dpi);
-            }
-        }
         return Ok(());
     }
     let cw = control_width(row, dpi)?;
-    let stack = w < scf(488.0, dpi) && cw > 0.0;
-    let leading = if matches!(kind, RowKind::RadioRow | RowKind::CheckRow) {
-        scf(32.0, dpi)
-    } else {
-        0.0
-    };
-    let tx = x + leading;
+    let stack = stacks(row, w, dpi)?;
+    let tx = x + leading(row, dpi);
+    if let Some(picture) = row.picture {
+        let (pw, ph) = (scf(40.0, dpi).round(), picture.height(scf(40.0, dpi).round()));
+        let left = (tx - scf(PICTURE_COLUMN, dpi)).round();
+        let top = if stack { y + scf(10.0, dpi) } else { y + (h - ph) / 2.0 }.round();
+        let place = RectF::new(left, top, left + pw, top + ph);
+        picture.draw(ctx, place, 0.0)?;
+        if !lay.enabled { ctx.fill_rect(place, with_alpha(theme.group_fill, 150))?; }
+    }
     let right = if stack || cw == 0.0 {
         x + w
     } else {
         r.left - scf(16.0, dpi)
     };
     let about_notice = page == Page::About && kind == RowKind::Label;
-    let mut yy = y + scf(if about_notice { 14.0 } else { 10.0 }, dpi);
-    let title = if row.text == "Blur strength" {
-        format!(
-            "Blur strength: {}",
-            camouflage_options::effective_radius(settings)
-        )
+    let title = wrap(tr(row.text), scf(14.0, dpi), 400, (right - tx).max(scf(40.0, dpi)))?;
+    // A label on its own lines up with its control; one with a description starts at the top.
+    let mut yy = if row.description().is_none() && !stack && !about_notice {
+        y + ((h - scf(20.0, dpi) * title.len() as f32) / 2.0).round()
     } else {
-        row.text.to_string()
+        y + scf(if about_notice { 14.0 } else { 10.0 }, dpi)
     };
-    for line in wrap(
-        &title,
-        scf(14.0, dpi),
-        400,
-        (right - tx).max(scf(40.0, dpi)),
-    )? {
+    for line in title {
         text(
             &line,
             RectF::new(tx, yy, right, yy + scf(20.0, dpi)),
@@ -2046,7 +1969,7 @@ fn draw_row(
                     row.text.into()
                 }
             } else {
-                row.button_text.unwrap_or(row.text).to_string()
+                tr(row.button_text.unwrap_or(row.text)).to_string()
             };
             kit_draw(
                 ctx,
@@ -2079,7 +2002,7 @@ fn draw_row(
                 r.right / scale,
                 r.bottom / scale,
             );
-            let labels: Vec<&str> = row.choices.iter().map(|(label, _)| *label).collect();
+            let labels: Vec<&str> = row.choices.iter().map(|(label, _)| tr(label)).collect();
             let selected = row
                 .choices
                 .iter()
@@ -2125,20 +2048,6 @@ fn draw_row(
                 RectF::new(x + w - scf(20.0, dpi), y, x + w, y + h),
                 &style(icon_family(), scf(16.0, dpi), 400, secondary, Align::Center),
             )?;
-        }
-        RowKind::InfoBox => {
-            for line in row.lines {
-                for l in wrap(line, scf(12.0, dpi), 400, w)? {
-                    text(
-                        &l,
-                        RectF::new(x, yy, x + w, yy + scf(16.0, dpi)),
-                        12.0,
-                        400,
-                        secondary,
-                    )?;
-                    yy += scf(16.0, dpi);
-                }
-            }
         }
         _ => {}
     }
@@ -2737,38 +2646,6 @@ mod tests {
     }
 
     #[test]
-    fn u1_fix_inline_help_reserves_bullets_before_wrapping_at_minimum_size() {
-        let page = content(Page::FolderPortals);
-        for dpi in [96, 120, 144, 240] {
-            let row_width = scf(760.0 - 256.0 - 24.0 - 40.0 - 32.0, dpi);
-            for row in page
-                .sections
-                .iter()
-                .flat_map(|section| &section.rows)
-                .filter(|row| row.kind == RowKind::Expander)
-            {
-                for source in row.lines {
-                    let lines = inline_help_lines(source, row_width, dpi).unwrap();
-                    assert_eq!(
-                        lines.join(" "),
-                        source.split_whitespace().collect::<Vec<_>>().join(" ")
-                    );
-                    for line in lines {
-                        let measured =
-                            measure_text(&line, kit::theme::font_family(), scf(12.0, dpi), 400)
-                                .unwrap()
-                                .0;
-                        assert!(
-                            measured <= row_width - scf(40.0, dpi) + 1.0,
-                            "help text clipped at {dpi}: {line}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
     fn u1_fix_stepper_mouse_parts_apply_and_clamp_existing_spacing() {
         for dpi in [96, 120, 144, 240] {
             let mut settings = Settings::default();
@@ -2861,9 +2738,11 @@ mod tests {
         let fold = layout_page(Page::Rollup, &settings, 96, 998.0, 644.0, 0).unwrap();
         let bounds = |r: RectF| [r.left, r.top, r.right, r.bottom];
         assert_eq!(bounds(fold.title_rect)[..2], [280.0, 8.0]);
-        assert_eq!(bounds(fold.sections[0].card), [280.0, 124.0, 958.0, 242.0]);
-        assert_eq!(bounds(fold.sections[1].card), [280.0, 290.0, 958.0, 350.0]);
-        assert_eq!(bounds(fold.sections[2].card), [280.0, 366.0, 958.0, 416.0]);
+        // the choices as pictures come first, then the card of switches
+        let first = bounds(fold.sections[0].card);
+        assert_eq!(first[..3], [280.0, 124.0, 958.0]);
+        let second = fold.sections[1].card;
+        assert_eq!((second.left, second.right, second.bottom - second.top), (280.0, 958.0, 98.0));
         for (index, top) in [
             8.0, 84.0, 122.0, 198.0, 236.0, 274.0, 312.0, 350.0, 388.0, 464.0, 502.0, 540.0, 592.0,
         ]
@@ -2879,7 +2758,7 @@ mod tests {
         assert_eq!(bounds(about.sections[0].card), [280.0, 112.0, 958.0, 184.0]);
         // Full Toggle row includes the horizontal padding inside the card border.
         assert_eq!(
-            hit_test(&settings, Page::Rollup, (282, 154), 96, 998, 644, 0).unwrap(),
+            hit_test(&settings, Page::Rollup, (282, second.top as i32 + 20), 96, 998, 644, 0).unwrap(),
             Hit::Toggle(Field::RollupDoubleClick)
         );
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/qa/settings-redesign/u1");
@@ -2955,35 +2834,14 @@ mod tests {
                 hit_test(&settings, Page::Rollup, centre(r), dpi, w, h, 0).unwrap(),
                 Hit::Toggle(Field::RollupEnabled)
             );
-            let opening = fold
-                .sections
-                .iter()
-                .flat_map(|s| &s.rows)
-                .find(|r| r.row.kind == RowKind::Segmented)
-                .unwrap();
-            let r = control_rect(opening, dpi).unwrap();
-            for mode in 0..3 {
-                let x = r.left + (r.right - r.left) * (mode as f32 + 0.5) / 3.0;
-                assert_eq!(
-                    hit_test(
-                        &settings,
-                        Page::Rollup,
-                        (x as i32, ((r.top + r.bottom) / 2.0) as i32),
-                        dpi,
-                        w,
-                        h,
-                        0
-                    )
-                    .unwrap(),
-                    Hit::FoldMode(mode)
-                );
-            }
             let mut disabled = settings.clone();
             disabled.rollup_enabled = false;
-            assert_eq!(
-                hit_test(&disabled, Page::Rollup, centre(r), dpi, w, h, 0).unwrap(),
-                Hit::Nothing
-            );
+            for tile in fold.sections.iter().flat_map(|s| &s.rows).filter(|r| r.row.kind == RowKind::PictureTile) {
+                let at = centre(RectF::new(tile.x, tile.y, tile.x + tile.w, tile.y + tile.h));
+                let hit = |s: &Settings| hit_test(s, Page::Rollup, at, dpi, w, h, 0).unwrap();
+                assert_eq!(hit(&settings), Hit::FoldMode(tile.row.value));
+                assert_eq!(hit(&disabled), Hit::Nothing);
+            }
             for (page, text, expected) in [
                 (
                     Page::FolderPortals,
@@ -3051,12 +2909,12 @@ mod tests {
             }
             EXPANDERS.with(|states| states.borrow_mut().clear());
             let open =
-                layout_page(Page::FolderPortals, &settings, dpi, w as f32, h as f32, 73).unwrap();
-            toggle_expander(Page::FolderPortals, "How it works");
+                layout_page(Page::Personalization, &settings, dpi, w as f32, h as f32, 73).unwrap();
+            toggle_expander(Page::Personalization, "Advanced");
             let closed =
-                layout_page(Page::FolderPortals, &settings, dpi, w as f32, h as f32, 73).unwrap();
-            assert_eq!(open.sections[0].rows[0].y, closed.sections[0].rows[0].y);
-            assert!(open.sections[1].card.top > closed.sections[1].card.top);
+                layout_page(Page::Personalization, &settings, dpi, w as f32, h as f32, 73).unwrap();
+            let header = |l: &PageLay| l.sections.iter().flat_map(|s| &s.rows).find(|r| r.row.kind == RowKind::Expander).unwrap().y;
+            assert_eq!(header(&open), header(&closed));
             assert_eq!(open.title_rect.top, closed.title_rect.top);
         }
         EXPANDERS.with(|states| states.borrow_mut().clear());
@@ -3077,6 +2935,28 @@ mod tests {
                     render_settings_editor(&mut s, &View { page: page, hover: hover, scroll: 0 }, &Settings::default(), &[], &theme, dpi, None).unwrap();
                     let name = format!("{tname}-{dpi}-{page:?}.png").to_lowercase();
                     s.save_png(&dir.join(name)).unwrap();
+                }
+            }
+        }
+    }
+
+    /// QA: every page in full length, for looking at: `target/qa/settings-long/`, or `-pl` with `LOOK_LANG=pl`.
+    #[test]
+    #[ignore]
+    fn renders_every_page_in_full_length() {
+        let polish = std::env::var("LOOK_LANG").is_ok_and(|l| l == "pl");
+        crate::lang::init(if polish { 2 } else { 1 }); // this test runs alone
+        let dir = out_dir().with_file_name(if polish { "settings-long-pl" } else { "settings-long" });
+        std::fs::create_dir_all(&dir).unwrap();
+        for (tname, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            for (dpi, wide, size) in [(96u32, 988.0, "96"), (144, 988.0, "144"), (96, 760.0, "small")] {
+                for page in Page::ALL {
+                    let width = sc(wide, dpi);
+                    let settings = Settings::default();
+                    let height = content_height_with(&settings, &[], page, dpi, width, sc(700.0, dpi)).unwrap().max(sc(700.0, dpi));
+                    let mut s = Surface::new(width as u32, height as u32).unwrap();
+                    render_settings_editor(&mut s, &View { page, hover: None, scroll: 0 }, &settings, &[], &theme, dpi, None).unwrap();
+                    s.save_png(&dir.join(format!("{tname}-{size}-{page:?}.png").to_lowercase())).unwrap();
                 }
             }
         }
@@ -3369,7 +3249,7 @@ mod tests {
                 e.borrow_mut().remove(&(Page::Personalization, "Advanced"));
             });
             // Pages: everything below "Enable pages" is inert until it is on
-            assert!(click(&mut s, Page::Pages, "Animation", dpi, 0).is_none());
+            assert!(click(&mut s, Page::Pages, "Bounce", dpi, 0).is_none());
             click(&mut s, Page::Pages, "@master", dpi, 0).unwrap();
             assert!(s.swipe_enabled);
             click(
@@ -3385,7 +3265,7 @@ mod tests {
             click(
                 &mut s,
                 Page::Layout,
-                "Remember a layout for each monitor setup",
+                "Remember each setup",
                 dpi,
                 0,
             )
@@ -3420,7 +3300,7 @@ mod tests {
             hit_test(&s, Page::Welcome, p, dpi, W, H, 0).unwrap(),
             Hit::Goto(Page::Rollup)
         );
-        let p = centre_of(&s, Page::Welcome, "Create Corrals with", dpi, 0);
+        let p = centre_of(&s, Page::Welcome, "Make Corrals with", dpi, 0);
         let p = (p.0 - 30, p.1);
         match hit_test(&s, Page::Welcome, p, dpi, W, H, 0).unwrap() {
             Hit::Combo { field, .. } => {
@@ -3565,67 +3445,39 @@ mod tests {
     }
 }
 
+/// Every text of the pages and tables that is translated where it is drawn.
 #[cfg(test)]
-mod q33h_link_tests {
-    use super::*;
-
-    /// Click the centre of a link row of `page` (tall window so nothing is clipped).
-    fn click(page: Page, text: &str, dpi: u32) -> Hit {
-        let s = Settings::default();
-        let (w, h) = (sc(828.0, dpi), sc(3000.0, dpi));
-        let lay = layout_page(page, &s, dpi, w as f32, h as f32, 0).unwrap();
-        let row = lay
-            .sections
-            .iter()
-            .flat_map(|s| &s.rows)
-            .find(|r| r.row.kind == RowKind::Link && r.row.text == text)
-            .unwrap_or_else(|| panic!("no link {text:?} on {page:?}"));
-        hit_test(
-            &s,
-            page,
-            ((row.x + 4.0) as i32, (row.y + row.h / 2.0) as i32),
-            dpi,
-            w,
-            h,
-            0,
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn style_links_open_their_popups_and_help_links_open_their_text() {
-        // every help link on every page is hit as `Hit::Help` with its own label
-        let mut count = 0;
-        for page in Page::ALL {
-            for section in content::content(page).sections {
-                for row in section.rows.iter().filter(|r| r.kind == RowKind::Link) {
-                    if help::lookup(row.text).is_some() {
-                        assert_eq!(
-                            click(page, row.text, 96),
-                            Hit::Help(help::lookup(row.text).unwrap().label),
-                            "{page:?} {}",
-                            row.text
-                        );
-                        count += 1;
-                    }
-                }
+pub fn page_texts() -> Vec<(String, String)> {
+    // "Ctrl + Alt + P" reads the same in every language
+    let same_keys = |text: &str| text.contains(" + ") && text.split(" + ").all(|key| !key.contains(' ') && !["Space", "Tilde"].contains(&key));
+    let mut out = Vec::new();
+    let mut say = |place: &str, text: &str| if text.chars().any(char::is_alphabetic) && !crate::lang::CHOICES[1..].iter().any(|(t, _)| *t == text) && !same_keys(text) && text != crate::home::version() { out.push((place.to_string(), text.to_string())) };
+    for page in Page::ALL {
+        let content = content(page);
+        let place = format!("{page:?}");
+        [page.label(), content.title, content.subtitle].into_iter().for_each(|t| say(&place, t));
+        for section in &content.sections {
+            say(&place, section.header);
+            for row in &section.rows {
+                say(&place, row.text);
+                row.desc.into_iter().for_each(|t| say(&place, t));
+                row.button_text.into_iter().for_each(|t| say(&place, t));
+                row.choices.iter().for_each(|(t, _)| say(&place, t));
+                if let Some(field) = row.bind { combo_choices(field, 0).iter().for_each(|(t, _)| say(&place, t)) }
             }
         }
-        let inline_gate_help = help::HELP
-            .iter()
-            .filter(|h| h.label.contains("Gate"))
-            .count();
-        assert_eq!(
-            count
-                + inline_gate_help
-                + help::HELP
-                    .iter()
-                    .filter(|h| !h.label.contains("Gate"))
-                    .count(),
-            help::HELP.len(),
-            "Folder Gate help is now inline; legacy entries stay available to other callers"
-        );
     }
+    look_pages::BLUR_NAMES.into_iter().for_each(|t| say("blur", t));
+    backups::MENU_LABELS.into_iter().for_each(|t| say("backups", t));
+    [backups::EMPTY_TEXT, backups::STILL_WORKING_MESSAGE, backups::TIMEOUT_MESSAGE, color_popover::INHERITED_CAPTION, desk_setups::EMPTY,
+        backup_dialog::DELETE_TEXT, backup_dialog::RECAPTURE_TEXT, backup_dialog::RESTORE_NEVER, backup_dialog::RESTORE_FIRST].into_iter().for_each(|t| say("messages", t));
+    crate::icon_zoom::PRESETS.into_iter().for_each(|(t, _)| say("icon size", t));
+    crate::portal_menu::SORTS.into_iter().for_each(|(_, t, _)| say("sort", t));
+    crate::look_presets::TITLE_GLYPHS.into_iter().for_each(|(_, t, _)| say("title icon", t));
+    crate::creation::CHOOSER_ITEMS.into_iter().for_each(|(_, t)| say("create", t));
+    [crate::creation::DEFAULT_TITLE, crate::creation::TOO_MANY_TIP, crate::creation::NO_LINK_TIP, crate::sections::DEFAULT_TITLE].into_iter().for_each(|t| say("create", t));
+    for id in crate::round_up::PRESET_IDS { crate::round_up::preset_name(id).into_iter().for_each(|t| say("round-up", t)); }
+    out
 }
 
 #[cfg(test)]
@@ -3885,7 +3737,6 @@ mod u3_page_tests {
                             vec![
                                 ("top", false, false, false),
                                 ("bottom", false, false, true),
-                                ("expanded", true, false, true),
                             ]
                         } {
                             reset_scope(&settings);
@@ -3901,10 +3752,6 @@ mod u3_page_tests {
                                 );
                                 EXPANDERS
                                     .with(|e| e.borrow_mut().insert((page, "Advanced"), expanded));
-                            } else {
-                                EXPANDERS.with(|e| {
-                                    e.borrow_mut().insert((page, "How it works"), expanded)
-                                });
                             }
                             let scroll = if bottom {
                                 scroll_with_bottom_padding(content_height_with(&settings, &[], page, dpi, w, h)?, h, 0)
@@ -3932,7 +3779,6 @@ mod u3_page_tests {
         reset_scope(&settings);
         EXPANDERS.with(|e| {
             e.borrow_mut().remove(&(Page::Personalization, "Advanced"));
-            e.borrow_mut().remove(&(Page::Camouflage, "How it works"));
         });
         crate::settings::set_layout_flags(crate::settings::LayoutFlags::default());
         Ok(())

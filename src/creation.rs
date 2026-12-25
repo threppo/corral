@@ -315,7 +315,7 @@ pub const TOO_MANY_TIP: &str = "Drop up to 6 folders at once";
 
 /// The drop description while an Alt-drop would be accepted (creation-spec 5.5).
 pub fn alt_drop_tip(count: usize) -> String {
-    if count == 1 { "Create Folder Gate here".to_string() } else { format!("Create {count} Folder Gates here") }
+    if count == 1 { crate::lang::tr("Create Folder Gate here").to_string() } else { crate::trf!("Create {} Folder Gates here", count) }
 }
 
 /// The key state the drop target is given plus the side-specific keys that tell AltGr from Ctrl+Alt.

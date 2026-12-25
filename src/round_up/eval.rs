@@ -139,7 +139,7 @@ pub fn evaluate(
         facts
             .target
             .as_ref()
-            .ok_or_else(|| unknown("The shortcut's target could not be read."))
+            .ok_or_else(|| unknown(crate::lang::tr("The shortcut's target could not be read.")))
     };
     match condition {
         Condition::ItemType { op, value } => yes((facts.kind == *value) == (*op == IsOp::Is)),
@@ -164,10 +164,10 @@ pub fn evaluate(
                 return Verdict::No;
             }
             let Some(size) = facts.size else {
-                return unknown("The size could not be read.");
+                return unknown(crate::lang::tr("The size could not be read."));
             };
             let Some(bound) = value.bytes() else {
-                return unknown("The size limit is too large.");
+                return unknown(crate::lang::tr("The size limit is too large."));
             };
             yes(match op {
                 SizeOp::AtLeast => size >= bound,
@@ -179,10 +179,10 @@ pub fn evaluate(
                 return Verdict::No;
             }
             let Some(modified) = facts.modified_ms else {
-                return unknown("The change date could not be read.");
+                return unknown(crate::lang::tr("The change date could not be read."));
             };
             let Some(bound) = threshold(clock, *value, zone) else {
-                return unknown("The date limit could not be worked out.");
+                return unknown(crate::lang::tr("The date limit could not be worked out."));
             };
             yes(match op {
                 DateOp::NewerThan => modified >= bound,
@@ -216,7 +216,7 @@ pub fn evaluate(
             Err(verdict) => verdict,
             Ok(t) => yes(text_matches(*op, value, &t.path)),
         },
-        Condition::Unknown { .. } => unknown("This rule needs an update of Corral."),
+        Condition::Unknown { .. } => unknown(crate::lang::tr("This rule needs an update of Corral.")),
     }
 }
 

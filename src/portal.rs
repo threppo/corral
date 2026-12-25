@@ -339,10 +339,10 @@ pub fn classify_probe(code: Option<u32>) -> Probe {
 pub fn error_text(probe: Probe) -> Option<(String, String)> {
     let (title, detail) = match probe {
         Probe::Ok => return None,
-        Probe::Missing => ("This folder isn't here".to_string(), "It may have been moved, renamed or deleted.".to_string()),
-        Probe::Offline => ("Can't reach this folder".to_string(), "Check the network connection or the drive, then try again.".to_string()),
-        Probe::Denied => ("No access".to_string(), "You don't have permission to open this folder.".to_string()),
-        Probe::Other(code) => ("Can't open this folder".to_string(), format!("Windows reported error 0x{code:08X}.")),
+        Probe::Missing => (crate::lang::tr("This folder isn't here").to_string(), crate::lang::tr("It may have been moved, renamed or deleted.").to_string()),
+        Probe::Offline => (crate::lang::tr("Can't reach this folder").to_string(), crate::lang::tr("Check the network connection or the drive, then try again.").to_string()),
+        Probe::Denied => (crate::lang::tr("No access").to_string(), crate::lang::tr("You don't have permission to open this folder.").to_string()),
+        Probe::Other(code) => (crate::lang::tr("Can't open this folder").to_string(), crate::trf!("Windows reported error 0x{}.", format!("{code:08X}"))),
     };
     Some((title, detail))
 }

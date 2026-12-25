@@ -81,7 +81,7 @@ pub(super) fn draw_bar(ctx: &Ctx, width: i32, dpi: u32, hovered: bool) -> window
             shadow: None,
         };
         ctx.with_clip(label_r, |ctx| {
-            ctx.draw_text("Preview mode — your real desktop stays untouched", label_r, &label_style)
+            ctx.draw_text(crate::lang::tr("Preview mode — your real desktop stays untouched"), label_r, &label_style)
         })?;
     }
 
@@ -97,7 +97,7 @@ pub(super) fn draw_bar(ctx: &Ctx, width: i32, dpi: u32, hovered: bool) -> window
             align: Align::Center,
             shadow: None,
         };
-        ctx.draw_text("Use on my desktop", btn_f, &btn_style)?;
+        ctx.draw_text(crate::lang::tr("Use on my desktop"), btn_f, &btn_style)?;
     }
     Ok(())
 }
@@ -189,9 +189,9 @@ pub(super) fn dispatch(owner: HWND) -> bool {
     if !preview { return false; }
     if CONFIRMING.with(|busy| busy.replace(true)) { return true; }
     // No APP borrow survives any dialog's nested message loop.
-    if dialog::confirm(owner, dialog::system_light(), "Use Corral on your desktop?",
-        "Corral will replace the Windows desktop icons with your Corrals. Your files stay where they are. You can turn Corral off at any time in Settings, and you can make it start with Windows there too.",
-        "Use on my desktop", false)
+    if dialog::confirm(owner, dialog::system_light(), crate::lang::tr("Use Corral on your desktop?"),
+        crate::lang::tr("Corral will replace the Windows desktop icons with your Corrals. Your files stay where they are. You can turn Corral off at any time in Settings, and you can make it start with Windows there too."),
+        crate::lang::tr("Use on my desktop"), false)
     {
         // Drop our probe before spawning: the desktop child must acquire the lock itself.
         let lock = desktop::take_desktop_lock();
@@ -199,7 +199,7 @@ pub(super) fn dispatch(owner: HWND) -> bool {
         let unavailable = matches!(lock, desktop::LockOutcome::Unavailable);
         drop(lock);
         let outcome = handover(running, || {
-            if unavailable { return Err("Couldn't check whether Corral is already running. Please try again.".into()); }
+            if unavailable { return Err(crate::lang::tr("Couldn't check whether Corral is already running. Please try again.").into()); }
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let paths = APP.with(|cell| {
                 let guard = cell.borrow();
@@ -207,7 +207,7 @@ pub(super) fn dispatch(owner: HWND) -> bool {
                 app.save();
                 Some((app.opts.layout_path.clone(), app.opts.settings_path.clone()))
             });
-            let (layout, settings) = paths.ok_or_else(|| "The preview has closed.".to_string())?;
+            let (layout, settings) = paths.ok_or_else(|| crate::lang::tr("The preview has closed.").to_string())?;
             // The file copy runs with no APP borrow held.
             let launch_exe = resolve_handover_exe(&exe, &layout);
             // Dropping Child closes our handles; it does not terminate the detached process.
@@ -216,9 +216,9 @@ pub(super) fn dispatch(owner: HWND) -> bool {
         });
         match outcome {
             Handover::AlreadyRunning => dialog::notice(owner, dialog::system_light(), "Corral",
-                "Corral is already running on the desktop."),
+                crate::lang::tr("Corral is already running on the desktop.")),
             Handover::StartFailed(error) => dialog::notice(owner, dialog::system_light(),
-                "Couldn't start Corral on the desktop", &error),
+                crate::lang::tr("Couldn't start Corral on the desktop"), &error),
             Handover::Started => unsafe {
                 // The same quit path as the preview's close button: run() saves and shuts down.
                 let _ = PostMessageW(owner, WM_CLOSE, WPARAM(0), LPARAM(0));

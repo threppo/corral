@@ -87,7 +87,7 @@ fn record(p: &PaintInputs) -> Vec<Op> {
 
 #[test]
 fn strip_height_follows_the_table_for_segoe_metrics() {
-    let want = [24, 30, 36, 48, 60];
+    let want = [26, 33, 39, 52, 65];
     for (dpi, strip) in DPIS.into_iter().zip(want) {
         assert_eq!(strip_px(dpi, 1.079, 0.251, 0.0), strip, "dpi {dpi}");
         assert_eq!(metrics(dpi).title_h, strip, "metrics at {dpi}");
@@ -98,11 +98,11 @@ fn strip_height_follows_the_table_for_segoe_metrics() {
 #[test]
 fn a_taller_font_grows_the_strip_and_the_minimum_holds() {
     for dpi in DPIS {
-        // ceil(1.6 * 12 * dpi / 96) in exact integer arithmetic
-        let line = (16 * 12 * dpi).div_ceil(10 * 96) as i32;
+        // ceil(1.6 * 13 * dpi / 96) in exact integer arithmetic
+        let line = (16 * 13 * dpi).div_ceil(10 * 96) as i32;
         assert_eq!(strip_px(dpi, 1.2, 0.4, 0.0), line + 2 * px(4.0, dpi), "dpi {dpi}");
-        assert!(strip_px(dpi, 0.5, 0.1, 0.0) >= px(24.0, dpi), "never below px(24)");
-        assert_eq!(strip_px(dpi, 0.0, 0.0, 0.0), px(24.0, dpi));
+        assert_eq!(strip_px(dpi, 0.5, 0.1, 0.0), px(26.0, dpi), "never below px(26)");
+        assert_eq!(strip_px(dpi, 0.0, 0.0, 0.0), px(26.0, dpi));
     }
 }
 
@@ -110,7 +110,7 @@ fn a_taller_font_grows_the_strip_and_the_minimum_holds() {
 
 #[test]
 fn corner_radius_table_and_clamps() {
-    for (dpi, radius) in DPIS.into_iter().zip([8.0f32, 10.0, 12.0, 16.0, 20.0]) {
+    for (dpi, radius) in DPIS.into_iter().zip([12.0f32, 15.0, 18.0, 24.0, 30.0]) {
         assert_eq!(px(RADIUS, dpi) as f32, radius);
         assert_eq!(corner_radius(px(320.0, dpi), px(160.0, dpi), dpi, false, None), radius, "dpi {dpi}");
         // a 30 x 24 DIP outer rect keeps the full radius
@@ -138,14 +138,14 @@ fn strip_sits_against_the_body_on_either_side() {
     let m = metrics(96);
     let body = rect(100, 200, 400, 300);
     let above = title_rect_on(body, false, &m);
-    assert_eq!(above, rect(100, 176, 400, 200));
+    assert_eq!(above, rect(100, 174, 400, 200));
     let below = title_rect_on(body, true, &m);
-    assert_eq!(below, rect(100, 300, 400, 324));
-    assert_eq!(union_rect(body, above, false), rect(100, 176, 400, 300));
+    assert_eq!(below, rect(100, 300, 400, 326));
+    assert_eq!(union_rect(body, above, false), rect(100, 174, 400, 300));
     assert_eq!(union_rect(body, below, true), below, "folded: the strip alone");
     // boundary: room above needs the strip height
-    assert!(near_monitor_top(rect(0, 23, 10, 50), 0, &m));
-    assert!(!near_monitor_top(rect(0, 24, 10, 50), 0, &m));
+    assert!(near_monitor_top(rect(0, 25, 10, 50), 0, &m));
+    assert!(!near_monitor_top(rect(0, 26, 10, 50), 0, &m));
 }
 
 // ---- 3 see-through ------------------------------------------------------------------------------
@@ -200,8 +200,8 @@ fn shades_scale_the_colour_and_floor_the_alpha() {
 fn outline_mixes_35_percent_toward_the_contrasting_end() {
     assert_eq!(outline_color([30, 40, 60]), [109, 115, 128]);
     assert_eq!(outline_color([240, 240, 240]), [156, 156, 156]);
-    assert_eq!(outline_opacity(1.0), 180);
-    assert_eq!(outline_opacity(0.5), 90);
+    assert_eq!(outline_opacity(1.0), 130);
+    assert_eq!(outline_opacity(0.5), 65);
     let black = outline_color([0, 0, 0]);
     assert!(black.iter().all(|c| *c > 0), "black mixes toward white");
     let white = outline_color([255, 255, 255]);
@@ -220,7 +220,7 @@ fn outline_is_one_pixel_at_every_dpi_and_absent_when_off() {
         let ring = ops.iter().find_map(|op| if let Op::Ring(rect, _, w, color) = op { Some((*rect, *w, *color)) } else { None }).unwrap();
         assert_eq!(ring.1, 1.0);
         assert_eq!(ring.0, rectf(p.outer), "around the whole outer shape");
-        assert_eq!(ring.2, rgba(outline_color(p.body_rgb), 180));
+        assert_eq!(ring.2, rgba(outline_color(p.body_rgb), 130));
     }
 }
 
@@ -319,8 +319,8 @@ fn title_layout_never_overlaps_and_keeps_a_readable_span() {
 fn narrow_strips_drop_close_then_up_then_menu() {
     let all = ButtonSet { menu: true, up: true, close: true };
     for dpi in DPIS {
-        let (_, l) = layout_for(64.0, dpi, all, false, 90.0);
-        assert!(l.close.is_none() && l.up.is_none(), "close and Up dropped at 64 DIP");
+        let (_, l) = layout_for(70.0, dpi, all, false, 90.0);
+        assert!(l.close.is_none() && l.up.is_none(), "close and Up dropped at 70 DIP");
         assert!(l.menu.is_some(), "the menu stays");
         assert!(l.text.is_some_and(|t| t.width() >= px(TEXT_MIN, dpi)), "about 24 DIP of title");
         let (_, l) = layout_for(160.0, dpi, all, false, 90.0);
@@ -362,24 +362,23 @@ fn reserved_room_does_not_depend_on_hover() {
 }
 
 #[test]
-fn the_run_is_centred_in_the_span_and_left_aligned_when_wider() {
+fn the_title_starts_the_span_and_is_trimmed_at_its_end() {
     for dpi in DPIS {
         let (input, l) = layout_for(320.0, dpi, ButtonSet { menu: true, up: false, close: false }, false, 60.0);
         let t = l.text.unwrap();
         assert_eq!(t.width(), px(60.0, dpi));
-        let (left, right) = l.span;
-        assert!(((t.left - left) - (right - t.right)).abs() <= 1, "centred in the span (+-1 px)");
+        assert_eq!(t.left, input.strip.left + px(EDGE_PAD, dpi), "nothing stands before it");
         assert_eq!(input.strip.top, t.top);
-        // wider than the span: left-aligned and trimmed to the span
+        // wider than the span: trimmed to the span
         let (_, l) = layout_for(200.0, dpi, ButtonSet { menu: true, up: false, close: true }, false, 400.0);
         let t = l.text.unwrap();
         assert_eq!(t.left, l.span.0);
         assert_eq!(t.right, l.span.1);
-        // a one-sided cluster shifts the run by half a button
-        let (_, both) = layout_for(320.0, dpi, ButtonSet { menu: true, up: false, close: true }, false, 60.0);
-        let (_, one) = layout_for(320.0, dpi, ButtonSet { menu: true, up: false, close: false }, false, 60.0);
-        let shift = one.text.unwrap().left - both.text.unwrap().left;
-        assert!((shift - (px(BTN_W, dpi) + px(CLUSTER_PAD, dpi) - px(EDGE_PAD, dpi) + px(TEXT_GAP, dpi)) / 2).abs() <= 2, "{shift}");
+        // the buttons on the right never move it; only Up stands before it
+        let (_, bare) = layout_for(320.0, dpi, ButtonSet::default(), false, 60.0);
+        assert_eq!(bare.text, layout_for(320.0, dpi, ButtonSet { menu: true, up: false, close: true }, false, 60.0).1.text);
+        let (_, gate) = layout_for(320.0, dpi, ButtonSet { menu: true, up: true, close: true }, false, 60.0);
+        assert_eq!(gate.text.unwrap().left, gate.up.unwrap().right + px(TEXT_GAP, dpi));
     }
 }
 
@@ -399,7 +398,7 @@ fn empty_and_tiny_spans_draw_no_text() {
         let (_, l) = layout_for(320.0, dpi, ButtonSet::default(), false, 0.0);
         assert!(l.text.is_none(), "an empty title");
         let (_, l) = layout_for(30.0, dpi, ButtonSet::default(), false, 90.0);
-        assert!(l.text.is_none(), "a span under TEXT_MIN (30 DIP minus 2 x 8 is 14)");
+        assert!(l.text.is_none(), "a span under TEXT_MIN (30 DIP minus 2 x 12 is 6)");
         let mut p = inputs(dpi, "", None);
         p.layout.text = None;
         assert!(!record(&p).iter().any(|op| matches!(op, Op::Text(..))));
@@ -416,8 +415,8 @@ fn buttons_are_24_dip_wide_and_as_tall_as_the_strip() {
             let b = button.unwrap();
             assert_eq!((b.width(), b.height()), (px(BTN_W, dpi), input.strip.height()));
         }
-        assert_eq!(l.menu.unwrap().left, input.strip.left + px(CLUSTER_PAD, dpi));
-        assert_eq!(l.up.unwrap().left, l.menu.unwrap().right);
+        assert_eq!(l.up.unwrap().left, input.strip.left + px(CLUSTER_PAD, dpi));
+        assert_eq!(l.menu.unwrap().right, l.close.unwrap().left);
         assert_eq!(l.close.unwrap().right, input.strip.right - px(CLUSTER_PAD, dpi));
         let plate = plate_rect(l.menu.unwrap(), dpi);
         assert_eq!(plate.left - rectf(l.menu.unwrap()).left, px(PLATE_INSET, dpi) as f32);
@@ -556,46 +555,36 @@ fn a_folded_corral_is_the_strip_with_four_rounded_corners() {
 // ---- 12 tabs ------------------------------------------------------------------------------------
 
 fn tab(title: &str, left: i32, right: i32, active: bool) -> TabItem {
-    TabItem { title: title.into(), hit: rect(left, 0, right, 24), active, hovered: false, own_color: None, custom_text: None, weight: 600, italic: false, segment: None }
+    TabItem { title: title.into(), hit: rect(left, 0, right, 26), active, hovered: false, own_color: None, custom_text: None, weight: 600, italic: false, segment: None }
 }
 
-#[test]
-fn every_tab_style_makes_its_documented_primitives() {
-    let tabs = [tab("A", 0, 80, true), tab("B", 80, 160, false)];
-    let fills = |style: u32| {
-        let mut p = inputs(96, "", Some(TabsPaint { style, tabs: &tabs }));
-        p.strip = Some(rect(0, 0, 320, 24));
-        let mut rec = Rec::default();
-        paint_fills(&mut rec, &p).unwrap();
-        rec.0.into_iter().skip(1).collect::<Vec<_>>()
-    };
-    assert!(fills(TABS_MENU_ONLY).is_empty(), "Menu only has no strip");
-    let flat = fills(TABS_FLAT);
-    assert_eq!(flat.len(), 3, "active cell, its bar, inactive cell: {flat:?}");
-    assert!(matches!(flat[0], Op::Rect(r, c) if r.left == 1.0 && r.right == 79.0 && r.top == 2.0 && r.bottom == 22.0 && c.a == pct_alpha(14)), "active cell {flat:?}");
-    assert!(matches!(flat[1], Op::Rect(bar, _) if bar.bottom == 24.0 && bar.top == 22.0 && bar.left == 1.0 && bar.right == 79.0),
-        "an active 2 DIP bar on the edge facing the body: {flat:?}");
-    assert!(matches!(flat[2], Op::Rect(_, c) if c.a == pct_alpha(6)), "inactive cell {flat:?}");
-    for (style, want) in [(TABS_SEGMENTED, 0.0), (TABS_ROUNDED, 6.0)] {
-        let cells = fills(style);
-        assert_eq!(cells.len(), 4, "a fill and an edge per tab, no track: {cells:?}");
-        assert!(matches!(cells[0], Op::Round(r, rad, c) if c.a == pct_alpha(22) && r.top == 2.0 && r.bottom == 22.0 && rad == want), "active cell {cells:?}");
-        assert!(matches!(cells[1], Op::Ring(_, _, w, c) if w == 1.0 && c.a == pct_alpha(TAB_EDGE_PCT)), "edge {cells:?}");
-        assert!(matches!(cells[2], Op::Round(_, _, c) if c.a == pct_alpha(8)), "inactive cell {cells:?}");
-        let gap = if let (Op::Round(a, ..), Op::Round(b, ..)) = (&cells[0], &cells[2]) { b.left - a.right } else { 0.0 };
-        assert_eq!(gap, 2.0, "cells 2 DIP apart");
-    }
-}
-
-#[test]
-fn flat_bar_faces_the_body_on_either_side() {
-    let tabs = [tab("A", 0, 80, true)];
-    let mut p = inputs(96, "", Some(TabsPaint { style: TABS_FLAT, tabs: &tabs }));
-    p.strip = Some(rect(0, 0, 320, 24));
-    p.strip_above = false;
+fn tab_fills(style: u32, tabs: &[TabItem], above: bool) -> Vec<Op> {
+    let mut p = inputs(96, "", Some(TabsPaint { style, tabs }));
+    p.strip = Some(rect(0, 0, 320, 26));
+    p.strip_above = above;
     let mut rec = Rec::default();
     paint_fills(&mut rec, &p).unwrap();
-    assert!(matches!(rec.0[2], Op::Rect(bar, _) if bar.top == 0.0 && bar.bottom == 2.0), "{:?}", rec.0);
+    rec.0.into_iter().skip(1).collect()
+}
+
+#[test]
+fn every_tab_style_marks_the_open_tab_in_its_own_way() {
+    let mut tabs = [tab("A", 0, 160, true), tab("B", 160, 320, false)];
+    assert!(tab_fills(TABS_MENU_ONLY, &tabs, true).is_empty(), "Menu only has no strip");
+    let flat = tab_fills(TABS_FLAT, &tabs, true);
+    assert_eq!(flat.len(), 1, "only a line under the open tab: {flat:?}");
+    assert!(matches!(flat[0], Op::Round(bar, 1.0, c) if (bar.left, bar.top, bar.right, bar.bottom) == (12.0, 24.0, 148.0, 26.0) && c.a == 255), "{flat:?}");
+    assert!(matches!(tab_fills(TABS_FLAT, &tabs, false)[0], Op::Round(bar, ..) if (bar.top, bar.bottom) == (0.0, 2.0)), "it faces the body on either side");
+    let segmented = tab_fills(TABS_SEGMENTED, &tabs, true);
+    assert!(matches!(segmented[0], Op::Shape(r, [12.0, 0.0, 0.0, 0.0], c) if r == rectf(tabs[0].hit) && c.a == pct_alpha(17)), "{segmented:?}");
+    assert!(matches!(segmented[1], Op::Shape(_, [0.0, 12.0, 0.0, 0.0], c) if c.a == pct_alpha(5)), "the end cells follow the pane's corners: {segmented:?}");
+    let rounded = tab_fills(TABS_ROUNDED, &tabs, true);
+    assert_eq!(rounded.len(), 1, "the other tabs are plain text: {rounded:?}");
+    assert!(matches!(rounded[0], Op::Shape(r, [9.0, 9.0, 9.0, 9.0], c) if (r.left, r.top, r.right, r.bottom) == (3.0, 3.0, 160.0, 23.0) && c.a == pct_alpha(17)), "a pill inside the strip: {rounded:?}");
+    tabs[1].hovered = true;
+    for style in [TABS_FLAT, TABS_SEGMENTED, TABS_ROUNDED] {
+        assert!(tab_fills(style, &tabs, true).iter().any(|op| matches!(op, Op::Shape(_, _, c) if c.a == pct_alpha(9))), "hover, style {style}");
+    }
 }
 
 #[test]
@@ -606,17 +595,45 @@ fn tabs_colors_use_each_tabs_own_colour_and_text_follows_it() {
     b.own_color = Some([240, 240, 120]);
     let tabs = [a, b];
     let mut p = inputs(96, "", Some(TabsPaint { style: TABS_ROUNDED, tabs: &tabs }));
-    p.strip = Some(rect(0, 0, 320, 24));
+    p.strip = Some(rect(0, 0, 320, 26));
     let ops = record(&p);
-    assert!(ops.iter().any(|op| matches!(op, Op::Round(_, _, c) if (c.r, c.g, c.b, c.a) == (200, 40, 40, 255))), "active at 255");
-    assert!(ops.iter().any(|op| matches!(op, Op::Round(_, _, c) if (c.r, c.g, c.b, c.a) == (240, 240, 120, 120))), "inactive at 120");
-    let edge = outline_color([200, 40, 40]);
-    assert!(ops.iter().any(|op| matches!(op, Op::Ring(_, _, w, c) if *w == 1.0 && [c.r, c.g, c.b] == edge)), "1 px edge in the outline mix");
+    let strip = strip_backdrop(p.backdrop_mean, p.body_rgb, p.fill_alpha, None);
     let texts: Vec<_> = ops.iter().filter_map(|op| if let Op::Text(t, _, c) = op { Some((t.clone(), *c)) } else { None }).collect();
-    assert_eq!(texts[0].1.r, auto_text([200, 40, 40])[0]);
-    assert_eq!([texts[1].1.r, texts[1].1.g, texts[1].1.b], auto_text([240, 240, 120]));
-    assert_eq!(texts[0].1.a, 255);
-    assert_eq!(texts[1].1.a, pct_alpha(70), "inactive text at 70 %");
+    for (i, (own, pct)) in [([200, 40, 40], 88), ([240, 240, 120], 42)].into_iter().enumerate() {
+        assert!(ops.iter().any(|op| matches!(op, Op::Shape(_, _, c) if [c.r, c.g, c.b] == own && c.a == pct_alpha(pct))), "{own:?} at {pct} %");
+        assert_eq!([texts[i].1.r, texts[i].1.g, texts[i].1.b], auto_text(over(own, pct_alpha(pct), strip)), "readable on what is really there");
+    }
+    assert_eq!((texts[0].1.a, texts[1].1.a), (255, pct_alpha(70)));
+    // Flat keeps the strip plain: the colour is in the line, also of the other tabs.
+    let flat = tab_fills(TABS_FLAT, &tabs, true);
+    assert_eq!(flat.len(), 2, "{flat:?}");
+    assert!(matches!(flat[1], Op::Round(_, _, c) if [c.r, c.g, c.b] == [240, 240, 120] && c.a == 120));
+}
+
+#[test]
+fn an_item_count_is_quieter_than_its_title_and_the_name_gives_way_first() {
+    assert_eq!(split_count("Documents\u{1f}6"), ("Documents", Some("6")));
+    assert_eq!(split_count("Documents"), ("Documents", None));
+    for dpi in DPIS {
+        let title = "Documents\u{1f}6";
+        let want = measure_title(title, dpi, 600, false);
+        assert!(want > measure_title("Documents", dpi, 600, false) + px(COUNT_GAP, dpi));
+        let texts = |width: i32, align: Align| {
+            let mut rec = Rec::default();
+            let font = TitleFont { family: title_family(), size_px: title_text_px(dpi), weight: 600, italic: false };
+            paint_title_text(&mut rec, title, rect(10, 0, 10 + width, 20), dpi, &font, rgba([255; 3], 255), align).unwrap();
+            rec.0.into_iter().map(|op| if let Op::Text(t, r, c) = op { (t, r, c.a) } else { panic!("{op:?}") }).collect::<Vec<_>>()
+        };
+        let whole = texts(want, Align::Left);
+        assert_eq!((whole[0].0.as_str(), whole[1].0.as_str()), ("Documents", "6"));
+        assert_eq!((whole[0].1.left, whole[1].1.right), (10.0, (10 + want) as f32));
+        assert!(whole[1].2 < 170 && whole[0].2 == 255);
+        let tight = texts(want - px(20.0, dpi), Align::Left);
+        assert!(tight[1].1.left >= tight[0].1.right && tight[1].1.right <= (10 + want - px(20.0, dpi)) as f32, "the count stays whole");
+        assert_eq!(texts(px(30.0, dpi), Align::Left).len(), 1, "no room for both: only the name");
+        let centred = texts(want + 40, Align::Center);
+        assert!((centred[0].1.left - 10.0 - (10 + want + 40) as f32 + centred[1].1.right).abs() <= 1.0);
+    }
 }
 
 #[test]
@@ -640,12 +657,12 @@ fn draw_calls_arrive_in_the_order_of_the_spec() {
     p.shade = SHADE_DARK;
     p.outline = true;
     p.strip_hover = 1.0;
-    p.strip = Some(rect(0, 0, 320, 24));
+    p.strip = Some(rect(0, 0, 320, 26));
     let ops = record(&p);
     let index = |f: &dyn Fn(&Op) -> bool| ops.iter().position(f).unwrap();
     let body = index(&|op| matches!(op, Op::Shape(r, _, _) if *r == rectf(p.outer)));
     let overlay = index(&|op| matches!(op, Op::Shape(r, radii, _) if *r == rectf(p.strip.unwrap()) && radii[2] == 0.0));
-    let tab_fill = index(&|op| matches!(op, Op::Round(_, _, c) if c.a == pct_alpha(22)));
+    let tab_fill = index(&|op| matches!(op, Op::Shape(_, _, c) if c.a == pct_alpha(17)));
     let outline = index(&|op| matches!(op, Op::Ring(..)));
     let glyph = index(&|op| matches!(op, Op::Glyph(..)));
     let text = index(&|op| matches!(op, Op::Text(..)));
@@ -769,9 +786,9 @@ fn high_contrast_is_opaque_system_coloured_and_ignores_looks() {
         assert_eq!([ring.1.r, ring.1.g, ring.1.b], hc.window_text);
         let body = ops.iter().find_map(|op| if let Op::Shape(_, _, c) = op { Some(*c) } else { None }).unwrap();
         assert_eq!([body.r, body.g, body.b], hc.window);
-        assert_eq!(ops.iter().filter(|op| matches!(op, Op::Shape(..))).count(), 1, "no shade overlay or hover mix");
+        assert_eq!(ops.iter().filter(|op| matches!(op, Op::Shape(..))).count(), 2, "pane and open tab, no shade overlay or hover mix");
         // active tab filled HIGHLIGHT with HIGHLIGHTTEXT; hover plate HIGHLIGHT
-        assert!(ops.iter().any(|op| matches!(op, Op::Round(_, _, c) if [c.r, c.g, c.b] == hc.highlight)));
+        assert!(ops.iter().any(|op| matches!(op, Op::Shape(_, _, c) if [c.r, c.g, c.b] == hc.highlight)));
         let texts: Vec<_> = ops.iter().filter_map(|op| if let Op::Text(_, _, c) = op { Some([c.r, c.g, c.b]) } else { None }).collect();
         assert_eq!(texts, [hc.highlight_text, hc.window_text]);
     }
@@ -798,7 +815,7 @@ fn title_weight_defaults_to_semibold_and_stored_wins() {
 
 #[test]
 fn font_sizes_scale_without_rounding() {
-    let table = [(96, 12.0, 14.0), (120, 15.0, 17.5), (144, 18.0, 21.0), (192, 24.0, 28.0), (240, 30.0, 35.0)];
+    let table = [(96, 13.0, 14.0), (120, 16.25, 17.5), (144, 19.5, 21.0), (192, 26.0, 28.0), (240, 32.5, 35.0)];
     for (dpi, title, glyph) in table {
         assert_eq!((title_text_px(dpi), glyph_px(dpi)), (title, glyph), "dpi {dpi}");
     }

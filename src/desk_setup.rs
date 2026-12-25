@@ -30,8 +30,8 @@ pub struct MonitorState {
 }
 impl MonitorState {
     pub fn label(&self, n:usize)->String { self.id.name.clone().filter(|s|!s.is_empty()).unwrap_or_else(|| {
-        if self.id.connector.as_ref().is_some_and(|c| c.tech==0x80000000 || c.tech==11 || c.tech==13) {"Built-in display".into()}
-        else {format!("Display {} ({}x{})",n+1,self.size_px.0,self.size_px.1)}
+        if self.id.connector.as_ref().is_some_and(|c| c.tech==0x80000000 || c.tech==11 || c.tech==13) {crate::lang::tr("Built-in display").into()}
+        else {crate::trf!("Display {} ({}x{})", n+1, self.size_px.0, self.size_px.1)}
     }) }
     fn rank(&self)->(i32,i32) { self.offset_px }
 }
@@ -91,7 +91,7 @@ pub struct RequestResult { pub nonce:u64, pub ok:bool, pub message:String }
 impl DeskSetups {
     pub fn visible(&self)->Vec<&DeskSetup> { let mut s:Vec<_>=self.setups.iter().filter(|s|!s.archived()).collect(); s.sort_by_key(|s|(std::cmp::Reverse(s.last_used_ms),s.id.clone())); s }
     pub fn forget(&mut self,id:&str)->bool { if self.active.as_deref()==Some(id) {return false} let n=self.setups.len();self.setups.retain(|s|s.id!=id);n!=self.setups.len() }
-    pub fn status(&self)->String { if self.runtime.status_text.is_empty() {"New monitor setup. Move a Corral to save a layout for it.".into()}else{self.runtime.status_text.clone()} }
+    pub fn status(&self)->String { if self.runtime.status_text.is_empty() {crate::lang::tr("New monitor setup. Move a Corral to save a layout for it.").into()}else{self.runtime.status_text.clone()} }
 }
 
 /// desk-setups-spec 2.2: discard duplicated/fake device serials before pairing.
@@ -159,12 +159,12 @@ pub fn recovery_target(home:usize,saved:&[MonitorState],current:&[MonitorState],
 fn status(bank:&DeskSetups,d:&Decision,current:&[MonitorState])->String {
     let base=d.base.and_then(|i|bank.setups.get(i));
     let mut text=match d.case {
-        Case::Exact=>"Saved layout restored.".into(),
-        Case::Adjusted=>"Your monitor settings changed. Corrals are fitted for now; move one to save a layout for these settings.".into(),
-        Case::Missing=>{let b=base.unwrap();let h=(0..b.monitors.len()).find(|s|!d.pairs.iter().any(|(a,_)|a==s)).unwrap();let c=recovery_target(h,&b.monitors,current,&d.pairs).unwrap_or(0);format!("{} is not connected. Its Corrals are shown on {} for now and go back when it returns.",b.monitors[h].label(h),current[c].label(c))},
-        Case::New=>{let c=(0..current.len()).find(|c|!d.pairs.iter().any(|(_,b)|b==c)).unwrap();format!("{} is new. Move a Corral onto it to save a layout.",current[c].label(c))},
-        Case::Unknown=>"New monitor setup. Move a Corral to save a layout for it.".into(),
-    };if d.positional {text.push_str(" Identical monitors are matched by position. Use Swap monitors if they are the wrong way round.");}text
+        Case::Exact=>crate::lang::tr("Saved layout restored.").into(),
+        Case::Adjusted=>crate::lang::tr("Your monitor settings changed. Corrals are fitted for now; move one to save a layout for these settings.").into(),
+        Case::Missing=>{let b=base.unwrap();let h=(0..b.monitors.len()).find(|s|!d.pairs.iter().any(|(a,_)|a==s)).unwrap();let c=recovery_target(h,&b.monitors,current,&d.pairs).unwrap_or(0);crate::trf!("{} is not connected. Its Corrals are shown on {} for now and go back when it returns.", b.monitors[h].label(h), current[c].label(c))},
+        Case::New=>{let c=(0..current.len()).find(|c|!d.pairs.iter().any(|(_,b)|b==c)).unwrap();crate::trf!("{} is new. Move a Corral onto it to save a layout.", current[c].label(c))},
+        Case::Unknown=>crate::lang::tr("New monitor setup. Move a Corral to save a layout for it.").into(),
+    };if d.positional {text.push_str(crate::lang::tr(" Identical monitors are matched by position. Use Swap monitors if they are the wrong way round."));}text
 }
 fn capture(layout:&Layout,current:&[MonitorState])->(BTreeMap<u64,SetupPlacement>,BTreeMap<String,LoosePosition>) {
     (layout.groups.iter().map(|g|(g.id,SetupPlacement{monitor:current.iter().position(|m|m.gdi_name.eq_ignore_ascii_case(&g.monitor)),rect:g.rect,roll:g.roll,dock_top:g.dock_top,dock_bottom:g.dock_bottom,preferred_size_dip:g.preferred_size_dip,..Default::default()})).collect(),layout.loose.clone())
@@ -237,7 +237,7 @@ pub fn user_edit(layout:&mut Layout,now:i64,settling:bool)->bool {
     // Unknown extension fields on surviving placements are retained (spec 5.1).
     for (id,p) in &mut groups {if let Some(old)=s.groups.get(id){p.extra=old.extra.clone();}}
     s.groups=groups;s.loose=content.1;s.modified_ms=now;s.last_used_ms=now;
-    layout.desk_setups.active=Some(s.id.clone());layout.desk_setups.runtime.status_text=format!("Layout saved for {}.",s.name);
+    layout.desk_setups.active=Some(s.id.clone());layout.desk_setups.runtime.status_text=crate::trf!("Layout saved for {}.", s.name);
     layout.desk_setups.runtime.decision=if target.is_some() {layout.desk_setups.runtime.decision.clone()}else{Decision{case:Case::Exact,base:Some(index),pairs:(0..current.len()).map(|n|(n,n)).collect(),positional:false}};acknowledge_display(layout);true
 }
 
@@ -273,7 +273,7 @@ fn migrate_entry(key:&str,v:&Value)->Option<DeskSetup> {
     let loose=serde_json::from_value(obj.get("loose").cloned().unwrap_or_else(||serde_json::json!({}))).ok()?;
     let legacy=serde_json::json!({"established":obj.get("established").cloned().unwrap_or(Value::Null),"obsolete":obj.get("obsolete").cloned().unwrap_or(Value::Null),"downsized_to":obj.get("downsized_to").cloned().unwrap_or(Value::Null)});
     let mut extra=obj.clone();for k in ["displays","groups","loose","established","obsolete","downsized_to","last_used_ms","modified_ms"]{extra.remove(k);}
-    Some(DeskSetup{name:format!("Earlier layout: {} monitors, {}",monitors.len(),monitors.iter().map(|m|format!("{}x{}",m.size_px.0,m.size_px.1)).collect::<Vec<_>>().join(" + ")),origin:"legacy".into(),monitors,groups,loose,legacy_key:Some(key.into()),legacy:Some(legacy),last_used_ms:obj.get("last_used_ms").map(|n|n.as_i64()).unwrap_or(Some(0))?,modified_ms:obj.get("modified_ms").map(|n|n.as_i64()).unwrap_or(Some(0))?,extra:extra.into_iter().collect(),..Default::default()})
+    Some(DeskSetup{name:crate::trf!("Earlier layout: {} monitors, {}", monitors.len(), monitors.iter().map(|m|format!("{}x{}",m.size_px.0,m.size_px.1)).collect::<Vec<_>>().join(" + ")),origin:"legacy".into(),monitors,groups,loose,legacy_key:Some(key.into()),legacy:Some(legacy),last_used_ms:obj.get("last_used_ms").map(|n|n.as_i64()).unwrap_or(Some(0))?,modified_ms:obj.get("modified_ms").map(|n|n.as_i64()).unwrap_or(Some(0))?,extra:extra.into_iter().collect(),..Default::default()})
 }
 pub fn migration_backup_path(path:&Path)->PathBuf {let mut p=path.as_os_str().to_owned();p.push(".before-desk-setups.bak");PathBuf::from(p)}
 fn has_legacy_keys(bytes:&[u8])->bool {

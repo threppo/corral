@@ -38,7 +38,7 @@ pub(super) fn set_own_restack(on: bool) {
 
 /// The window classes whose z-order only Corral may change.
 pub(super) fn is_guarded_class(name: &str) -> bool {
-    matches!(name, "CorralSurface" | "CorralGroup")
+    matches!(name, "CorralSurface" | "CorralShadow" | "CorralGroup")
 }
 
 /// Pure decision: the new flags for a `WM_WINDOWPOSCHANGING`, or `None` to leave it alone. A change
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn only_corral_layer_classes_are_guarded() {
-        for c in ["CorralSurface", "CorralGroup"] {
+        for c in ["CorralSurface", "CorralShadow", "CorralGroup"] {
             assert!(is_guarded_class(c));
         }
         for c in ["CorralScrollbar", "CorralMessage", "CorralSettings", "Progman", "Notepad", ""] {

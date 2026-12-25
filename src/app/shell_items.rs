@@ -488,16 +488,16 @@ impl App {
             unsafe {
                 let _ = AppendMenuW(menu.hmenu(), MF_SEPARATOR, 0, PCWSTR::null());
                 if single {
-                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_QUICK_LOOK as usize, w!("Quick Look\tSpace"));
+                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_QUICK_LOOK as usize, &crate::lang::w("Quick Look\tSpace"));
                 }
                 if can_pin {
-                    let label = if is_pinned { w!("Unpin from top\tCtrl+P") } else { w!("Pin to top\tCtrl+P") };
+                    let label = if is_pinned { &crate::lang::w("Unpin from top\tCtrl+P") } else { &crate::lang::w("Pin to top\tCtrl+P") };
                     let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_PIN_TO_TOP as usize, label);
                 }
                 if let Some(gid) = section_home { self.append_item_section_menu(menu.hmenu(), MENU_ITEM_SECTION_FIRST as usize, gid, &names); }
                 if !range_entries.is_empty() { self.append_item_range_menu(menu.hmenu(), MENU_ITEM_RANGE_FIRST as usize, &range_entries); }
                 if any_manual {
-                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_ROUND_UP_DECIDE as usize, w!("Let Round-up decide"));
+                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_ROUND_UP_DECIDE as usize, &crate::lang::w("Let Round-up decide"));
                 }
             }
         }
@@ -551,9 +551,9 @@ impl App {
         let minimum = multiple_invoke_prompt_minimum();
         if selection::needs_open_confirmation(names.len(), minimum) {
             // Wording of Explorer's dialog.
-            let text = HSTRING::from(format!("Are you sure you want to open these {} items?", names.len()));
+            let text = HSTRING::from(crate::trf!("Are you sure you want to open these {} items?", names.len()));
             let answer = qa_answer().unwrap_or_else(|| {
-                if crate::dialog::confirm(self.surface_hwnd,crate::dialog::system_light(),"Open selected items?",&text.to_string(),"Open",false){IDYES}else{IDNO}
+                if crate::dialog::confirm(self.surface_hwnd,crate::dialog::system_light(),crate::lang::tr("Open selected items?"),&text.to_string(),crate::lang::tr("Open"),false){IDYES}else{IDNO}
             });
             if answer != IDYES {
                 log(&format!("open: {} item(s) not opened (declined)", names.len()));
@@ -751,19 +751,19 @@ impl App {
         };
         unsafe {
             let hmenu = menu.hmenu();
-            let _ = InsertMenuW(hmenu, 0, MF_BYPOSITION | MF_STRING, MENU_REFRESH as usize, w!("Refresh"));
+            let _ = InsertMenuW(hmenu, 0, MF_BYPOSITION | MF_STRING, MENU_REFRESH as usize, &crate::lang::w("Refresh"));
             // Paste is a view entry (the folder's own background menu lacks it); greyed without files
             let paste_flags = if clipboard_has_files() { MF_STRING } else { MF_STRING | MF_GRAYED };
             let _ = InsertMenuW(hmenu, 1, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = InsertMenuW(hmenu, 2, MF_BYPOSITION | paste_flags, MENU_PASTE as usize, w!("Paste"));
+            let _ = InsertMenuW(hmenu, 2, MF_BYPOSITION | paste_flags, MENU_PASTE as usize, &crate::lang::w("Paste"));
             let _ = InsertMenuW(hmenu, 3, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(hmenu, MF_STRING, MENU_FIND as usize, w!("Find anything...\tCtrl+Alt+F"));
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_FIND as usize, &crate::lang::w("Find anything...\tCtrl+Alt+F"));
             if let Some(room) = target.and_then(|id| self.new_section_offer(id)) {
-                let _ = AppendMenuW(hmenu, if room { MF_STRING } else { MF_STRING | MF_GRAYED }, MENU_NEW_SECTION as usize, w!("New section"));
+                let _ = AppendMenuW(hmenu, if room { MF_STRING } else { MF_STRING | MF_GRAYED }, MENU_NEW_SECTION as usize, &crate::lang::w("New section"));
             }
             if target.is_none() && !self.settings.disabled && !self.layout.desktop_locked {
-                let _ = AppendMenuW(hmenu, MF_STRING, MENU_NEW_NOTE as usize, w!("New Note Corral"));
+                let _ = AppendMenuW(hmenu, MF_STRING, MENU_NEW_NOTE as usize, &crate::lang::w("New Note Corral"));
             }
             let checked = if self.settings.privacy_mode { MF_CHECKED } else { MF_UNCHECKED };
             let _ = AppendMenuW(hmenu, MF_STRING | checked, MENU_PRIVACY as usize, &self.privacy_menu_text());
@@ -778,14 +778,14 @@ impl App {
                 }
                 if self.previous_look_settings.is_some() {
                     let _ = AppendMenuW(preset_menu, MF_SEPARATOR, 0, PCWSTR::null());
-                    let _ = AppendMenuW(preset_menu, MF_STRING, MENU_PRESET_REVERT as usize, w!("Revert last preset"));
+                    let _ = AppendMenuW(preset_menu, MF_STRING, MENU_PRESET_REVERT as usize, &crate::lang::w("Revert last preset"));
                 }
-                let _ = AppendMenuW(hmenu, MF_POPUP, preset_menu.0 as usize, w!("Look presets"));
+                let _ = AppendMenuW(hmenu, MF_POPUP, preset_menu.0 as usize, &crate::lang::w("Look presets"));
             }
             self.append_ranges_menu(hmenu, MENU_RANGES_FIRST as usize);
-            let _ = AppendMenuW(hmenu, MF_STRING, MENU_CONFIGURE as usize, w!("Configure Corral"));
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_CONFIGURE as usize, &crate::lang::w("Configure Corral"));
             crate::app_icon::set_menu_item_icon(hmenu, MENU_CONFIGURE as u32, windows::Win32::UI::HiDpi::GetDpiForWindow(owner));
-            let _ = AppendMenuW(hmenu, MF_STRING, MENU_EXIT as usize, w!("Exit Corral"));
+            let _ = AppendMenuW(hmenu, MF_STRING, MENU_EXIT as usize, &crate::lang::w("Exit Corral"));
         }
         let screen = self.to_screen(client_point);
         match Self::track(&menu, owner, screen) {
@@ -845,9 +845,9 @@ impl App {
                 menu.verb(GetMenuItemID(hmenu, *position as i32)).is_some_and(|v| v.eq_ignore_ascii_case("properties"))
             }).unwrap_or(count);
             let flags = MF_BYPOSITION | MF_STRING | if clipboard_has_files() { MF_ENABLED } else { MF_GRAYED };
-            let _ = InsertMenuW(hmenu, paste_at, flags, MENU_PASTE as usize, w!("Paste"));
+            let _ = InsertMenuW(hmenu, paste_at, flags, MENU_PASTE as usize, &crate::lang::w("Paste"));
             let link_flags = MF_BYPOSITION | MF_STRING | if crate::dragdrop::clipboard_has_link_items() { MF_ENABLED } else { MF_GRAYED };
-            let _ = InsertMenuW(hmenu, paste_at + 1, link_flags, MENU_PASTE_LINK as usize, w!("Paste shortcut"));
+            let _ = InsertMenuW(hmenu, paste_at + 1, link_flags, MENU_PASTE_LINK as usize, &crate::lang::w("Paste shortcut"));
         }
         let screen = self.to_screen(client_point);
         let Some(choice) = Self::track(&menu, owner, screen) else { return };
@@ -860,13 +860,13 @@ impl App {
                 Ok((_, 0)) => {}
                 Ok((created, failed)) => {
                     log(&format!("Gate paste shortcut: {created} created, {failed} failed"));
-                    crate::dialog::notice(owner, crate::dialog::system_light(), "Some shortcuts weren't created",
-                        &format!("Created {created} shortcut(s). {failed} item(s) couldn't have a shortcut here, for example a shortcut file or an item that no longer exists."));
+                    crate::dialog::notice(owner, crate::dialog::system_light(), crate::lang::tr("Some shortcuts weren't created"),
+                        &crate::trf!("Created {} shortcut(s). {} item(s) couldn't have a shortcut here, for example a shortcut file or an item that no longer exists.", created, failed));
                 }
                 Err(e) => {
                     log(&format!("Gate paste shortcut failed: {e}"));
-                    crate::dialog::notice(owner, crate::dialog::system_light(), "Couldn't paste shortcuts",
-                        "The clipboard has no usable files, or this folder couldn't create shortcuts to them. Copy the files again and try Paste shortcut.");
+                    crate::dialog::notice(owner, crate::dialog::system_light(), crate::lang::tr("Couldn't paste shortcuts"),
+                        crate::lang::tr("The clipboard has no usable files, or this folder couldn't create shortcuts to them. Copy the files again and try Paste shortcut."));
                 }
             }
             self.schedule_item_reload();
@@ -1009,7 +1009,7 @@ impl App {
             (p.x, p.y)
         });
         match menu.invoke_verb(owner, "paste", point) {
-            Ok(()) => log(&format!("paste: into {}", target.map_or("the desktop".to_string(), |g| format!("group {g}")))),
+            Ok(()) => log(&format!("paste: into {}", target.map_or(crate::lang::tr("the desktop").to_string(), |g| format!("group {g}")))),
             Err(e) => log(&format!("paste failed: {e}")),
         }
         self.schedule_item_reload();

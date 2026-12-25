@@ -21,17 +21,17 @@ static ASKING: AtomicBool = AtomicBool::new(false);
 fn menu_line(count: usize) -> Option<(String, bool)> {
     match count {
         0 | 1 => None,
-        2..=LIMIT => Some((format!("Open all {count} items..."), true)),
-        _ => Some((format!("Open all (up to {LIMIT} items)"), false)),
+        2..=LIMIT => Some((crate::trf!("Open all {} items...", count), true)),
+        _ => Some((crate::trf!("Open all (up to {} items)", LIMIT), false)),
     }
 }
 
 fn question(title: &str, names: &[String]) -> DialogSpec {
-    let mut spec = DialogSpec::new(format!("Open all {} items?", names.len()), format!("Everything in {title} opens at once."), "Open all");
+    let mut spec = DialogSpec::new(crate::trf!("Open all {} items?", names.len()), crate::trf!("Everything in {} opens at once.", title), crate::lang::tr("Open all"));
     // one more name instead of "and 1 more"
     let shown = if names.len() <= LISTED + 1 { names.len() } else { LISTED };
     spec.rows = names[..shown].iter().map(|n| DialogRow::new(RowKind::Item, n.as_str())).collect();
-    if shown < names.len() { spec.rows.push(DialogRow::new(RowKind::Caption, format!("and {} more", names.len() - shown))); }
+    if shown < names.len() { spec.rows.push(DialogRow::new(RowKind::Caption, crate::trf!("and {} more", names.len() - shown))); }
     spec
 }
 
@@ -80,8 +80,8 @@ pub(super) fn dispatch(id: u64) {
 
 fn report(owner: HWND, failed: &[&str]) {
     let text = match failed {
-        [one] => format!("{one} could not be opened."),
-        [one, rest @ ..] => format!("{one} and {} more could not be opened.", rest.len()),
+        [one] => crate::trf!("{} could not be opened.", one),
+        [one, rest @ ..] => crate::trf!("{} and {} more could not be opened.", one, rest.len()),
         [] => return,
     };
     dialog::notice(owner, dialog::system_light(), "Corral", &text);

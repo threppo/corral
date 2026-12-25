@@ -57,8 +57,8 @@ fn stale(layout: &crate::model::Layout, count: i32, number: i32, label: &str) ->
 
 pub(super) fn name_error(e: NameError) -> &'static str {
     match e {
-        NameError::Taken => "Another Range already has that name.",
-        NameError::TooLong => "Use 32 characters or fewer.",
+        NameError::Taken => crate::lang::tr("Another Range already has that name."),
+        NameError::TooLong => crate::lang::tr("Use 32 characters or fewer."),
     }
 }
 
@@ -103,54 +103,54 @@ impl App {
     /// An edit from Settings > Ranges. `label` is what the user saw there: a Range that was renumbered or
     /// renamed meanwhile is refused.
     pub(super) fn apply_range_edit(&mut self, number: i32, label: &str, edit: RangeEdit) -> Result<(), String> {
-        if !self.settings.swipe_enabled || self.settings.disabled { return Err("Turn on Corral and Ranges first.".into()); }
-        if self.layout.desktop_locked { return Err("The desktop is locked. Unlock it to change your Ranges.".into()); }
-        if super::range_menu::naming() { return Err("Close the Range name window on the desktop first.".into()); }
+        if !self.settings.swipe_enabled || self.settings.disabled { return Err(crate::lang::tr("Turn on Corral and Ranges first.").into()); }
+        if self.layout.desktop_locked { return Err(crate::lang::tr("The desktop is locked. Unlock it to change your Ranges.").into()); }
+        if super::range_menu::naming() { return Err(crate::lang::tr("Close the Range name window on the desktop first.").into()); }
         self.page_finish_motion();
         if let RangeEdit::New(name) = edit {
             let count = self.pages_count();
-            if count >= crate::pages::MAX_RANGES { return Err("There are 8 Ranges already.".into()); }
+            if count >= crate::pages::MAX_RANGES { return Err(crate::lang::tr("There are 8 Ranges already.").into()); }
             let mut ranges = self.layout.ranges.clone();
             if range_names::set_name(&mut ranges, count, &name).map_err(|e| name_error(e).to_string())? {
-                self.commit_ranges("New Range", ranges);
+                self.commit_ranges(crate::lang::tr("New Range"), ranges);
             }
             return Ok(());
         }
         if stale(&self.layout, self.pages_count(), number, label) {
-            return Err("Your Ranges changed in the meantime. Please try again.".into());
+            return Err(crate::lang::tr("Your Ranges changed in the meantime. Please try again.").into());
         }
         if edit == RangeEdit::Delete {
-            if !matches!(self.drag, Drag::None) { return Err("Finish the drag on the desktop first.".into()); }
+            if !matches!(self.drag, Drag::None) { return Err(crate::lang::tr("Finish the drag on the desktop first.").into()); }
             return self.delete_range(number);
         }
         let mut ranges = self.layout.ranges.clone();
         let changed = match edit {
             RangeEdit::New(_) | RangeEdit::Delete => false, // done above
             RangeEdit::App { exe, on } => range_names::set_app(&mut ranges, number, &exe, on).map_err(|e| match e {
-                AppError::NoName => "Name this Range first.".to_string(),
-                AppError::Invalid => "That program cannot switch Ranges.".to_string(),
-                AppError::Full => format!("A Range can have {} apps.", range_names::MAX_APPS),
-                AppError::Taken(by) => format!("{} already switches to {by}.", range_names::app_label(&exe)),
+                AppError::NoName => crate::lang::tr("Name this Range first.").to_string(),
+                AppError::Invalid => crate::lang::tr("That program cannot switch Ranges.").to_string(),
+                AppError::Full => crate::trf!("A Range can have {} apps.", range_names::MAX_APPS),
+                AppError::Taken(by) => crate::trf!("{} already switches to {}.", range_names::app_label(&exe), by),
             })?,
             RangeEdit::Name(name) => range_names::set_name(&mut ranges, number, &name).map_err(|e| name_error(e).to_string())?,
             RangeEdit::Shortcut(shortcut) => {
                 let glance = Config::from_stored(self.settings.hotkeys_glance_enabled, self.settings.hotkeys_combo_glance_toggle, self.settings.hotkeys_combo_glance_hold);
                 let changed = range_names::set_shortcut(&mut ranges, number, shortcut, &glance).map_err(|e| match e {
-                    ShortcutError::NoName => "Name this Range first.".to_string(),
-                    ShortcutError::Invalid => "That shortcut cannot be used.".to_string(),
-                    ShortcutError::Taken(by) => format!("{by} already uses that shortcut."),
+                    ShortcutError::NoName => crate::lang::tr("Name this Range first.").to_string(),
+                    ShortcutError::Invalid => crate::lang::tr("That shortcut cannot be used.").to_string(),
+                    ShortcutError::Taken(by) => crate::trf!("{} already uses that shortcut.", by),
                 })?;
                 // a combination this Corral holds already was refused above
                 if let (true, Some(combo)) = (changed, shortcut.and_then(range_names::combo)) {
                     if !register(self.message_window, PROBE_ID, combo) {
-                        return Err(format!("Another program already uses {}.", range_names::shortcut_label(combo)));
+                        return Err(crate::trf!("Another program already uses {}.", range_names::shortcut_label(combo)));
                     }
                     unregister(self.message_window, PROBE_ID);
                 }
                 changed
             }
         };
-        if changed { self.commit_ranges("Edit Range", ranges); }
+        if changed { self.commit_ranges(crate::lang::tr("Edit Range"), ranges); }
         Ok(())
     }
 

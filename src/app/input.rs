@@ -127,9 +127,7 @@ impl App {
         self.title_hot = Some(id);
         self.title_hover.entry(id).or_insert(0.0);
         self.title_clock.get_or_insert_with(Instant::now);
-        unsafe {
-            SetTimer(self.message_window, TIMER_TITLE_HOVER, 15, None);
-        }
+        super::frames::start(self.message_window, TIMER_TITLE_HOVER);
     }
 
     /// The pointer over the title strip and over a title button (corral-painting-spec 4.3, 6):
@@ -161,7 +159,7 @@ impl App {
             if let Some((member, _)) = segment_hot { gw.segment_hover.entry(member).or_insert(0.0); }
             if segment_changed {
                 self.title_clock.get_or_insert_with(Instant::now);
-                unsafe { SetTimer(self.message_window, TIMER_TITLE_HOVER, 15, None); }
+                super::frames::start(self.message_window, TIMER_TITLE_HOVER);
             }
             self.render_group(index);
         }
@@ -222,9 +220,7 @@ impl App {
         }
         if self.title_hot.is_none() && self.title_hover.is_empty() && self.groups.iter().all(|g| g.segment_hover.is_empty()) {
             self.title_clock = None;
-            unsafe {
-                let _ = KillTimer(self.message_window, TIMER_TITLE_HOVER);
-            }
+            super::frames::stop(self.message_window, TIMER_TITLE_HOVER);
         }
     }
 
@@ -798,12 +794,20 @@ impl App {
     }
 
     /// Ctrl+A: every visible item (loose icons and the members of unrolled groups).
-    fn select_all(&mut self) {
+    /// Ctrl+A: what the Corral, Gate or desktop with the keyboard shows. Again, outside a Gate: every icon of the
+    /// desktop. A Gate's files are never taken along from elsewhere: Delete would empty folders nobody looked at.
+    fn select_all(&mut self, home: Option<u64>) {
         let before = self.selected_keys();
         let covered = self.covered_loose_set();
-        let actionable: Vec<bool> = self.items.iter().map(|i| self.item_actionable_in(i.gate, &i.shell.parsing_name, &covered)).collect();
-        for (item, actionable) in self.items.iter_mut().zip(actionable) {
-            item.selected = actionable;
+        let gate = self.gate_of_group(home);
+        let shown: std::collections::HashSet<String> = self.container_order(home).iter().map(|n| n.to_lowercase()).collect();
+        let state: Vec<(bool, bool)> = self.items.iter().map(|i| {
+            let actionable = i.gate == gate && self.item_actionable_in(i.gate, &i.shell.parsing_name, &covered);
+            (actionable, actionable && shown.contains(&i.shell.parsing_name.to_lowercase()))
+        }).collect();
+        let picks = selection::select_all(&state, &self.items.iter().map(|i| i.selected).collect::<Vec<_>>(), gate.is_some());
+        for (item, pick) in self.items.iter_mut().zip(picks) {
+            item.selected = pick;
         }
         self.repaint_selection(&before, false, None);
     }
@@ -1013,7 +1017,7 @@ impl App {
                     self.repaint_selection(&before, false, None);
                 }
             }
-            k if k == b'A' as u16 && ctrl => self.select_all(),
+            k if k == b'A' as u16 && ctrl => self.select_all(target),
             _ => return None,
         }
         Some(LRESULT(0))
@@ -1237,7 +1241,7 @@ impl App {
             } else {
                 let changed = self.layout.groups.iter().find(|g| g.id == id).is_some_and(|g| g.title != text);
                 if changed {
-                    self.push_undo_before("Rename Corral");
+                    self.push_undo_before(crate::lang::tr("Rename Corral"));
                 }
                 if let Some(group) = self.layout.group_mut(id) {
                     group.title = text;
@@ -1373,7 +1377,7 @@ impl App {
         let hwnd = gw.hwnd;
         self.clear_tab_hover();
         self.tab_tip = Some(member);
-        size_tip::show(hwnd, title);
+        size_tip::show(hwnd, &title.replace(crate::group_paint::COUNT_MARK, "  "));
     }
 
     pub(super) fn hide_tab_tip(&mut self) {
@@ -2226,9 +2230,9 @@ impl App {
                         let screen = self.to_screen((point.0 + rect.left, point.1 + rect.top));
                         let picked = unsafe {
                             let Ok(menu) = CreatePopupMenu() else { return Some(LRESULT(0)) };
-                            let _ = AppendMenuW(menu, MF_STRING, 1, w!("Edit note…"));
-                            let _ = AppendMenuW(menu, MF_STRING, 2, w!("Add checklist item"));
-                            let _ = AppendMenuW(menu, MF_STRING, 3, w!("Copy note text"));
+                            let _ = AppendMenuW(menu, MF_STRING, 1, &crate::lang::w("Edit note…"));
+                            let _ = AppendMenuW(menu, MF_STRING, 2, &crate::lang::w("Add checklist item"));
+                            let _ = AppendMenuW(menu, MF_STRING, 3, &crate::lang::w("Copy note text"));
                             let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.0, screen.1, 0, self.groups[index].hwnd, None);
                             let _ = DestroyMenu(menu);
                             cmd.0
@@ -3100,11 +3104,11 @@ impl App {
 pub(super) struct WinTimers(pub(super) HWND);
 
 impl motion::TimerApi for WinTimers {
-    fn set(&mut self, id: usize, interval_ms: u32) {
-        unsafe { SetTimer(self.0, id, interval_ms, None); }
+    fn set(&mut self, id: usize) {
+        super::frames::start(self.0, id);
     }
     fn kill(&mut self, id: usize) {
-        unsafe { let _ = KillTimer(self.0, id); }
+        super::frames::stop(self.0, id);
     }
 }
 

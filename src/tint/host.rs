@@ -1,6 +1,6 @@
 //! Recognising a live-wallpaper host (wallpaper-blur-spec 3.3): a visible window under the shell's
-//! wallpaper windows that another process owns. Corral does not capture it; the Blur rows only get a
-//! caption saying that blur uses the still picture Windows reports.
+//! wallpaper windows that another process owns. [`super::live`] reads its picture; where that is not possible
+//! the Blur rows get a caption saying that blur uses the still picture Windows reports.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -11,7 +11,8 @@ pub fn is_host(window_pid: u32, shell_pid: u32, own_pid: u32, visible: bool) -> 
     visible && window_pid != 0 && window_pid != shell_pid && window_pid != own_pid
 }
 
-fn probe() -> bool {
+/// The window of a live-wallpaper host, if there is one.
+pub(super) fn probe() -> Option<isize> {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -22,14 +23,14 @@ fn probe() -> bool {
     struct Scan {
         shell: u32,
         own: u32,
-        found: bool,
+        found: Option<isize>,
     }
     unsafe extern "system" fn child(hwnd: HWND, data: LPARAM) -> BOOL {
         let scan = unsafe { &mut *(data.0 as *mut Scan) };
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         if is_host(pid, scan.shell, scan.own, unsafe { IsWindowVisible(hwnd) }.as_bool()) {
-            scan.found = true;
+            scan.found = Some(hwnd.0 as isize);
             return BOOL(0);
         }
         BOOL(1)
@@ -41,20 +42,20 @@ fn probe() -> bool {
             unsafe {
                 let _ = EnumChildWindows(hwnd, Some(child), data);
             }
-            if unsafe { &*(data.0 as *const Scan) }.found {
+            if unsafe { &*(data.0 as *const Scan) }.found.is_some() {
                 return BOOL(0);
             }
         }
         BOOL(1)
     }
     unsafe {
-        let Ok(progman) = FindWindowW(w!("Progman"), windows::core::PCWSTR::null()) else { return false };
+        let Ok(progman) = FindWindowW(w!("Progman"), windows::core::PCWSTR::null()) else { return None };
         let mut shell = 0u32;
         GetWindowThreadProcessId(progman, Some(&mut shell));
-        let mut scan = Scan { shell, own: GetCurrentProcessId(), found: false };
+        let mut scan = Scan { shell, own: GetCurrentProcessId(), found: None };
         let data = LPARAM(&mut scan as *mut Scan as isize);
         let _ = EnumChildWindows(progman, Some(child), data);
-        if !scan.found {
+        if scan.found.is_none() {
             let _ = EnumWindows(Some(top), data);
         }
         scan.found
@@ -63,11 +64,16 @@ fn probe() -> bool {
 
 /// Whether a live-wallpaper host is present; the answer is cached for a few seconds.
 pub fn live_wallpaper_host() -> bool {
+    window().is_some()
+}
+
+/// The window of the live-wallpaper host, from the same cache.
+pub fn window() -> Option<isize> {
     // Unit tests never look at the real desktop.
     if cfg!(test) {
-        return false;
+        return None;
     }
-    static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    static CACHE: Mutex<Option<(Instant, Option<isize>)>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((at, value)) = *cache {
         if at.elapsed() < Duration::from_secs(5) {

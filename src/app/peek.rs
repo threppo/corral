@@ -667,7 +667,7 @@ impl App {
 
     fn peek_refusal(&self) -> Option<String> {
         if self.settings.disabled {
-            return Some("Corral is off".into());
+            return Some(crate::lang::tr("Corral is off").into());
         }
         entry_refusal(
             self.detached(),

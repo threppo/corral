@@ -25,17 +25,17 @@ pub struct RestoreOutcome {
 pub fn name_spec(rename: bool, initial: &str) -> DialogSpec {
     let mut spec = DialogSpec::new(
         if rename {
-            "Rename backup"
+            crate::lang::tr("Rename backup")
         } else {
-            "Name this backup"
+            crate::lang::tr("Name this backup")
         },
         "",
-        "Save",
+        crate::lang::tr("Save"),
     );
     spec.field = Some(Field {
         label: String::new(),
         value: initial.into(),
-        hint: "Up to 255 characters.".into(),
+        hint: crate::lang::tr("Up to 255 characters.").into(),
         required: true,
         max_chars: 255,
     });
@@ -43,31 +43,29 @@ pub fn name_spec(rename: bool, initial: &str) -> DialogSpec {
 }
 pub fn restore_spec(title: &str, taken: &str) -> DialogSpec {
     let mut spec = DialogSpec::new(
-        format!("Restore \"{title}\"?"),
-        format!(
-            "Your Corrals go back to how they were {taken}. Files on the desktop are not moved or deleted."
-        ),
-        "Restore",
+        crate::trf!("Restore \"{}\"?", title),
+        crate::trf!("Your Corrals go back to how they were {}. Files on the desktop are not moved or deleted.", taken),
+        crate::lang::tr("Restore"),
     );
     spec.checks = vec![
         Checkbox {
-            label: RESTORE_FIRST.into(),
+            label: crate::lang::tr(RESTORE_FIRST).into(),
             checked: true,
         },
         Checkbox {
-            label: RESTORE_NEVER.into(),
+            label: crate::lang::tr(RESTORE_NEVER).into(),
             checked: false,
         },
     ];
     spec
 }
 pub fn delete_spec(title: &str) -> DialogSpec {
-    let mut spec = DialogSpec::new(format!("Delete \"{title}\"?"), DELETE_TEXT, "Delete");
+    let mut spec = DialogSpec::new(crate::trf!("Delete \"{}\"?", title), crate::lang::tr(DELETE_TEXT), crate::lang::tr("Delete"));
     spec.primary.danger = true;
     spec
 }
 pub fn update_spec(title: &str) -> DialogSpec {
-    DialogSpec::new(format!("Update \"{title}\"?"), RECAPTURE_TEXT, "Update")
+    DialogSpec::new(crate::trf!("Update \"{}\"?", title), crate::lang::tr(RECAPTURE_TEXT), crate::lang::tr("Update"))
 }
 
 /// Cancelling never persists either checkbox. On acceptance the booleans are independent.

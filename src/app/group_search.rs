@@ -247,8 +247,7 @@ pub(super) fn draw_bar(
     } else {
         Rgba::new(255, 255, 255, 48)
     };
-    ctx.fill_rounded_rect(pill_r, radius, bg)?;
-    ctx.stroke_rounded_rect(pill_r, radius, if focused { 1.4 * scale } else { 1.0 }, border)?;
+    ctx.framed_rounded_rect(pill_r, radius, scale, bg, border)?;
 
     // Left glyph: magnifying glass for search, funnel for filter-only bar.
     let icon_color = if focused || (!search_open && filter_summary.is_some()) {
@@ -320,9 +319,9 @@ pub(super) fn draw_bar(
         let (display, color) = if search_open {
             if query.is_empty() {
                 let placeholder = match filter_summary {
-                    Some(f) => format!("Search ({f})…"),
-                    None if is_gate => "Search in this Gate…".to_string(),
-                    None => "Search in this Corral…".to_string(),
+                    Some(f) => crate::trf!("Search ({})…", f),
+                    None if is_gate => crate::lang::tr("Search in this Gate…").to_string(),
+                    None => crate::lang::tr("Search in this Corral…").to_string(),
                 };
                 (placeholder, Rgba::new(155, 162, 174, 210))
             } else {
@@ -330,7 +329,7 @@ pub(super) fn draw_bar(
             }
         } else {
             let summary = filter_summary.unwrap_or("");
-            (format!("Filter: {summary}"), Rgba::new(238, 224, 198, 240))
+            (crate::trf!("Filter: {}", summary), Rgba::new(238, 224, 198, 240))
         };
         let text_style = TextStyle {
             family: style::FONT,

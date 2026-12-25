@@ -253,7 +253,7 @@ pub fn draw(
     let l = layout(extra);
     let px = |r| snap_rect(r, dpi);
     ctx.clear(t.surface);
-    ctx.stroke_rounded_rect(px(RectF::new(0.5, 0.5, 319.5, 251.5 + extra)), 8. * s, s, t.border)?;
+    ctx.stroke_rounded_rect(px(RectF::new(0., 0., 320., 252. + extra)), 8. * s, s, t.border)?;
     if let Some(caption) = caption {
         ctx.draw_text(
             caption,
@@ -263,14 +263,13 @@ pub fn draw(
     }
     ctx.fill_rounded_rect(px(l.preview), 12. * s, color(model.color))?;
     ctx.draw_text(
-        "Custom color",
+        crate::lang::tr("Custom color"),
         px(RectF::new(49., 13., 263., 45.)),
         &Type::BodyStrong.style(dpi, t.text),
     )?;
     for (id, r, glyph) in [(0, l.close, "\u{E8BB}"), (5, l.eye, "\u{EF3C}")] {
         if id == 5 {
-            ctx.fill_rounded_rect(px(r), 4. * s, t.control)?;
-            ctx.stroke_rounded_rect(px(r), 4. * s, s, t.border)?;
+            ctx.framed_rounded_rect(px(r), 4. * s, s, t.control, t.border)?;
         }
         controls::draw_control(
             ctx,
@@ -292,7 +291,7 @@ pub fn draw(
         style.align = crate::render::Align::Center;
         ctx.draw_text(glyph, px(r), &style)?;
     }
-    for (index, label) in ["Hue", "Saturation", "Brightness"].iter().enumerate() {
+    for (index, label) in [crate::lang::tr("Hue"), crate::lang::tr("Saturation"), crate::lang::tr("Brightness")].iter().enumerate() {
         let r = l.tracks[index];
         ctx.draw_text(
             label,
@@ -302,14 +301,13 @@ pub fn draw(
         ctx.fill_horizontal_gradient(px(r), &stops(model, index), 6. * s)?;
         let x = r.left + (r.right - r.left) * component(model, index) / 255.;
         let y = (r.top + r.bottom) / 2.;
-        // Strokes are centred by D2D: inset the white centreline by 1.5 so its
-        // outer diameter stays 16 DIPs and leaves the 1-DIP dark halo visible.
-        let halo = px(RectF::new(x - 8.5, y - 8.5, x + 8.5, y + 8.5));
-        let disk = px(RectF::new(x - 8., y - 8., x + 8., y + 8.));
-        let ring = px(RectF::new(x - 6.5, y - 6.5, x + 6.5, y + 6.5));
-        ctx.stroke_rounded_rect(halo, 8.5 * s, s, Rgba::new(27, 29, 34, 255))?;
-        ctx.fill_rounded_rect(disk, 8. * s, color(model.color))?;
-        ctx.stroke_rounded_rect(ring, 6.5 * s, 3. * s, Rgba::new(255, 255, 255, 255))?;
+        // Discs inside each other, dark, white, then the colour: every edge is antialiased once.
+        for (radius, fill) in [(9., Rgba::new(27, 29, 34, 255)), (8., Rgba::new(255, 255, 255, 255)), (5., color(model.color))] {
+            let middle = snap_rect(RectF::new(x - 9., y - 9., x + 9., y + 9.), dpi);
+            let gap = ((9. - radius) * s).round();
+            let disc = RectF::new(middle.left + gap, middle.top + gap, middle.right - gap, middle.bottom - gap);
+            ctx.fill_rounded_rect(disc, (disc.right - disc.left) / 2., fill)?;
+        }
         if focus == Some(index + 1) {
             ctx.stroke_rounded_rect(
                 px(RectF::new(
@@ -325,17 +323,11 @@ pub fn draw(
         }
     }
     ctx.draw_text(
-        "Hex",
+        crate::lang::tr("Hex"),
         px(RectF::new(17., 203. + extra, 41., 235. + extra)),
         &Type::Caption.style(dpi, t.secondary),
     )?;
-    ctx.fill_rounded_rect(px(l.hex), 4. * s, t.control)?;
-    ctx.stroke_rounded_rect(
-        px(l.hex),
-        4. * s,
-        s,
-        if hex_error { t.danger } else { t.border },
-    )?;
+    ctx.framed_rounded_rect(px(l.hex), 4. * s, s, t.control, if hex_error { t.danger } else { t.border })?;
     if focus == Some(4) {
         ctx.fill_rect(
             px(RectF::new(
@@ -360,12 +352,11 @@ pub fn draw(
         )?;
     }
     if let Some((label, bounds)) = match hover {
-        Some(0) => Some(("Close", RectF::new(249., 49., 303., 73.))),
-        Some(5) => Some(("Pick color from screen", RectF::new(153., 173. + extra, 303., 197. + extra))),
+        Some(0) => Some((crate::lang::tr("Close"), RectF::new(249., 49., 303., 73.))),
+        Some(5) => Some((crate::lang::tr("Pick color from screen"), RectF::new(153., 173. + extra, 303., 197. + extra))),
         _ => None,
     } {
-        ctx.fill_rounded_rect(px(bounds), 4. * s, t.surface_raised)?;
-        ctx.stroke_rounded_rect(px(bounds), 4. * s, s, t.border)?;
+        ctx.framed_rounded_rect(px(bounds), 4. * s, s, t.surface_raised, t.border)?;
         ctx.draw_text(
             label,
             px(RectF::new(
@@ -899,7 +890,7 @@ pub fn show(
         let hwnd = match CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class,
-            w!("Custom color"),
+            &crate::lang::w("Custom color"),
             WS_POPUP | WS_CLIPCHILDREN,
             r.left,
             r.top,

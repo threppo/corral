@@ -380,8 +380,8 @@ impl App {
             && (self.profiles_enabled() || matches!(request.action,Action::EditRange{..}))
             && self.settings.desk_setup_result.as_ref().is_none_or(|r|r.nonce!=request.nonce);
         let mut changed=false;
-        let mut refused="This request could not be applied. The active setup cannot be forgotten; try again after monitor changes settle.".to_string();
-        if matches!(request.action,Action::EditRange{..}) {refused="Corral could not change this Range right now. Please try again.".into();}
+        let mut refused=crate::lang::tr("This request could not be applied. The active setup cannot be forgotten; try again after monitor changes settle.").to_string();
+        if matches!(request.action,Action::EditRange{..}) {refused=crate::lang::tr("Corral could not change this Range right now. Please try again.").into();}
         let ok=if !valid {false}else{match request.action {
             Action::Forget{id}=>{changed=self.layout.desk_setups.forget(&id);changed},
             Action::EditRange{number,label,edit}=>match self.apply_range_edit(number,&label,edit) {

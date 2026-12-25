@@ -202,6 +202,9 @@ settings_storage_schema! {
     /// `Outline` (default off): a 1 px border around every Corral area.
     #[serde(rename = "Outline")]
     pub outline: bool,
+    /// Corral extra: a soft shadow around every Corral.
+    #[serde(rename = "CorralShadow")]
+    pub shadow: bool,
     /// `BackgroundBlurRadius` (default 60, no UI): the radius for the blurred
     /// wallpaper copy.
     #[serde(rename = "BackgroundBlurRadius")]
@@ -247,6 +250,9 @@ settings_storage_schema! {
     #[serde(rename = "HotkeysComboDesktopHold")]
     pub hotkeys_combo_desktop_hold: u32,
     /// Names, icons and notes are masked (privacy-mode-spec). Kept over a restart, so a crash shows nothing.
+    /// The language of the app: 0 as Windows, 1 English, 2 Polish (see `lang`).
+    #[serde(rename = "CorralLanguage")]
+    pub language: u32,
     #[serde(rename = "CorralPrivacyMode")]
     pub privacy_mode: bool,
     /// Same form as the Glance shortcuts; 0 = none.
@@ -474,6 +480,7 @@ impl Default for Settings {
             square_edges: false,
             background_blur_enabled: false,
             outline: false,
+            shadow: true,
             background_blur_radius: 60.0,
             icon_animation_disabled: 1,
             scrollbar_mode: 1,
@@ -488,6 +495,7 @@ impl Default for Settings {
             peek_keep_open: false,
             hotkeys_combo_glance_toggle: 65568, // Win + Space
             hotkeys_combo_glance_hold: 327712,  // Win + Control + Space
+            language: 0,
             privacy_mode: false,
             hotkeys_combo_privacy: crate::privacy::DEFAULT_SHORTCUT,
             hotkeys_desktop_enabled: false,
@@ -612,6 +620,7 @@ pub enum Field {
     AutoShowOnDrag,
     AutoShowOnBoot,
     PrivacyMode,
+    Language,
     PrivacyShortcut,
     RollupEnabled,
     RollupDoubleClick,
@@ -737,6 +746,7 @@ impl Settings {
             AutoShowOnDrag => b(self.quick_hide_auto_show_when_active == 0 || self.quick_hide_auto_show_when_active == 2),
             AutoShowOnBoot => b(self.quick_hide_auto_show_on_boot),
             PrivacyMode => b(self.privacy_mode),
+            Language => self.language as i64,
             PrivacyShortcut => self.hotkeys_combo_privacy as i64,
             RollupEnabled => b(self.rollup_enabled),
             RollupDoubleClick => b(self.rollup_double_click_to_toggle),
@@ -785,6 +795,7 @@ impl Settings {
         match f {
             EnableCorral => self.disabled = !on,
             StartWithWindows => {} // the click goes to `autostart::set`
+            Language => self.language = v.clamp(0, 2) as u32,
             CreateCorralMode => self.create_corral_with_mouse_mode = v.clamp(0, 2) as u32,
             BlendIcons => self.desktop_blend_icons = on,
             BlendBackgrounds => self.desktop_blend_corral_backgrounds = on,
@@ -1061,15 +1072,24 @@ fn backup_path(path: &Path) -> PathBuf {
 
 pub(crate) fn load_file(path: &Path) -> Option<Settings> {
     let text = fs::read_to_string(path).ok()?;
-    round_up_store::decode(text.trim_start_matches('\u{feff}')).ok()
+    let mut s = round_up_store::decode(text.trim_start_matches('\u{feff}')).ok()?;
+    crate::look_presets::LookPreset::renew(&mut s);
+    Some(s)
 }
 
-/// Load `path`; if missing or corrupt fall back to `path.bak`, then to defaults.
+/// What a new Corral starts with: the defaults in the look of the first preset.
+pub fn fresh() -> Settings {
+    let mut s = Settings::default();
+    crate::look_presets::LookPreset::AdaptiveGlass.apply(&mut s);
+    s
+}
+
+/// Load `path`; if missing or corrupt fall back to `path.bak`, then to what a new Corral starts with.
 ///
 /// Side effect: the Camouflage wallpaper source follows the blur setting (`tint::set_blur`), so
 /// every load (app start, settings-file change, preview) keeps it current.
 pub fn load_with_backup(path: &Path) -> Settings {
-    let s = load_file(path).or_else(|| load_file(&backup_path(path))).unwrap_or_default();
+    let s = load_file(path).or_else(|| load_file(&backup_path(path))).unwrap_or_else(fresh);
     crate::tint::set_blur(s.background_blur_enabled, s.background_blur_radius);
     s
 }
@@ -1300,7 +1320,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_file_falls_back_to_bak_then_defaults() {
+    fn corrupt_file_falls_back_to_bak_then_a_fresh_start() {
         let dir = temp_dir("bak");
         let path = dir.join("settings.json");
         let mut s = Settings::default();
@@ -1312,8 +1332,9 @@ mod tests {
         fs::write(&path, "{ corrupt").unwrap();
         assert_eq!(load_with_backup(&path), s);
         fs::write(backup_path(&path), "also corrupt").unwrap();
-        assert_eq!(load_with_backup(&path), Settings::default());
-        assert_eq!(load_with_backup(&dir.join("missing.json")), Settings::default());
+        assert_eq!(load_with_backup(&path), fresh());
+        assert_eq!(load_with_backup(&dir.join("missing.json")), fresh());
+        assert!(crate::look_presets::LookPreset::AdaptiveGlass.is_current(&fresh()));
         fs::remove_dir_all(dir).unwrap();
     }
 

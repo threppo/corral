@@ -89,7 +89,7 @@ pub struct Blend<'a> {
     pub layers: &'a [Layer<'a>],
     pub from: Option<(&'a [Layer<'a>], f32)>,
     /// How the surface finish bends and colours the picture.
-    pub lens: Option<&'a crate::finish::Lens<'a>>,
+    pub lens: Option<&'a crate::finish::Lens>,
 }
 
 impl<'a> Blend<'a> {
@@ -163,9 +163,9 @@ fn composite_band(pixels: &mut [u8], mask: &[u8], w: usize, first: usize, h: usi
                 last = monitor_index_for(&rects, sx, sy).unwrap_or(0);
             }
             let layer = &blend.layers[last];
-            let bend = blend.lens.and_then(|lens| lens.bend_at(x as i32, (first + y) as i32).map(|b| (b, lens.spread())));
-            let colour = if let Some(((bx, by), spread)) = bend {
-                [0, 1, 2].map(|c| blend.colour(last, sx as f32 + 0.5 + bx * spread[c], sy as f32 + 0.5 + by * spread[c])[c])
+            let bend = blend.lens.and_then(|lens| lens.bend_at(x as i32, (first + y) as i32));
+            let colour = if let Some((bx, by)) = bend {
+                blend.colour(last, sx as f32 + 0.5 + bx, sy as f32 + 0.5 + by)
             } else if fast && layer.valid() {
                 let cols = columns[last].get_or_insert_with(|| {
                     (0..w).map(|c| layer.map((origin.0 + c as i32) as f32 + 0.5, layer.rect[0], layer.w)).collect()
@@ -340,8 +340,8 @@ mod tests {
         let (w, h) = (640usize, 480usize);
         let px: Vec<u8> = (0..64 * 64u32).flat_map(|i| [(i * 7) as u8, (i * 13) as u8, (i / 5) as u8, 255]).collect();
         let layers = [Layer { rect: [0, 0, 512, 512], k: 8, w: 64, h: 64, px: &px, solid: None }];
-        let shapes = [crate::finish::Shape { rect: crate::geometry::Rect::new(0, 0, w as i32, h as i32), radii: [12.0; 4], shown: 1.0, title: false }];
-        let lens = crate::finish::Finish::Glass.lens(&shapes, 96, [255; 3]);
+        let shape = crate::finish::Shape { rect: crate::geometry::Rect::new(0, 0, w as i32, h as i32), radii: [12.0; 4], folded: false, title_below: false };
+        let lens = crate::finish::Finish::Glass.lens(shape, 96, [255; 3]);
         let mask = vec![255u8; w * h * 4];
         for lens in [None, lens.as_ref()] {
             let blend = Blend { lens, ..Blend::new(&layers) };

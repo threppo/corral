@@ -68,17 +68,17 @@ pub fn description(number: i32) -> String {
 }
 
 fn describe(list: &List, number: i32) -> String {
-    let Some(range) = list.ranges.iter().find(|r| r.number == number) else { return "No name yet".into() };
+    let Some(range) = list.ranges.iter().find(|r| r.number == number) else { return crate::lang::tr("No name yet").into() };
     let shortcut = match range.shortcut.and_then(range_names::combo).map(range_names::shortcut_label) {
-        Some(s) if list.blocked & 1u32.checked_shl(number as u32).unwrap_or(0) != 0 => format!("{s} is used by another program"),
+        Some(s) if list.blocked & 1u32.checked_shl(number as u32).unwrap_or(0) != 0 => crate::trf!("{} is used by another program", s),
         Some(s) => s,
-        None => "No shortcut".into(),
+        None => crate::lang::tr("No shortcut").into(),
     };
     let apps = match range.apps.as_slice() {
         [] => String::new(),
-        [one] => format!(" · shows with {}", range_names::app_label(one)),
-        [one, two] => format!(" · shows with {} and {}", range_names::app_label(one), range_names::app_label(two)),
-        [one, rest @ ..] => format!(" · shows with {} and {} more", range_names::app_label(one), rest.len()),
+        [one] => crate::trf!(" · shows with {}", range_names::app_label(one)),
+        [one, two] => crate::trf!(" · shows with {} and {}", range_names::app_label(one), range_names::app_label(two)),
+        [one, rest @ ..] => crate::trf!(" · shows with {} and {} more", range_names::app_label(one), rest.len()),
     };
     format!("{} · {shortcut}{apps}", range.name)
 }
@@ -88,16 +88,19 @@ pub fn delete_question(list: &List, number: i32) -> DialogSpec {
     const LISTED: usize = 8;
     let to = range_names::label(&list.ranges, if number > 0 { number - 1 } else { 1 });
     let titles: Vec<&str> = list.corrals.iter().filter(|(n, _)| *n == number).map(|(_, t)| t.as_str()).collect();
-    let what = match titles.as_slice() { [] => "Icons on it", _ => "These and any icons on it" };
     let mut spec = DialogSpec::new(
-        format!("Delete {}?", range_names::label(&list.ranges, number)),
-        format!("{what} move to {to}. No files are deleted. Ctrl+Z on the desktop brings it back."),
-        "Delete",
+        crate::trf!("Delete {}?", range_names::label(&list.ranges, number)),
+        if titles.is_empty() {
+            crate::trf!("Icons on it move to {}. No files are deleted. Ctrl+Z on the desktop brings it back.", to)
+        } else {
+            crate::trf!("These and any icons on it move to {}. No files are deleted. Ctrl+Z on the desktop brings it back.", to)
+        },
+        crate::lang::tr("Delete"),
     );
     spec.primary.danger = true;
     let shown = if titles.len() <= LISTED + 1 { titles.len() } else { LISTED };
     spec.rows = titles[..shown].iter().map(|t| DialogRow::new(RowKind::Item, *t)).collect();
-    if shown < titles.len() { spec.rows.push(DialogRow::new(RowKind::Caption, format!("and {} more", titles.len() - shown))); }
+    if shown < titles.len() { spec.rows.push(DialogRow::new(RowKind::Caption, crate::trf!("and {} more", titles.len() - shown))); }
     spec
 }
 
@@ -116,7 +119,7 @@ pub fn app_choices(ranges: &[NamedRange], number: i32, open: &[crate::app_proces
     };
     let named = |exe: &str| open.iter().find(|a| a.exe.eq_ignore_ascii_case(exe)).filter(|_| !exe.ends_with('\\'));
     let mut out: Vec<AppChoice> = mine.iter()
-        .map(|exe| (format!("Remove {}", named(exe).map_or_else(|| range_names::app_label(exe).to_string(), text)), exe.clone(), true, true)).collect();
+        .map(|exe| (crate::trf!("Remove {}", named(exe).map_or_else(|| range_names::app_label(exe).to_string(), text)), exe.clone(), true, true)).collect();
     for app in open {
         let range = range_names::range_of_program(ranges, &app.path).map(|(n, _)| n);
         if range == Some(number) { continue; }
@@ -134,7 +137,7 @@ pub type Choice = (String, u32, bool, bool);
 /// that is not on the list stays visible.
 pub fn choices(ranges: &[NamedRange], number: i32) -> Vec<Choice> {
     let current = ranges.iter().find(|r| r.number == number).and_then(|r| r.shortcut);
-    let mut out = vec![("No shortcut".to_string(), 0, current.is_none(), true)];
+    let mut out = vec![(crate::lang::tr("No shortcut").to_string(), 0, current.is_none(), true)];
     let extra = current.filter(|c| !range_names::SHORTCUTS.contains(c));
     for value in extra.into_iter().chain(range_names::SHORTCUTS) {
         let Some(label) = range_names::combo(value).map(range_names::shortcut_label) else { continue };

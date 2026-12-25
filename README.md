@@ -2,8 +2,10 @@
 
 **A desktop icon organizer for Windows, built as a personal project with AI coding agents.**
 
+**[Po polsku](README.pl.md)**: Corral speaks English and Polish.
+
 **Status: alpha.** Corral runs daily on one Windows 11 PC, but expect rough edges, most of all in the
-newest features; see [Known issues](#known-issues). Download: [v0.7.0-alpha](https://github.com/threppo/corral/releases/tag/v0.7.0-alpha).
+newest features; see [Known issues](#known-issues). Download: [v0.8.0-alpha](https://github.com/threppo/corral/releases/tag/v0.8.0-alpha).
 
 ![Demo: a messy desktop sorted in one click, drawing a Corral and dragging icons in, Round-up filing a new photo, browsing a Folder Gate, folding, Clear view](assets/screenshots/corral-demo.gif)
 
@@ -22,9 +24,13 @@ Sample files on a plain gradient, the same 41 items in all three.
 
 ## Make it yours
 
+![The six Look presets side by side: Adaptive Glass, Frosted Dark, Aurora, Quiet Fade, Clear Minimal and High Legibility](assets/screenshots/looks.png)
+
+Six looks, one click each.
+
 ![Demo: Settings beside live Corrals. Changing color, see-through, blur, outline and titlebars, one Corral's own look and Camouflage, then sorting, Details view, resizing, tabs, folding and Clear view](assets/screenshots/corral-settings-demo.gif)
 
-83-second tour of the settings and what a Corral can do, with every change showing live ([MP4](assets/screenshots/corral-settings-demo.mp4), [how it was recorded](docs/showcase/demo-script.md#the-settings-demo)).
+83-second tour of the settings and what a Corral can do, with every change showing live. Recorded before the new looks of v0.8 ([MP4](assets/screenshots/corral-settings-demo.mp4), [how it was recorded](docs/showcase/demo-script.md#the-settings-demo)).
 
 ## What's in it
 
@@ -61,7 +67,7 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
 - **Look presets**: change the whole look in one click, from pictures of each one on your own wallpaper. Adaptive Glass bends your wallpaper at its
   polished edges, Frosted Dark is smoky and lit from above, Aurora glows in your wallpaper's colors,
   Quiet Fade melts into the desktop, Clear Minimal is just a fine outline and High Legibility is
-  solid. The **Surface** setting picks the material on its own.
+  solid. The **Surface** setting picks the material on its own. With Wallpaper Engine, the glass follows the moving picture.
 - **Title icons and item counts**: give a Corral a small symbol next to its name, and show how many
   items or tasks each one holds.
 - **Camouflage**: icons blend into the wallpaper, for a quieter desktop. **Adaptive glass** tints them
@@ -82,6 +88,9 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
   and you are back. Right-click the game's icon to choose its Range; Steam and Epic shortcuts work too.
 - **Open all**: open everything in a Corral at once, for example the apps and files you start work with.
 - **Glance**: bring all corrals above your windows with a hotkey.
+- **English and Polish**: Corral follows the language of Windows, or the one you pick in Settings.
+- **Back after a crash**: Corral starts itself again. If it keeps crashing, it stops, gives the icons back to Windows
+  and says so.
 
 Sorting, arranging items in corrals and Round-up never move, rename or delete your files; corrals only
 reference items on your desktop. Dropping files onto a Folder Gate is an ordinary Windows move
@@ -93,8 +102,8 @@ into that folder.
 
 | | |
 | --- | --- |
-| ![The Corral menu with its Look submenu open](assets/screenshots/menu.png) | ![The Work corral folded to its title bar](assets/screenshots/fold.png) |
-| The Corral menu | A folded Corral |
+| ![The menu of a Folder Gate](assets/screenshots/menu.png) | ![The Documents Corral folded to its title bar](assets/screenshots/fold.png) |
+| The menu of a Corral or Gate | A folded Corral |
 | ![Settings: Welcome page](assets/screenshots/settings-welcome.png) | ![Settings: Round-up rules](assets/screenshots/settings-round-up.png) |
 | Settings: Welcome | Settings: Round-up rules for new icons |
 
@@ -163,7 +172,7 @@ environment variable, and otherwise uses `cargo` from your `PATH`.
 
 ## Running
 
-Download `corral.exe` from the [v0.7.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.7.0-alpha)
+Download `corral.exe` from the [v0.8.0-alpha release](https://github.com/threppo/corral/releases/tag/v0.8.0-alpha)
 and run it. There is no setup program.
 
 1. It opens in a preview window showing your own desktop items, and your real desktop stays as it
@@ -175,12 +184,10 @@ and run it. There is no setup program.
 
 From a command line, `corral.exe --desktop` goes straight to the real desktop.
 
-The next two are in the source and come with the version after v0.7.0:
-
 **Without questions:** `corral.exe --install` installs, and `corral.exe --uninstall --quiet` removes it again and keeps
 your Corrals and settings.
 
-**Portable:** put an empty folder named `corral-data` beside `corral.exe`. Settings, layout, backups and logs then stay
+**Portable:** unpack `corral-portable.zip` from the same page, or put an empty folder named `corral-data` beside `corral.exe`. Settings, layout, backups and logs then stay
 in that folder, and nothing is installed. A layout names files by their full path, so Corrals holding files from one
 PC's desktop don't follow you to another.
 
@@ -189,14 +196,18 @@ Settings > About has the rest:
 - **Check for updates** looks at this page's releases and installs a newer one after asking. Corral goes online
   only when you click it. The download is compared with the checksum GitHub lists, and if the new version
   doesn't start, Corral goes back to the old one.
-- **Report a problem** opens a new issue in your browser with a few facts filled in, and shows them to you first.
+- **Report a problem** shows you a few facts about your Corral, without file names. Post them as a new issue on GitHub, or
+  copy the text into a message.
 - **Remove Corral** gives the desktop icons back to Windows and removes the program. It is also in Windows'
   Settings > Apps. Your files stay where they are, and you choose whether your Corrals and settings are kept.
 
 ## Known issues
 
-- In the source but not in v0.7.0: the portable folder, `--install` and `--uninstall --quiet`. Tried in the preview and
-  with sample folders, not yet on a real desktop.
+- New in v0.8 and tried with a real mouse and keyboard on one PC with one monitor: the new looks, the glass that follows
+  Wallpaper Engine, Polish, and starting again after a crash. Other live wallpaper programs were not tried. A portable Corral
+  ran on a real desktop; `--install` and `--uninstall --quiet` were only tried with sample folders.
+- Add-ons that other programs put in the right-click menu run inside Corral. One that crashes takes Corral down with it;
+  Corral then starts again. One that hangs makes Corral wait.
 - New in v0.7: **Check for updates**, **Report a problem** and **Remove Corral**. Updating has been done once on a real
   desktop; removing Corral and going back after a failed update were only tried with sample folders.
 - New in v0.6 and tried on sample files, mostly without a real mouse and keyboard: **Sections**, **Privacy
@@ -206,11 +217,9 @@ Settings > About has the rest:
   checkboxes while editing a Note, Look presets as pictures, **New Range...** in the menu, a free spot for a
   Corral moved to another Range, and the shorter menu.
 - The features added in v0.3 and v0.4 were tried with real mouse and keyboard input on sample files for
-  v0.4.1. Not covered: the notification-area menu, the Range shortcut keys, switching Ranges on the real
-  desktop, a second monitor with these features, and 250 % display scaling.
+  v0.4.1. Not covered: the notification-area menu, the Range shortcut keys, a second monitor with these features, and 250 % display scaling.
 - The arrow keys move the selection inside a Corral or Gate, but not between loose icons on the desktop.
-- With a live wallpaper, the glass and frosted looks blur the still picture Windows reports, not the
-  moving one.
+- The glass takes a new look at a live wallpaper every few seconds, so fast movement shows in steps.
 - A look saved before v0.4 stays as it was. Apply the Look preset again to get the new version.
 - **Revert last preset** is remembered separately by the Settings window and by the desktop menus, so
   revert a Look preset from the same place you applied it.

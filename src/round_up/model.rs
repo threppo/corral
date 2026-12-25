@@ -363,13 +363,13 @@ impl Rule {
     /// What is wrong with the rule, in words for the editor (round-up-spec 5, invalid input).
     pub fn validate(&self) -> Result<(), String> {
         if self.conditions.is_empty() {
-            return Err("Add a condition.".into());
+            return Err(crate::lang::tr("Add a condition.").into());
         }
         for condition in &self.conditions {
             condition.validate()?;
         }
         if self.enabled && self.destination.is_none() {
-            return Err("Choose where matching icons go.".into());
+            return Err(crate::lang::tr("Choose where matching icons go.").into());
         }
         Ok(())
     }
@@ -383,8 +383,8 @@ impl Rule {
 
     fn join(&self) -> &'static str {
         match self.match_mode {
-            MatchMode::All => " and ",
-            MatchMode::Any => " or ",
+            MatchMode::All => crate::lang::tr(" and "),
+            MatchMode::Any => crate::lang::tr(" or "),
         }
     }
 
@@ -399,11 +399,31 @@ impl Rule {
 
     /// `When an item has the extension pdf, put it in Accounts.` (round-up-spec 5.)
     pub fn sentence(&self, destination: &str) -> String {
-        let outcome = match self.destination {
-            Some(Destination::Desktop) => "leave it on the desktop".to_string(),
-            _ => format!("put it in {destination}"),
-        };
-        format!("When an item {}, {outcome}.", self.condition_phrase())
+        match self.destination {
+            Some(Destination::Desktop) => crate::trf!("When an item {}, leave it on the desktop.", self.condition_phrase()),
+            _ => crate::trf!("When an item {}, put it in {}.", self.condition_phrase(), destination),
+        }
+    }
+
+    /// What a named rule catches, in as few words as possible: `pdf, doc, docx and 9 more`, `Its name contains
+    /// \"invoice\"`. Nothing for the built-in rules whose name already says it all.
+    pub fn summary(&self) -> String {
+        const SHOWN: usize = 6;
+        if let [Condition::Extension { op: ExtensionOp::IsOneOf, value }] = &self.conditions[..]
+            && (value.len() > 1 || self.preset.is_none())
+        {
+            let list = value[..value.len().min(SHOWN)].join(", ");
+            return match value.len().saturating_sub(SHOWN) {
+                0 => list,
+                more => crate::trf!("{} and {} more", list, more),
+            };
+        }
+        if self.preset.is_some() {
+            return String::new();
+        }
+        let phrase = self.condition_phrase();
+        let mut letters = phrase.chars();
+        letters.next().map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
     }
 
     /// The name shown in lists: the user's name, else the generated sentence.
@@ -411,35 +431,46 @@ impl Rule {
         if self.name.trim().is_empty() {
             self.sentence(destination)
         } else {
-            self.name.clone()
+            self.shown_name().to_string()
         }
+    }
+
+    /// Take a name the user saw or typed; the built-in one stays as it is in the file.
+    pub fn take_name(&mut self, name: &str) {
+        if name != self.shown_name() { self.name = name.to_string() }
+    }
+
+    /// The name as shown: a built-in rule keeps its English name in the file until the user renames it.
+    pub fn shown_name(&self) -> &str {
+        let built_in = self.preset.as_deref().and_then(preset_name) == Some(self.name.as_str());
+        if built_in { crate::lang::tr(&self.name) } else { &self.name }
     }
 }
 
 impl Condition {
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Unknown { .. } => Err("This condition needs an update of Corral.".into()),
+            Self::Unknown { .. } => Err(crate::lang::tr("This condition needs an update of Corral.").into()),
             Self::Name { value, .. } | Self::TargetPath { value, .. }
                 if value.trim().is_empty() =>
             {
-                Err("Enter some text.".into())
+                Err(crate::lang::tr("Enter some text.").into())
             }
             Self::Extension { op, value } | Self::TargetExtension { op, value }
                 if *op != ExtensionOp::HasNone =>
             {
                 if value.is_empty() {
-                    Err("Enter at least one extension.".into())
+                    Err(crate::lang::tr("Enter at least one extension.").into())
                 } else if value.iter().any(|e| !valid_extension(e)) {
-                    Err("Write extensions without a dot, like pdf.".into())
+                    Err(crate::lang::tr("Write extensions without a dot, like pdf.").into())
                 } else {
                     Ok(())
                 }
             }
             Self::Size { value, .. } if value.bytes().is_none() => {
-                Err("That size is too large.".into())
+                Err(crate::lang::tr("That size is too large.").into())
             }
-            Self::Modified { value, .. } if value.n == 0 => Err("Enter a number above 0.".into()),
+            Self::Modified { value, .. } if value.n == 0 => Err(crate::lang::tr("Enter a number above 0.").into()),
             _ => Ok(()),
         }
     }
@@ -447,54 +478,37 @@ impl Condition {
     /// The condition as the phrase after `When an item` (round-up-spec 5, sentence).
     pub fn phrase(&self) -> String {
         match self {
-            Self::ItemType { op, value } => format!(
-                "{} {}",
-                if *op == IsOp::Is { "is" } else { "is not" },
-                match value {
-                    ItemType::Folder => "a folder",
-                    ItemType::File => "a file",
-                    ItemType::Shortcut => "a shortcut",
-                    ItemType::SystemItem => "a system item",
+            Self::ItemType { op, value } => crate::lang::tr(match (*op == IsOp::Is, value) {
+                (true, ItemType::Folder) => "is a folder",
+                (true, ItemType::File) => "is a file",
+                (true, ItemType::Shortcut) => "is a shortcut",
+                (true, ItemType::SystemItem) => "is a system item",
+                (false, ItemType::Folder) => "is not a folder",
+                (false, ItemType::File) => "is not a file",
+                (false, ItemType::Shortcut) => "is not a shortcut",
+                (false, ItemType::SystemItem) => "is not a system item",
+            }).to_string(),
+            Self::Extension { op, value } => extension_phrase(false, *op, value),
+            Self::TargetExtension { op, value } => extension_phrase(true, *op, value),
+            Self::Name { op, value } => text_phrase(false, *op, value),
+            Self::TargetPath { op, value } => text_phrase(true, *op, value),
+            Self::Size { op, value } => {
+                let unit = format!("{:?}", value.unit);
+                match op {
+                    SizeOp::AtLeast => crate::trf!("has a size of at least {} {}", value.n, unit),
+                    _ => crate::trf!("has a size below {} {}", value.n, unit),
                 }
-            ),
-            Self::Extension { op, value } => extension_phrase("", *op, value),
-            Self::TargetExtension { op, value } => extension_phrase("its target ", *op, value),
-            Self::Name { op, value } => text_phrase("its name", *op, value),
-            Self::TargetPath { op, value } => text_phrase("its target path", *op, value),
-            Self::Size { op, value } => format!(
-                "has a size {} {} {:?}",
-                if *op == SizeOp::AtLeast {
-                    "of at least"
-                } else {
-                    "below"
-                },
-                value.n,
-                value.unit
-            ),
-            Self::Modified { op, value } => format!(
-                "{} {} {}",
-                if *op == DateOp::NewerThan {
-                    "was changed in the last"
-                } else {
-                    "was last changed more than"
-                },
-                value.n,
-                unit_word(*value, *op == DateOp::OlderThan)
-            ),
-            Self::ShortcutTarget { op, value } => format!(
-                "{} to {}",
-                if *op == IsOp::Is {
-                    "points"
-                } else {
-                    "does not point"
-                },
-                match value {
-                    TargetKind::Program => "a program",
-                    TargetKind::Folder => "a folder",
-                    TargetKind::File => "a file",
-                }
-            ),
-            Self::Unknown { .. } => "needs an update".into(),
+            }
+            Self::Modified { op, value } => age_phrase(*op == DateOp::NewerThan, *value),
+            Self::ShortcutTarget { op, value } => crate::lang::tr(match (*op == IsOp::Is, value) {
+                (true, TargetKind::Program) => "points to a program",
+                (true, TargetKind::Folder) => "points to a folder",
+                (true, TargetKind::File) => "points to a file",
+                (false, TargetKind::Program) => "does not point to a program",
+                (false, TargetKind::Folder) => "does not point to a folder",
+                (false, TargetKind::File) => "does not point to a file",
+            }).to_string(),
+            Self::Unknown { .. } => crate::lang::tr("needs an update").into(),
         }
     }
 }
@@ -505,40 +519,52 @@ fn valid_extension(extension: &str) -> bool {
         && extension.trim() == extension
 }
 
-fn unit_word(age: Age, ago: bool) -> String {
-    let word = match age.unit {
-        TimeUnit::Hours => "hour",
-        TimeUnit::Days => "day",
-        TimeUnit::Weeks => "week",
-        TimeUnit::Months => "month",
-    };
-    format!(
-        "{word}{}{}",
-        if age.n == 1 { "" } else { "s" },
-        if ago { " ago" } else { "" }
-    )
-}
-
-fn extension_phrase(owner: &str, op: ExtensionOp, value: &[String]) -> String {
-    let list = value.join(", ");
-    match op {
-        ExtensionOp::HasNone => format!("{owner}has no extension"),
-        ExtensionOp::IsOneOf if value.len() == 1 => format!("{owner}has the extension {list}"),
-        ExtensionOp::IsOneOf => format!("{owner}has one of the extensions {list}"),
-        ExtensionOp::IsNoneOf => format!("{owner}has none of the extensions {list}"),
+fn age_phrase(newer: bool, age: Age) -> String {
+    if age.n == 1 && !crate::lang::polish() {
+        let unit = match age.unit { TimeUnit::Hours => "hour", TimeUnit::Days => "day", TimeUnit::Weeks => "week", TimeUnit::Months => "month" };
+        return if newer { format!("was changed in the last 1 {unit}") } else { format!("was last changed more than 1 {unit} ago") };
+    }
+    match (newer, age.unit) {
+        (true, TimeUnit::Hours) => crate::trf!("was changed in the last {} hours", age.n),
+        (true, TimeUnit::Days) => crate::trf!("was changed in the last {} days", age.n),
+        (true, TimeUnit::Weeks) => crate::trf!("was changed in the last {} weeks", age.n),
+        (true, TimeUnit::Months) => crate::trf!("was changed in the last {} months", age.n),
+        (false, TimeUnit::Hours) => crate::trf!("was last changed more than {} hours ago", age.n),
+        (false, TimeUnit::Days) => crate::trf!("was last changed more than {} days ago", age.n),
+        (false, TimeUnit::Weeks) => crate::trf!("was last changed more than {} weeks ago", age.n),
+        (false, TimeUnit::Months) => crate::trf!("was last changed more than {} months ago", age.n),
     }
 }
 
-fn text_phrase(subject: &str, op: TextOp, value: &str) -> String {
-    let verb = match op {
-        TextOp::Is => "is",
-        TextOp::Contains => "contains",
-        TextOp::DoesNotContain => "does not contain",
-        TextOp::StartsWith => "starts with",
-        TextOp::EndsWith => "ends with",
-        TextOp::MatchesPattern => "matches the pattern",
-    };
-    format!("{subject} {verb} \"{value}\"")
+fn extension_phrase(target: bool, op: ExtensionOp, value: &[String]) -> String {
+    let list = value.join(", ");
+    match (target, op) {
+        (false, ExtensionOp::HasNone) => crate::lang::tr("has no extension").into(),
+        (false, ExtensionOp::IsOneOf) if value.len() == 1 => crate::trf!("has the extension {}", list),
+        (false, ExtensionOp::IsOneOf) => crate::trf!("has one of the extensions {}", list),
+        (false, ExtensionOp::IsNoneOf) => crate::trf!("has none of the extensions {}", list),
+        (true, ExtensionOp::HasNone) => crate::lang::tr("its target has no extension").into(),
+        (true, ExtensionOp::IsOneOf) if value.len() == 1 => crate::trf!("its target has the extension {}", list),
+        (true, ExtensionOp::IsOneOf) => crate::trf!("its target has one of the extensions {}", list),
+        (true, ExtensionOp::IsNoneOf) => crate::trf!("its target has none of the extensions {}", list),
+    }
+}
+
+fn text_phrase(path: bool, op: TextOp, value: &str) -> String {
+    match (path, op) {
+        (false, TextOp::Is) => crate::trf!("its name is \"{}\"", value),
+        (false, TextOp::Contains) => crate::trf!("its name contains \"{}\"", value),
+        (false, TextOp::DoesNotContain) => crate::trf!("its name does not contain \"{}\"", value),
+        (false, TextOp::StartsWith) => crate::trf!("its name starts with \"{}\"", value),
+        (false, TextOp::EndsWith) => crate::trf!("its name ends with \"{}\"", value),
+        (false, TextOp::MatchesPattern) => crate::trf!("its name matches the pattern \"{}\"", value),
+        (true, TextOp::Is) => crate::trf!("its target path is \"{}\"", value),
+        (true, TextOp::Contains) => crate::trf!("its target path contains \"{}\"", value),
+        (true, TextOp::DoesNotContain) => crate::trf!("its target path does not contain \"{}\"", value),
+        (true, TextOp::StartsWith) => crate::trf!("its target path starts with \"{}\"", value),
+        (true, TextOp::EndsWith) => crate::trf!("its target path ends with \"{}\"", value),
+        (true, TextOp::MatchesPattern) => crate::trf!("its target path matches the pattern \"{}\"", value),
+    }
 }
 
 /// The seven built-in rules, in the seeded order (round-up-spec 6): disabled, no destination.

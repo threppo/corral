@@ -63,7 +63,7 @@ impl CursorGate {
 }
 
 pub(super) fn daily_title(short_date: &str) -> String {
-    format!("Daily Backup ({short_date})")
+    crate::trf!("Daily Backup ({})", short_date)
 }
 
 /// What `execute` needs from the running app.
@@ -85,9 +85,9 @@ pub(super) struct Executed {
 
 fn title_error(title: &str) -> Option<&'static str> {
     if title.trim().is_empty() {
-        Some(MSG_EMPTY_TITLE)
+        Some(crate::lang::tr(MSG_EMPTY_TITLE))
     } else if title.chars().count() > 255 {
-        Some(MSG_LONG_TITLE)
+        Some(crate::lang::tr(MSG_LONG_TITLE))
     } else {
         None
     }
@@ -108,45 +108,45 @@ pub(super) fn execute(store: &Store, request: &Request, env: &Env) -> Executed {
                 return outcome(nonce, false, message, None);
             }
             match store.capture(title, env.now_ms, env.layout, env.settings) {
-                Ok(s) => outcome(nonce, true, MSG_CAPTURED, Some(s.id)),
-                Err(e) => fail("Saving of backup failed.", e),
+                Ok(s) => outcome(nonce, true, crate::lang::tr(MSG_CAPTURED), Some(s.id)),
+                Err(e) => fail(crate::lang::tr("Saving of backup failed."), e),
             }
         }
         Action::Recapture { id } => match store.recapture(id, env.now_ms, env.layout, env.settings) {
-            Ok(s) => outcome(nonce, true, MSG_RECAPTURED, Some(s.id)),
-            Err(e) => fail("Saving of backup failed.", e),
+            Ok(s) => outcome(nonce, true, crate::lang::tr(MSG_RECAPTURED), Some(s.id)),
+            Err(e) => fail(crate::lang::tr("Saving of backup failed."), e),
         },
         Action::Rename { id, title } => {
             if let Some(message) = title_error(title) {
                 return outcome(nonce, false, message, None);
             }
             match store.rename(id, title) {
-                Ok(s) => outcome(nonce, true, MSG_RENAMED, Some(s.id)),
-                Err(e) => fail("Problem saving renaming.", e),
+                Ok(s) => outcome(nonce, true, crate::lang::tr(MSG_RENAMED), Some(s.id)),
+                Err(e) => fail(crate::lang::tr("Problem saving renaming."), e),
             }
         }
         Action::Delete { id } => match store.delete(id) {
-            Ok(()) => outcome(nonce, true, MSG_DELETED, Some(id.clone())),
-            Err(e) => fail("Problem deleting backup.", e),
+            Ok(()) => outcome(nonce, true, crate::lang::tr(MSG_DELETED), Some(id.clone())),
+            Err(e) => fail(crate::lang::tr("Problem deleting backup."), e),
         },
         Action::Restore { id, backup_first } => {
             // 1. validate the target before anything else
             let target = match store.load(id) {
                 Ok(s) => s,
-                Err(e) => return fail("Problem restoring snapshot.", e),
+                Err(e) => return fail(crate::lang::tr("Problem restoring snapshot."), e),
             };
             // 2. the requested safety backup; a failure stops the restore (deliberate
             //    improvement)
             if *backup_first {
                 if let Err(e) = store.capture(env.auto_title, env.now_ms, env.layout, env.settings) {
-                    return fail("Saving of backup failed.\n\nThe backup before restoring could not be taken; nothing was restored.", e);
+                    return fail(crate::lang::tr("Saving of backup failed.\n\nThe backup before restoring could not be taken; nothing was restored."), e);
                 }
             }
             // 3. journal before anything is replaced (G5)
             if let Err(e) = store.write_journal(&target.id) {
-                return fail("Problem restoring snapshot.", e);
+                return fail(crate::lang::tr("Problem restoring snapshot."), e);
             }
-            let mut done = outcome(nonce, true, MSG_RESTORED, Some(target.id.clone()));
+            let mut done = outcome(nonce, true, crate::lang::tr(MSG_RESTORED), Some(target.id.clone()));
             done.restore = Some(target);
             done
         }
@@ -243,6 +243,7 @@ fn preserve_restore_preferences(target: &mut Settings, current: &Settings) {
     target.disabled = current.disabled;
     // nor may it uncover a desktop that is being shared
     target.privacy_mode = current.privacy_mode;
+    target.language = current.language;
     // Restore choices belong to the prompt session, not to the captured layout.
     for key in ["SnapshotBeforeRestore", "CorralSnapshotBackupFirst"] {
         if let Some(value) = current.tips.get(key) {
@@ -461,11 +462,11 @@ impl App {
         }
         let answer = |message: &str| Some(RequestResult { nonce, ok: false, message: message.into(), id: None });
         let result = if startup {
-            answer(MSG_STALE)
+            answer(crate::lang::tr(MSG_STALE))
         } else {
             match request_gate(nonce, now_ms(), self.snap.last_nonce) {
                 Gate::Replay => None,
-                Gate::TooOld => answer(MSG_OLD),
+                Gate::TooOld => answer(crate::lang::tr(MSG_OLD)),
                 Gate::Run => {
                     self.acknowledge_snapshot_request(nonce, matches!(request.action, Action::Restore { .. }));
                     Some(self.run_snapshot_request(&request))
@@ -511,9 +512,9 @@ impl App {
     /// colour-state-spec 4 (open question 6): "Reset every Corral" cannot be undone in the app, so
     /// a backup of the current pair is saved first. Without a backup store the reset is refused.
     pub(super) fn backup_before_reset_all(&self, layout: &Layout, settings: &Settings) -> Result<(), String> {
-        let Some(store) = &self.snap.store else { return Err(MSG_NO_STORE.to_string()) };
+        let Some(store) = &self.snap.store else { return Err(crate::lang::tr(MSG_NO_STORE).to_string()) };
         let t = local_now();
-        let title = format!("Before resetting all Corrals {} {}", short_date(&t), short_time(&t));
+        let title = crate::trf!("Before resetting all Corrals {} {}", short_date(&t), short_time(&t));
         store.capture(&title, now_ms(), layout, settings).map(|_| ()).map_err(|e| e.to_string())
     }
 
@@ -530,7 +531,7 @@ impl App {
         let layout = self.layout_to_save().into_owned();
         let settings = snapshot::for_capture(&self.settings_to_save());
         let Some(store) = &self.snap.store else {
-            return Err(MSG_NO_STORE.to_string());
+            return Err(crate::lang::tr(MSG_NO_STORE).to_string());
         };
         store
             .capture_automatic(title, now_ms(), &layout, &settings)
@@ -554,10 +555,10 @@ impl App {
         let nonce = request.nonce;
         let error = |message: &str| RequestResult { nonce, ok: false, message: message.into(), id: None };
         if self.snap.store.is_none() {
-            return error(MSG_NO_STORE);
+            return error(crate::lang::tr(MSG_NO_STORE));
         }
         if matches!(request.action, Action::Restore { .. }) && (self.ole_drag.is_some() || !matches!(self.drag, Drag::None)) {
-            return error(MSG_DRAG_ACTIVE);
+            return error(crate::lang::tr(MSG_DRAG_ACTIVE));
         }
         // current state for captures; open portal views are flushed into the layout first
         self.flush_portal_views();
@@ -566,13 +567,13 @@ impl App {
         let t = local_now();
         let auto_title = format!("{} {}", short_date(&t), short_time(&t));
         let executed = {
-            let Some(store) = &self.snap.store else { return error(MSG_NO_STORE) };
+            let Some(store) = &self.snap.store else { return error(crate::lang::tr(MSG_NO_STORE)) };
             execute(store, request, &Env { layout: &layout, settings: &settings, now_ms: now_ms(), auto_title: &auto_title })
         };
         let Some(target) = executed.restore else { return executed.result };
         // The pair on disk first (the journal is already there), then memory.
         let finish = {
-            let Some(store) = &self.snap.store else { return error(MSG_NO_STORE) };
+            let Some(store) = &self.snap.store else { return error(crate::lang::tr(MSG_NO_STORE)) };
             finish_restore(store, &target, (&layout, &settings), (&self.opts.layout_path, &self.opts.settings_path), restore_to_disk)
         };
         match finish {

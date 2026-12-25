@@ -3,21 +3,26 @@
 //! The approved Corral redesign is in `docs/design/settings-redesign-spec.md`. Legacy declarations
 //! keep their structure until their U2-U4 conversion; `Row::control_kind` supplies the kit
 //! default mapping without changing their fields or gates. Declarations use `Row::new`, `.b(field)`,
-//! `.g(gates)` and optional `.choices`, `.lines`, `.button`, `.range` metadata.
+//! `.g(gates)` and optional `.choices`, `.button`, `.range`, `.pic` metadata.
 //! Controllers pair `Row::current_value` with the production mutation helpers for merged field mappings, and
 //! own persistence/reload after applying a value. Hidden, licensing and business-only items stay omitted.
 
+use crate::lang::tr;
 use super::Page;
+use super::scenes::Scene;
 use crate::settings::{Field, HOTKEY_CHOICES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Status,
-    NumberedStep,
     ExploreTile,
     TabStyleTile,
     /// A Look preset, shown as a picture; `value` = its place in `LookPreset::ALL`.
     PresetTile,
+    /// A small moving picture with a short caption: shows a gesture, nothing to click.
+    Scene,
+    /// One choice of a setting, shown as a moving picture; `value` = the choice.
+    PictureTile,
     Toggle,
     Segmented,
     Dropdown,
@@ -87,14 +92,12 @@ pub struct Row {
     pub choices: &'static [(&'static str, i64)],
     /// Additional field for merged controls (Fold opening mode).
     pub secondary_bind: Option<Field>,
-    /// Inline expander bullets or information body lines.
-    pub lines: &'static [&'static str],
-    /// Initial state only; the window remembers the user's choice per page.
-    pub expanded: bool,
     pub button_text: Option<&'static str>,
     pub primary: bool,
     /// Inclusive minimum/maximum and keyboard step for steppers and continuous sliders.
     pub range: Option<(i64, i64, i64)>,
+    /// The picture of a `Scene` or `PictureTile`, or the small one beside any other row.
+    pub picture: Option<Scene>,
 }
 
 impl Row {
@@ -109,11 +112,10 @@ impl Row {
             goto: None,
             choices: &[],
             secondary_bind: None,
-            lines: &[],
-            expanded: false,
             button_text: None,
             primary: false,
             range: None,
+            picture: None,
         }
     }
     pub const fn b(mut self, field: Field) -> Row {
@@ -141,14 +143,13 @@ impl Row {
         self.secondary_bind = Some(field);
         self
     }
-    pub const fn lines(mut self, lines: &'static [&'static str], expanded: bool) -> Row {
-        self.lines = lines;
-        self.expanded = expanded;
-        self
-    }
     pub const fn button(mut self, text: &'static str, primary: bool) -> Row {
         self.button_text = Some(text);
         self.primary = primary;
+        self
+    }
+    pub const fn pic(mut self, picture: Scene) -> Row {
+        self.picture = Some(picture);
         self
     }
     pub const fn range(mut self, min: i64, max: i64, step: i64) -> Row {
@@ -191,11 +192,11 @@ impl Row {
             crate::settings::default_path()
                 .parent()
                 .map(|path| path.display().to_string())
-        } else if self.kind == RowKind::ValueSlider && matches!(self.text, "Blur" | "Wallpaper blur") && crate::tint::live_wallpaper_host() {
+        } else if self.kind == RowKind::ValueSlider && matches!(self.text, "Blur" | "Wallpaper blur") && crate::tint::live_wallpaper_host() && !crate::tint::live_wallpaper_in_use() {
             // wallpaper-blur-spec 3.3: a live-wallpaper host is never captured; say what blur uses instead.
-            Some(format!("{} {LIVE_WALLPAPER_NOTE}", self.desc.unwrap_or_default()).trim().to_owned())
+            Some(format!("{} {}", tr(self.desc.unwrap_or_default()), tr(LIVE_WALLPAPER_NOTE)).trim().to_owned())
         } else {
-            self.desc.map(str::to_owned)
+            self.desc.map(|text| tr(text).to_owned())
         }
     }
 }
@@ -312,10 +313,19 @@ static RANGE_GATES: [[Gate; 2]; super::ranges::TITLES.len()] = {
 pub const REVERT_PRESET: &str = "Revert last preset";
 pub const TILES_ROW: Row = Row::new(RowKind::Tiles, "", None);
 
-const CORRAL_ON_DESC: &str = "Your Corrals, Gates and shortcuts are active. Turn Corral off to show the plain desktop.";
+const CORRAL_ON_DESC: &str = "Turn it off to see the plain desktop.";
 /// The Welcome status row while Corral is off; no longer than the text the row's height was measured for.
-pub const CORRAL_OFF_DESC: &str = "Your Corrals, Gates and shortcuts are paused. Turn Corral on to bring them back.";
+pub const CORRAL_OFF_DESC: &str = "Turn it on to bring them back.";
 
+const fn scene(picture: Scene, caption: &'static str) -> Row {
+    Row::new(RowKind::Scene, caption, None).pic(picture)
+}
+const fn choice(picture: Scene, text: &'static str, field: Field, value: i64) -> Row {
+    Row::new(RowKind::PictureTile, text, None).v(field, value).pic(picture)
+}
+const fn toggle(text: &'static str, field: Field) -> Row {
+    Row::new(RowKind::Toggle, text, None).b(field)
+}
 const fn card_l(text: &'static str, desc: &'static str) -> Row {
     Row::new(RowKind::Label, text, Some(desc))
 }
@@ -337,12 +347,12 @@ pub fn content(page: Page) -> PageContent {
             subtitle: "Keep desktop icons in Corrals and browse folders through Gates.",
             master: None,
             sections: vec![
-                sec("", vec![Row::new(RowKind::Status, "Corral is on", Some(CORRAL_ON_DESC)).b(Field::EnableCorral)]),
-                sec("Get started", vec![
-                    Row::new(RowKind::NumberedStep, "Create a Corral", Some("Drag across an empty part of the desktop, then choose Create Corral here.")).v(Field::EnableCorral, 1),
-                    Row::new(RowKind::NumberedStep, "Name it", Some("Right-click the Corral title, choose Rename Corral and type a name.")).v(Field::EnableCorral, 2),
-                    Row::new(RowKind::NumberedStep, "Move and resize", Some("Drag the title to move a Corral. Drag an edge to resize it.")).v(Field::EnableCorral, 3),
+                sec("", vec![
+                    scene(Scene::Draw, "Drag on the desktop to make a Corral"),
+                    scene(Scene::Rename, "Right-click its title to rename it"),
+                    scene(Scene::Move, "Drag the title to move it, an edge to resize it"),
                 ]),
+                sec("", vec![Row::new(RowKind::Status, "Corral is on", Some(CORRAL_ON_DESC)).b(Field::EnableCorral)]),
                 sec("Explore", vec![
                     Row::new(RowKind::ExploreTile, "Personalization", Some("Colors, see-through and titlebars.")).to(Page::Personalization),
                     Row::new(RowKind::ExploreTile, "Camouflage", Some("Icons that blend into the wallpaper.")).to(Page::Camouflage),
@@ -356,8 +366,9 @@ pub fn content(page: Page) -> PageContent {
                     Row::new(RowKind::ExploreTile, "Backups", Some("Save and restore your layout.")).to(Page::Backups),
                 ]),
                 sec("General", vec![
-                    Row::new(RowKind::Dropdown, "Create Corrals with", Some("Which mouse button draws a new Corral on the desktop.")).b(Field::CreateCorralMode),
-                    Row::new(RowKind::Toggle, "Start with Windows", Some("Corral starts as soon as you log in, ahead of your other startup apps.")).b(Field::StartWithWindows),
+                    Row::new(RowKind::Dropdown, "Make Corrals with", None).b(Field::CreateCorralMode),
+                    Row::new(RowKind::Dropdown, "Language", None).b(Field::Language),
+                    toggle("Start with Windows", Field::StartWithWindows),
                 ]),
             ],
         },
@@ -367,28 +378,23 @@ pub fn content(page: Page) -> PageContent {
             master: Some(Field::BlendIcons),
             sections: vec![
                 sec("Blending", vec![
-                    Row::new(RowKind::Segmented, "Style", Some("Adaptive glass colors each icon from the wallpaper behind it; Quiet fade calms icon saturation and softens opacity while keeping natural colors."))
+                    Row::new(RowKind::Segmented, "Style", None)
                         .b(Field::BlendStyle)
                         .choices(&[("Adaptive glass", 0), ("Quiet fade", 1)]),
-                    Row::new(RowKind::ValueSlider, "Blend strength", Some("How strongly icon colors follow the wallpaper.")).b(Field::BlendIconOpacity),
-                    Row::new(RowKind::ValueSlider, "Wallpaper blur", Some("Smooths the colors Camouflage picks up. Same setting as Blur in Personalization.")).g(&[Gate::EnableNot(Field::BlendUsesTintColor)]),
-                    Row::new(RowKind::Toggle, "Blend Corral backgrounds", Some("Also tint the Corral background, titlebar and scrollbar the same way.")).b(Field::BlendBackgrounds),
-                    Row::new(RowKind::Toggle, "Use the icon tint color", Some("Blend icons toward your tint color from Personalization instead of the wallpaper.")).b(Field::BlendUsesTintColor),
+                    Row::new(RowKind::ValueSlider, "Blend strength", None).b(Field::BlendIconOpacity),
+                    Row::new(RowKind::ValueSlider, "Wallpaper blur", Some("The same setting as Blur in Personalization.")).g(&[Gate::EnableNot(Field::BlendUsesTintColor)]),
+                    toggle("Blend Corral backgrounds", Field::BlendBackgrounds),
+                    Row::new(RowKind::Toggle, "Use the icon tint color", Some("Instead of the colors of the wallpaper.")).b(Field::BlendUsesTintColor),
                 ]).when(&[Gate::Show(Field::BlendOptionsVisible)]),
                 sec("Show real colors", vec![
-                    Row::new(RowKind::Toggle, "When you point at a Corral", Some("Its icons show their real colors while the pointer is over it.")).b(Field::BlendColorOnMouseover),
-                    Row::new(RowKind::Toggle, "While the desktop is active", Some("All icons show their real colors after you click the desktop, until you switch to a window.")).b(Field::BlendColorOnActive),
+                    toggle("When you point at a Corral", Field::BlendColorOnMouseover),
+                    Row::new(RowKind::Toggle, "While the desktop is active", Some("From a click on the desktop until you switch to a window.")).b(Field::BlendColorOnActive),
                 ]).when(&[Gate::Show(Field::BlendOptionsVisible)]),
-                sec("", vec![Row::new(RowKind::Expander, "How it works", None).lines(&[
-                    "Adaptive glass samples the wallpaper behind each area of a Corral so gradients and lighting flow naturally while keeping dark strokes, labels, and app colors recognizable.",
-                    "Quiet fade keeps natural icon colors calmer with gentle desaturation and soft opacity while keeping labels crisp.",
-                    "Point at a Corral or loose desktop icon to bring back its full colors when that option is on.",
-                ], false)]),
             ],
         },
         Page::Personalization => PageContent {
             title: "Personalization",
-            subtitle: "Choose how your Corrals look. Changes show on the desktop right away.",
+            subtitle: "Changes show on your desktop right away.",
             master: None,
             sections: vec![
                 sec("Look presets", crate::look_presets::LookPreset::ALL.iter().enumerate()
@@ -398,30 +404,31 @@ pub fn content(page: Page) -> PageContent {
                     Row::new(RowKind::ButtonRow, REVERT_PRESET, Some("Go back to the look you had before it.")).button("Revert", false),
                 ]).when(&[Gate::PresetUndo]),
                 sec("Background", vec![
-                    Row::new(RowKind::Dropdown, "Surface", Some("What Corrals are made of.")).b(Field::SurfaceFinish),
-                    Row::new(RowKind::Color, "Color", Some("Behind the icons and the titlebar.")),
-                    Row::new(RowKind::ValueSlider, "See-through", Some("How much of the wallpaper shows through.")),
-                    Row::new(RowKind::ValueSlider, "Blur", Some("Softens the wallpaper behind Corrals. Also used by Camouflage.")),
+                    Row::new(RowKind::Dropdown, "Surface", None).b(Field::SurfaceFinish),
+                    Row::new(RowKind::Color, "Color", None),
+                    Row::new(RowKind::ValueSlider, "See-through", None),
+                    Row::new(RowKind::ValueSlider, "Blur", None),
                     Row::new(RowKind::Toggle, "Rounded corners", None),
-                    Row::new(RowKind::Toggle, "Outline", Some("A thin line, lighter or darker than the Corral, around each Corral.")),
+                    Row::new(RowKind::Toggle, "Outline", None),
+                    Row::new(RowKind::Toggle, "Shadow", None),
                 ]),
                 sec("Titlebar", vec![
-                    Row::new(RowKind::Segmented, "Show the titlebar", Some("On hover keeps the desktop calmer.")).b(Field::LabelMode).choices(&[("Always",2),("On hover",1),("Never",0)]),
-                    Row::new(RowKind::Color, "Text color", Some("Auto picks light or dark text for contrast.")),
-                    Row::new(RowKind::Segmented, "Titlebar shade", Some("Darken the titlebar so the name stands out.")).choices(&[("None",0),("Dark",1),("Darker",2)]),
-                    Row::new(RowKind::Toggle, "Show item counts", Some("Show how many items or tasks are inside each Corral.")).b(Field::ShowItemCounts),
+                    Row::new(RowKind::Segmented, "Show the titlebar", None).b(Field::LabelMode).choices(&[("Always",2),("On hover",1),("Never",0)]),
+                    Row::new(RowKind::Color, "Text color", None),
+                    Row::new(RowKind::Segmented, "Titlebar shade", None).choices(&[("None",0),("Dark",1),("Darker",2)]),
+                    toggle("Show item counts", Field::ShowItemCounts),
                 ]),
                 sec("Icons", vec![
-                    Row::new(RowKind::Segmented, "Camouflage", Some("Override Camouflage for this Corral.")).choices(&[("Like all Corrals",0),("On",1),("Off",2)]),
-                    Row::new(RowKind::Segmented, "Tint icons", Some("Color the icons inside Corrals.")).choices(&[("Off",0),("Match Corral",1),("Custom",2)]),
-                    Row::new(RowKind::Color, "Tint color", Some("Used when Tint icons is Custom.")),
-                    Row::new(RowKind::Navigate, "Shortcut arrows", Some("Choose which shortcut arrows to hide on icons in Corrals.")),
+                    Row::new(RowKind::Segmented, "Camouflage", None).choices(&[("Like all Corrals",0),("On",1),("Off",2)]),
+                    Row::new(RowKind::Segmented, "Tint icons", None).choices(&[("Off",0),("Match Corral",1),("Custom",2)]),
+                    Row::new(RowKind::Color, "Tint color", None),
+                    Row::new(RowKind::Navigate, "Shortcut arrows", None),
                 ]),
                 sec("", vec![
                     Row::new(RowKind::Expander, "Advanced", None),
-                    Row::new(RowKind::Toggle, "Titlebar buttons on hover", Some("Show the menu and close buttons when you point at a titlebar.")),
-                    Row::new(RowKind::Toggle, "Titlebar below near the screen top", Some("When a Corral touches the top edge, its titlebar moves underneath.")),
-                    Row::new(RowKind::Toggle, "Scrollbars only on hover", Some("Hide Corral scrollbars until you point at the Corral.")).b(Field::HideScrollbars),
+                    Row::new(RowKind::Toggle, "Titlebar buttons on hover", None),
+                    Row::new(RowKind::Toggle, "Titlebar below near the screen top", Some("When a Corral touches the top edge.")),
+                    toggle("Scrollbars only on hover", Field::HideScrollbars),
                     Row::new(RowKind::Toggle, "Restore see-through on hover", Some("A faded Corral becomes solid while you point at it.")).b(Field::FadeInOpacity).g(&[Gate::Show(Field::FadedGroupsVisible)]),
                 ]),
             ],
@@ -429,15 +436,15 @@ pub fn content(page: Page) -> PageContent {
         // Appearance section is omitted
         Page::FolderPortals => PageContent {
             title: "Folder Gates",
-            subtitle: "Show a folder on the desktop and browse it without opening a window.",
+            subtitle: "Browse a folder on the desktop without opening a window. Removing a Gate never deletes the folder.",
             master: None,
             sections: vec![
-                sec("", vec![Row::new(RowKind::Expander, "How it works", None).lines(&[
-                    "Create a Gate: drag across the desktop and choose Create Folder Gate here, or hold Alt while you drop a folder on the desktop.",
-                    "Change its view, icon size or sort order from the menu in the top-left corner; Ctrl + mouse wheel resizes icons.",
-                    "Removing a Gate never deletes the folder. Double-click empty space inside a Gate to open the folder in Explorer.",
-                ], true)]),
-                sec("Settings", vec![Row::new(RowKind::Toggle, "Subfolders use the parent folder view", Some("When you open a subfolder in a Gate, it keeps the view of the folder above it.")).b(Field::InheritViewFromParent)]),
+                sec("", vec![
+                    scene(Scene::GateMake, "Hold Alt and drop a folder on the desktop"),
+                    scene(Scene::GateOpen, "Double-click a folder to look inside"),
+                    scene(Scene::GateSize, "Ctrl + mouse wheel changes the icon size"),
+                ]),
+                sec("", vec![toggle("Subfolders use the parent folder view", Field::InheritViewFromParent).pic(Scene::ParentView)]),
             ],
         },
         // 4.5. Hot Corner is Windows 11 only; the WinKey+D speed-up and its combos are hidden from
@@ -446,27 +453,32 @@ pub fn content(page: Page) -> PageContent {
         // which nothing in the UI sets: not offered.
         Page::Peek => PageContent {
             title: "Glance",
-            subtitle: "Bring your Corrals above open windows with a shortcut, the tray icon or a screen corner.",
+            subtitle: "Bring your Corrals above open windows.",
             master: None,
             sections: vec![
                 // peek-hotkeys-spec 8: the warning appears while the keyboard hook is not available
                 sec("", vec![Row::new(RowKind::InfoBox, "Shortcuts are not available", Some("Corral could not listen for keys. Try turning the shortcuts off and on."))])
                     .when(&[Gate::Show(Field::PeekHookFailed)]),
+                sec("", vec![
+                    scene(Scene::GlancePress, "Press the shortcut, press again to go back"),
+                    scene(Scene::GlanceHold, "Or only while you hold the keys"),
+                    scene(Scene::GlanceCorner, "Or click the corner of the taskbar"),
+                ]),
                 sec("Shortcuts", vec![
-                    Row::new(RowKind::Toggle, "Glance shortcuts", Some("Use the keys below anywhere in Windows.")).b(Field::HotkeysGlance),
-                    Row::new(RowKind::Dropdown, "Show Corrals until you press again", Some("Press once to show, again to hide.")).b(Field::HotkeyGlanceToggle).g(&[Gate::Enable(Field::HotkeysGlance)]),
+                    toggle("Glance shortcuts", Field::HotkeysGlance).pic(Scene::Keys),
+                    Row::new(RowKind::Dropdown, "Show Corrals until you press again", None).b(Field::HotkeyGlanceToggle).g(&[Gate::Enable(Field::HotkeysGlance)]),
                     Row::new(RowKind::Label, "Windows also uses Win + Space to switch the input language.", Some("While shortcuts are on, Corral takes it.")).g(&[Gate::Show(Field::PeekWinSpaceNote)]),
                     Row::new(RowKind::Label, "The saved toggle shortcut is no longer available.", Some("Corral uses Win + Space instead. Pick another one to replace it.")).g(&[Gate::Show(Field::PeekToggleFallback)]),
-                    Row::new(RowKind::Dropdown, "Show Corrals while held", Some("Corrals stay up only while you hold the keys.")).b(Field::HotkeyGlanceHold).g(&[Gate::Enable(Field::HotkeysGlance)]),
+                    Row::new(RowKind::Dropdown, "Show Corrals while held", None).b(Field::HotkeyGlanceHold).g(&[Gate::Enable(Field::HotkeysGlance)]),
                     Row::new(RowKind::Label, "The saved hold shortcut is no longer available.", Some("Corral uses Win + Ctrl + Space instead. Pick another one to replace it.")).g(&[Gate::Show(Field::PeekHoldFallback)]),
-                    Row::new(RowKind::Toggle, "Keep Glance open when you click other windows", Some("Otherwise a click elsewhere ends Glance.")).b(Field::PeekKeepOpen).g(&[Gate::Enable(Field::HotkeysGlance)]),
+                    toggle("Keep Glance open when you click other windows", Field::PeekKeepOpen).pic(Scene::KeepOpen).g(&[Gate::Enable(Field::HotkeysGlance)]),
                     Row::new(RowKind::Toggle, "Speed up Show desktop (Win + D)", None).b(Field::HotkeysDesktop).g(&[Gate::BuildBelow(WIN11_24H2)]),
                     Row::new(RowKind::Dropdown, "Show the desktop until you press again", None).b(Field::HotkeyDesktopToggle).g(&[Gate::BuildBelow(WIN11_24H2), Gate::Enable(Field::HotkeysDesktop)]),
                     Row::new(RowKind::Dropdown, "Show the desktop while held", None).b(Field::HotkeyDesktopHold).g(&[Gate::BuildBelow(WIN11_24H2), Gate::Enable(Field::HotkeysDesktop)]),
                 ]),
-                sec("Tray icon", vec![Row::new(RowKind::Toggle, "Show the Corral icon in the notification area", Some("Click it to Glance at your Corrals.")).b(Field::ShowInTaskbar)]),
+                sec("Tray icon", vec![Row::new(RowKind::Toggle, "Show the Corral icon in the notification area", Some("Click it to Glance at your Corrals.")).b(Field::ShowInTaskbar).pic(Scene::Tray)]),
                 sec("Screen corner", vec![
-                    Row::new(RowKind::Toggle, "Use the bottom-right corner", Some("Click the far corner of the taskbar.")).b(Field::HotCornerEnabled),
+                    toggle("Use the bottom-right corner", Field::HotCornerEnabled).pic(Scene::Corner),
                     Row::new(RowKind::Dropdown, "Left click", None).b(Field::HotCornerLeft).g(&[Gate::Show(Field::HotCornerEnabled)]),
                     Row::new(RowKind::Dropdown, "Right click", None).b(Field::HotCornerRight).g(&[Gate::Show(Field::HotCornerEnabled)]),
                 ]).when(&[Gate::BuildAtLeast(WIN11)]),
@@ -477,21 +489,21 @@ pub fn content(page: Page) -> PageContent {
             subtitle: "Double-click an empty part of the desktop to hide your icons. Double-click again to bring them back.",
             master: Some(Field::QuickHideEnabled),
             sections: vec![
-                sec("", vec![Row::new(RowKind::Expander, "How it works", None).lines(&[
-                    "Double-click an empty spot on the desktop: icons fade out. Double-click again to show them.",
-                    "To keep a Corral visible, right-click inside it and choose View > Keep visible in Clear view.",
-                    "Clear view only hides. It never moves or deletes files.",
-                ], true)]),
-                sec("What to hide", vec![Row::new(RowKind::Segmented, "Hide", Some("Everything means icons and Corrals. Loose icons are the ones outside any Corral.")).b(Field::QuickHideWhat).choices(HIDE_CHOICES)]),
+                sec("What to hide", vec![
+                    choice(Scene::HideAll, HIDE_CHOICES[0].0, Field::QuickHideWhat, HIDE_CHOICES[0].1),
+                    choice(Scene::HideLoose, HIDE_CHOICES[1].0, Field::QuickHideWhat, HIDE_CHOICES[1].1),
+                    choice(Scene::HideCorrals, HIDE_CHOICES[2].0, Field::QuickHideWhat, HIDE_CHOICES[2].1),
+                ]),
+                sec("", vec![Row::new(RowKind::InfoBox, "To keep one Corral visible, right-click it and choose View, then Keep visible in Clear view.", None)]),
                 sec("Automatically", vec![
-                    Row::new(RowKind::Dropdown, "Hide when the desktop is idle", Some("Icons fade out after this long without activity.")).b(Field::AutoHideIdle).secondary(Field::AutoHideIdleChoice).choices(IDLE_CHOICES).g(&[Gate::Enable(Field::QuickHideEnabled)]),
-                    Row::new(RowKind::Toggle, "Show icons when you click the desktop", Some("Hidden icons come back as soon as the desktop is active.")).b(Field::AutoShow).g(&[Gate::Enable(Field::QuickHideEnabled)]),
-                    Row::new(RowKind::Toggle, "Show icons while you drop files on the desktop", Some("So you can see where a dragged item will land.")).b(Field::AutoShowOnDrag).g(&[Gate::Enable(Field::QuickHideEnabled), Gate::Show(Field::AutoShow), Gate::Enable(Field::AutoShow)]),
-                    Row::new(RowKind::Toggle, "Start with icons visible", None).b(Field::AutoShowOnBoot).g(&[Gate::Enable(Field::QuickHideEnabled), Gate::EnableNot(Field::AutoHideIdle)]),
+                    Row::new(RowKind::Dropdown, "Hide when the desktop is idle", None).pic(Scene::Idle).b(Field::AutoHideIdle).secondary(Field::AutoHideIdleChoice).choices(IDLE_CHOICES).g(&[Gate::Enable(Field::QuickHideEnabled)]),
+                    toggle("Show icons when you click the desktop", Field::AutoShow).pic(Scene::ClickShows).g(&[Gate::Enable(Field::QuickHideEnabled)]),
+                    toggle("Show icons while you drop files on the desktop", Field::AutoShowOnDrag).pic(Scene::DropShows).g(&[Gate::Enable(Field::QuickHideEnabled), Gate::Show(Field::AutoShow), Gate::Enable(Field::AutoShow)]),
+                    toggle("Start with icons visible", Field::AutoShowOnBoot).pic(Scene::StartShows).g(&[Gate::Enable(Field::QuickHideEnabled), Gate::EnableNot(Field::AutoHideIdle)]),
                 ]),
                 sec("Privacy mode", vec![
-                    Row::new(RowKind::Toggle, "Hide names and icons", Some("For when you share your screen. Everything stays in place and still opens; files, titles and notes show as plain bars and shapes.")).b(Field::PrivacyMode),
-                    Row::new(RowKind::Dropdown, "Shortcut", Some("Turns Privacy mode on and off from any app.")).b(Field::PrivacyShortcut),
+                    Row::new(RowKind::Toggle, "Hide names and icons", Some("For when you share your screen. Everything still opens.")).pic(Scene::Bars).b(Field::PrivacyMode),
+                    Row::new(RowKind::Dropdown, "Shortcut", None).pic(Scene::Keys).b(Field::PrivacyShortcut),
                 ]),
             ],
         },
@@ -500,20 +512,15 @@ pub fn content(page: Page) -> PageContent {
             subtitle: "Fold a Corral down to its title and open it only when you need it.",
             master: Some(Field::RollupEnabled),
             sections: vec![
+                sec("Open a folded Corral", vec![
+                    choice(Scene::FoldHover, FOLD_OPEN_CHOICES[0].0, Field::RollupRequireClick, FOLD_OPEN_CHOICES[0].1).secondary(Field::RollupRequireDelay).g(&[Gate::Enable(Field::RollupEnabled)]),
+                    choice(Scene::FoldPause, FOLD_OPEN_CHOICES[1].0, Field::RollupRequireClick, FOLD_OPEN_CHOICES[1].1).secondary(Field::RollupRequireDelay).g(&[Gate::Enable(Field::RollupEnabled)]),
+                    choice(Scene::FoldClick, FOLD_OPEN_CHOICES[2].0, Field::RollupRequireClick, FOLD_OPEN_CHOICES[2].1).secondary(Field::RollupRequireDelay).g(&[Gate::Enable(Field::RollupEnabled)]),
+                ]),
                 sec("Folding", vec![
-                    Row::new(RowKind::Toggle, "Double-click a title to fold or unfold", Some("The quickest way to fold a single Corral.")).b(Field::RollupDoubleClick).g(&[Gate::Enable(Field::RollupEnabled)]),
-                    Row::new(RowKind::Toggle, "Fold Corrals docked at a screen edge", Some("Corrals pushed against the top or bottom edge fold automatically.")).b(Field::RollupOnDock).g(&[Gate::Enable(Field::RollupEnabled)]),
+                    toggle("Double-click a title to fold or unfold", Field::RollupDoubleClick).pic(Scene::TitleClick).g(&[Gate::Enable(Field::RollupEnabled)]),
+                    toggle("Fold Corrals docked at a screen edge", Field::RollupOnDock).pic(Scene::DockTop).g(&[Gate::Enable(Field::RollupEnabled)]),
                 ]),
-                sec("Opening", vec![
-                    Row::new(RowKind::Segmented, "Open a folded Corral", Some("On hover is fastest; On click never opens by accident."))
-                        .b(Field::RollupRequireClick).secondary(Field::RollupRequireDelay)
-                        .choices(FOLD_OPEN_CHOICES).g(&[Gate::Enable(Field::RollupEnabled)]),
-                ]),
-                sec("", vec![Row::new(RowKind::Expander, "How it works", None).lines(&[
-                    "Double-click a Corral title to fold it, and again to unfold it.",
-                    "Point at a folded title to see its icons; move away and it folds again.",
-                    "Drag a Corral to the top or bottom edge of the screen to dock it there.",
-                ], false).g(&[Gate::Enable(Field::RollupEnabled)])]),
             ],
         },
         // 4.8
@@ -522,6 +529,11 @@ pub fn content(page: Page) -> PageContent {
             subtitle: "Stack several Corrals in one place and switch between them with tabs.",
             master: None,
             sections: vec![
+                sec("", vec![
+                    scene(Scene::TabDrop, "Drop one Corral onto another"),
+                    scene(Scene::TabOut, "Drag a tab away to split it off"),
+                    scene(Scene::TabSwap, "Hold Shift and drag a tab to reorder"),
+                ]),
                 sec("Tab style", vec![
                     Row::new(RowKind::TabStyleTile, "Menu only", None).v(Field::TabsStyle, 0),
                     Row::new(RowKind::TabStyleTile, "Flat", None).v(Field::TabsStyle, 1),
@@ -529,51 +541,49 @@ pub fn content(page: Page) -> PageContent {
                     Row::new(RowKind::TabStyleTile, "Rounded", None).v(Field::TabsStyle, 3),
                 ]),
                 sec("Behavior", vec![
-                    Row::new(RowKind::Toggle, "Make tabs by dropping one Corral onto another", Some("Turn off to stop new tab groups. Existing tabs stay.")).b(Field::TabsCreate),
-                    Row::new(RowKind::Toggle, "Ask before combining Corrals", Some("Confirm each time you drop a Corral onto another one.")).b(Field::TabsConfirm),
-                    Row::new(RowKind::Toggle, "Switch tabs on hover", Some("Point at a tab to show it, without clicking.")).b(Field::TabsMouseover),
-                    Row::new(RowKind::Toggle, "Wait briefly before switching", Some("Avoids switching when the pointer just passes over a tab.")).b(Field::TabsMouseoverDelay).g(&[Gate::Show(Field::TabsMouseover)]),
-                    Row::new(RowKind::Toggle, "Color each tab like its Corral", Some("Shown when at least one Corral has its own color.")).b(Field::TabsColors).g(&[Gate::Show(Field::TabsColorsVisible)]),
+                    toggle("Make tabs by dropping one Corral onto another", Field::TabsCreate).pic(Scene::DropOn),
+                    toggle("Ask before combining Corrals", Field::TabsConfirm).pic(Scene::Ask),
+                    toggle("Switch tabs on hover", Field::TabsMouseover).pic(Scene::TabHover),
+                    toggle("Wait briefly before switching", Field::TabsMouseoverDelay).pic(Scene::TabDelay).g(&[Gate::Show(Field::TabsMouseover)]),
+                    toggle("Color each tab like its Corral", Field::TabsColors).pic(Scene::TabColor).g(&[Gate::Show(Field::TabsColorsVisible)]),
                 ]),
-                sec("", vec![Row::new(RowKind::Expander, "How it works", None).lines(&[
-                    "Drop one Corral onto another to stack them as tabs.",
-                    "Hold Shift and drag a tab to reorder it, or drag it away to make it a separate Corral again.",
-                ], false)]),
             ],
         },
         Page::Pages => PageContent {
             title: "Ranges",
-            subtitle: "Organize icons and Corrals across separate desktop pages and slide between them. Not related to Windows virtual desktops.",
+            subtitle: "Separate desktops for your icons and Corrals. Not the same as Windows virtual desktops.",
             master: Some(Field::SwipeEnabled),
             sections: vec![
-                sec("", vec![Row::new(RowKind::Expander, "How it works", None).lines(&[
-                    "Pull the left or right edge of the desktop sideways to move to the next Range.",
-                    "To add a Range or carry an item over, drag it to the screen edge and hold it there for a moment.",
-                    "With the keyboard: click the desktop, then press Alt + Left or Alt + Right.",
-                    "Give a Range a name and it can have its own shortcut, which works from any app.",
-                    "A named Range can also show by itself when an app such as a game opens, and go back when it closes: right-click the app's icon on the desktop, or choose Edit, then Show when an app opens.",
-                ], false)]),
-                sec("Switch Ranges by", vec![
-                    Row::new(RowKind::CheckRow, "Pulling a screen edge", None).b(Field::SwipeDragEdge).g(&[Gate::Enable(Field::SwipeEnabled)]),
-                    Row::new(RowKind::CheckRow, "Swiping with two fingers", None).b(Field::SwipeTouch).g(&[Gate::Enable(Field::SwipeEnabled)]),
-                    Row::new(RowKind::CheckRow, "Alt + arrow keys or Alt + mouse wheel", None).b(Field::SwipeKeyboardWheel).g(&[Gate::Enable(Field::SwipeEnabled)]),
-                    Row::new(RowKind::CheckRow, "Dragging with the middle button", None).b(Field::SwipeMiddleDrag).g(&[Gate::Enable(Field::SwipeEnabled)]),
-                    Row::new(RowKind::CheckRow, "Dragging with both buttons", None).b(Field::SwipeDualDrag).g(&[Gate::Enable(Field::SwipeEnabled)]),
-                ]),
-                sec("Animation", vec![
-                    Row::new(RowKind::Segmented, "Animation", Some("How the desktop moves when you change Range.")).b(Field::SwipeAnimate).secondary(Field::SwipeBounce).choices(ANIMATION_CHOICES).g(&[Gate::Enable(Field::SwipeEnabled)]),
-                    Row::new(RowKind::Toggle, "Show hidden icons when you change Range", Some("Brings back icons hidden by Clear view.")).b(Field::SwipeShowIcons).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                sec("", vec![
+                    scene(Scene::RangePull, "Pull a screen edge to change Range"),
+                    scene(Scene::RangeCarry, "Hold an icon at the edge to carry it over"),
+                    scene(Scene::RangeApp, "An app can bring its own Range: right-click its icon"),
                 ]),
                 sec("Your Ranges", (0..super::ranges::TITLES.len())
                     .map(|n| Row::new(RowKind::ButtonRow, super::ranges::TITLES[n], None).button(super::ranges::EDIT, false).g(&RANGE_GATES[n]))
-                    .chain([Row::new(RowKind::ButtonRow, super::ranges::NEW, Some("Another page for icons and Corrals.")).button(super::ranges::ADD, false)
+                    .chain([Row::new(RowKind::ButtonRow, super::ranges::NEW, None).button(super::ranges::ADD, false)
                         .g(&[Gate::RangeFree, Gate::Enable(Field::SwipeEnabled)])])
                     .collect()),
+                sec("Switch Ranges by", vec![
+                    Row::new(RowKind::CheckRow, "Pulling a screen edge", None).pic(Scene::EdgePull).b(Field::SwipeDragEdge).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                    Row::new(RowKind::CheckRow, "Swiping with two fingers", None).pic(Scene::Fingers).b(Field::SwipeTouch).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                    Row::new(RowKind::CheckRow, "Alt + arrow keys or Alt + mouse wheel", None).pic(Scene::AltKeys).b(Field::SwipeKeyboardWheel).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                    Row::new(RowKind::CheckRow, "Dragging with the middle button", None).pic(Scene::MiddleDrag).b(Field::SwipeMiddleDrag).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                    Row::new(RowKind::CheckRow, "Dragging with both buttons", None).pic(Scene::BothDrag).b(Field::SwipeDualDrag).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                ]),
+                sec("Animation", vec![
+                    choice(Scene::SlideOff, ANIMATION_CHOICES[0].0, Field::SwipeAnimate, ANIMATION_CHOICES[0].1).secondary(Field::SwipeBounce).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                    choice(Scene::Slide, ANIMATION_CHOICES[1].0, Field::SwipeAnimate, ANIMATION_CHOICES[1].1).secondary(Field::SwipeBounce).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                    choice(Scene::Bounce, ANIMATION_CHOICES[2].0, Field::SwipeAnimate, ANIMATION_CHOICES[2].1).secondary(Field::SwipeBounce).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                ]),
+                sec("", vec![
+                    toggle("Show hidden icons when you change Range", Field::SwipeShowIcons).pic(Scene::SlideShows).g(&[Gate::Enable(Field::SwipeEnabled)]),
+                ]),
             ],
         },
         Page::Rules => PageContent {
             title: "Round-up",
-            subtitle: "Round-up sends icons to Corrals using the criteria you choose.",
+            subtitle: "Send new desktop icons to the right Corral automatically.",
             master: None,
             // The Round-up page is drawn by `rules_page`; only the title metadata is read from here.
             sections: vec![],
@@ -585,21 +595,25 @@ pub fn content(page: Page) -> PageContent {
             master: None,
             sections: vec![
                 sec("When monitors change", vec![
-                    Row::new(RowKind::RadioRow, "Remember a layout for each monitor setup", Some("Works with one or more monitors. Recommended.")).v(Field::LayoutPreserve, 2),
-                    Row::new(RowKind::RadioRow, "Scale Corrals to fit the display", Some("For a single monitor whose resolution changes.")).v(Field::LayoutPreserve, 1),
-                    Row::new(RowKind::RadioRow, "Don't adjust", Some("Corrals keep their pixel positions and can end up off screen.")).v(Field::LayoutPreserve, 0),
-                    Row::new(RowKind::ButtonRow, "Swap monitors", Some("Move the Corrals of your first two monitors to the other screen.")).button("Swap", false).g(&[Gate::MultiMonitor]),
-                    Row::new(RowKind::ButtonRow, "This desk setup", None).button("Saved setups…", false).g(&[Gate::DeskSetups]),
+                    choice(Scene::EachSetup, "Remember each setup", Field::LayoutPreserve, 2),
+                    choice(Scene::ScaleToFit, "Scale to fit the display", Field::LayoutPreserve, 1),
+                    choice(Scene::KeepPlace, "Don't adjust", Field::LayoutPreserve, 0),
                 ]).when(&[Gate::LayoutAuto]),
+                sec("", vec![
+                    Row::new(RowKind::ButtonRow, "This desk setup", None).button("Saved setups…", false),
+                ]).when(&[Gate::LayoutAuto, Gate::DeskSetups]),
+                sec("", vec![
+                    Row::new(RowKind::ButtonRow, "Swap monitors", Some("Move the Corrals of your first two monitors to the other screen.")).button("Swap", false),
+                ]).when(&[Gate::LayoutAuto, Gate::MultiMonitor]),
                 sec("Snapping", vec![
-                    Row::new(RowKind::Toggle, "Snap Corrals while moving", Some("Corrals jump to neighbouring edges and to each other.")).b(Field::SnapEnabled),
-                    Row::new(RowKind::Toggle, "Keep a gap between Corrals", Some("Snapped Corrals stay a little apart.")).b(Field::SnapSpaced).g(&[Gate::Enable(Field::SnapEnabled)]),
+                    toggle("Snap Corrals while moving", Field::SnapEnabled).pic(Scene::Snap),
+                    toggle("Keep a gap between Corrals", Field::SnapSpaced).pic(Scene::Gap).g(&[Gate::Enable(Field::SnapEnabled)]),
                     Row::new(RowKind::Stepper, "Gap", Some("In pixels at 100 % scaling.")).range(0,100,1).g(&[Gate::Enable(Field::SnapEnabled), Gate::Enable(Field::SnapSpaced)]),
-                    Row::new(RowKind::Toggle, "Resize in whole icon cells", Some("Edges stop where a full row or column of icons fits.")).b(Field::SnapSizes).g(&[Gate::Enable(Field::SnapEnabled)]),
-                    Row::new(RowKind::Toggle, "Align edges with nearby Corrals", Some("Guides appear when edges line up.")).b(Field::SnapLines).g(&[Gate::Enable(Field::SnapEnabled)]),
+                    toggle("Resize in whole icon cells", Field::SnapSizes).pic(Scene::Cells).g(&[Gate::Enable(Field::SnapEnabled)]),
+                    toggle("Align edges with nearby Corrals", Field::SnapLines).pic(Scene::Align).g(&[Gate::Enable(Field::SnapEnabled)]),
                 ]),
-                sec("", vec![Row::new(RowKind::InfoBox, "Hold Shift to skip snapping", Some("While you drag or resize a Corral, Shift turns snapping off for that move."))]),
-                sec("Icon spacing", vec![Row::new(RowKind::Toggle, "Match the desktop icon spacing", Some("Corrals use the same spacing as the desktop. Windows' own spacing is never changed.")).b(Field::GroupSpacingMatchesDesktop)]),
+                sec("", vec![Row::new(RowKind::InfoBox, "Hold Shift while you drag or resize to skip snapping.", None)]),
+                sec("Icon spacing", vec![toggle("Match the desktop icon spacing", Field::GroupSpacingMatchesDesktop).pic(Scene::Spacing)]),
             ],
         },
         Page::Backups => PageContent {
@@ -608,11 +622,11 @@ pub fn content(page: Page) -> PageContent {
             master: None,
             sections: vec![
                 sec("", vec![
-                    Row::new(RowKind::ButtonRow, "Save a backup now", Some("Includes every Corral, Gate and tab on all monitors.")).button(super::backups::SAVE_TEXT, true),
-                    Row::new(RowKind::Toggle, "Save a backup every day", Some("Corral keeps the daily backups of the last seven days.")).b(Field::DailyBackups),
+                    Row::new(RowKind::ButtonRow, "Save a backup now", None).button(super::backups::SAVE_TEXT, true),
+                    Row::new(RowKind::Toggle, "Save a backup every day", Some("Keeps the last seven days.")).b(Field::DailyBackups),
                 ]),
                 sec("Saved backups", vec![TILES_ROW]),
-                sec("", vec![Row::new(RowKind::InfoBox, "Restoring is safe to try", Some("Before a restore, Corral offers to back up the current layout first. Files on the desktop are never moved or deleted."))]),
+                sec("", vec![Row::new(RowKind::InfoBox, "Restoring is safe to try", Some("Corral offers to save the current layout first. Your files are never moved or deleted."))]),
             ],
         },
         // Corral identity and settings-folder action (approved redesign section 7).
@@ -625,7 +639,7 @@ pub fn content(page: Page) -> PageContent {
                 sec("", vec![card_l("An independent desktop organizer for Windows: Corrals, Folder Gates, Tabs, Ranges and more.", "Free software under the GNU General Public License, version 3 or later.")]),
                 sec("Manage", vec![
                     Row::new(RowKind::ButtonRow, crate::update::ROW, None).button(update.button(), matches!(update, crate::update::State::Available(_))),
-                    Row::new(RowKind::ButtonRow, crate::report::ROW, Some("Opens GitHub in your browser, after showing you the text.")).button("Report…", false),
+                    Row::new(RowKind::ButtonRow, crate::report::ROW, Some("Post it on GitHub or copy the text.")).button("Report…", false),
                     Row::new(RowKind::ButtonRow, "Settings and layouts", None).button("Open folder", false),
                     Row::new(RowKind::ButtonRow, crate::removal::ROW, Some("Your files, folders and shortcuts stay where they are.")).button("Remove…", false),
                 ]),
@@ -692,7 +706,7 @@ pub fn combo_choices_for_build(field: Field, current: i64, build: u32) -> Vec<(S
             .map(|(t, v)| (t.to_string(), *v))
             .collect::<Vec<_>>()
     };
-    match field {
+    let mut choices = match field {
         Field::AutoHideIdle => IDLE_CHOICES
             .iter()
             .map(|(t, v)| (t.to_string(), *v))
@@ -708,9 +722,9 @@ pub fn combo_choices_for_build(field: Field, current: i64, build: u32) -> Vec<(S
         // The order of `finish::Finish::ALL`.
         Field::SurfaceFinish => list(&[("Plain", 0), ("Glass", 1), ("Frosted", 2), ("Fine outline", 3), ("Fading", 4), ("Glowing edge", 5)]),
         Field::CreateCorralMode => list(&[
-            ("Either button", 0),
-            ("Left button", 1),
-            ("Right button", 2),
+            ("Either mouse button", 0),
+            ("Left mouse button", 1),
+            ("Right mouse button", 2),
         ]),
         Field::QuickHideWhat => list(&[
             ("Hide desktop icons and Corrals", 0),
@@ -745,8 +759,11 @@ pub fn combo_choices_for_build(field: Field, current: i64, build: u32) -> Vec<(S
             .iter()
             .map(|(t, v)| (t.replace("Control", "Ctrl"), *v as i64))
             .collect(),
+        Field::Language => list(crate::lang::CHOICES),
         _ => Vec::new(),
-    }
+    };
+    for (text, _) in &mut choices { *text = tr(text).to_string() }
+    choices
 }
 
 #[cfg(test)]
@@ -765,19 +782,16 @@ mod tests {
         assert_eq!(page.master, Some(Field::RollupEnabled));
         assert_eq!(
             page.sections.iter().map(|s| s.header).collect::<Vec<_>>(),
-            ["Folding", "Opening", ""]
+            ["Open a folded Corral", "Folding"]
         );
         let rows: Vec<_> = page.sections.iter().flat_map(|s| &s.rows).collect();
-        assert_eq!(rows.len(), 4);
-        assert_eq!(rows[0].bind, Some(Field::RollupDoubleClick));
-        assert_eq!(rows[1].bind, Some(Field::RollupOnDock));
-        assert_eq!(rows[2].kind, RowKind::Segmented);
-        assert_eq!(rows[2].choices, FOLD_OPEN_CHOICES);
-        assert_eq!(rows[2].bind, Some(Field::RollupRequireClick));
-        assert_eq!(rows[2].secondary_bind, Some(Field::RollupRequireDelay));
-        assert_eq!(rows[3].kind, RowKind::Expander);
-        assert!(!rows[3].expanded);
-        assert_eq!(rows[3].lines.len(), 3);
+        assert_eq!(rows.len(), 5);
+        for (row, (text, value)) in rows.iter().zip(FOLD_OPEN_CHOICES) {
+            assert_eq!((row.kind, row.text, row.value), (RowKind::PictureTile, *text, *value));
+            assert_eq!((row.bind, row.secondary_bind), (Some(Field::RollupRequireClick), Some(Field::RollupRequireDelay)));
+        }
+        assert_eq!(rows[3].bind, Some(Field::RollupDoubleClick));
+        assert_eq!(rows[4].bind, Some(Field::RollupOnDock));
         let mut settings = Settings::default();
         for on in [false, true] {
             settings.set(Field::RollupEnabled, i64::from(on));
@@ -786,8 +800,8 @@ mod tests {
             }
         }
         for (row, field) in [
-            (rows[0], Field::RollupDoubleClick),
-            (rows[1], Field::RollupOnDock),
+            (rows[3], Field::RollupDoubleClick),
+            (rows[4], Field::RollupOnDock),
         ] {
             for value in [0, 1] {
                 settings.set(field, value);
@@ -800,7 +814,7 @@ mod tests {
 
     #[test]
     fn fold_open_mode_maps_every_stored_pair_and_preserves_delay_on_click() {
-        let row = content(Page::Rollup).sections[1].rows[0];
+        let row = content(Page::Rollup).sections[0].rows[0];
         for click in [0, 1] {
             for delay in [0, 1] {
                 let mut settings = Settings::default();
@@ -832,14 +846,12 @@ mod tests {
     }
 
     #[test]
-    fn folder_gates_inline_help_and_inheritance_binding() {
+    fn folder_gates_pictures_and_inheritance_binding() {
         let page = content(Page::FolderPortals);
         assert_eq!(page.master, None);
         assert_eq!(page.sections.len(), 2);
-        let help = page.sections[0].rows[0];
-        assert_eq!(help.kind, RowKind::Expander);
-        assert!(help.expanded);
-        assert_eq!(help.lines.len(), 3);
+        assert!(page.sections[0].rows.iter().all(|r| r.kind == RowKind::Scene && r.picture.is_some_and(|p| !p.small())));
+        assert!(page.subtitle.contains("never deletes the folder"));
         let toggle = page.sections[1].rows[0];
         assert_eq!(toggle.kind, RowKind::Toggle);
         assert_eq!(toggle.bind, Some(Field::InheritViewFromParent));
@@ -974,7 +986,7 @@ mod tests {
         let c = content(Page::Peek);
         assert_eq!(
             c.sections.iter().map(|s| s.header).collect::<Vec<_>>(),
-            ["", "Shortcuts", "Tray icon", "Screen corner"] // the first section is the hook-failure warning
+            ["", "", "Shortcuts", "Tray icon", "Screen corner"] // the first section is the hook-failure warning
         );
         for build in [19045, 21999, 22000, 22631, 26099, 26100, 26200] {
             with_build(build, || {
@@ -1155,13 +1167,12 @@ mod tests {
         let mut s = Settings::default();
         let c = content(Page::Hide);
         assert_eq!(c.master, Some(Field::QuickHideEnabled));
-        assert!(c.sections[0].rows[0].expanded);
-        let hide = c.sections[1].rows[0];
-        assert_eq!(hide.kind, RowKind::Segmented);
-        assert_eq!(hide.choices, HIDE_CHOICES);
+        for (row, (text, value)) in c.sections[0].rows.iter().zip(HIDE_CHOICES) {
+            assert_eq!((row.kind, row.bind, row.text, row.value), (RowKind::PictureTile, Some(Field::QuickHideWhat), *text, *value));
+        }
         for on in [0, 1] {
             s.set(Field::QuickHideEnabled, on);
-            assert!(enabled(Page::Hide, &s, "Hide"));
+            assert!(enabled(Page::Hide, &s, "Everything"));
             assert!(enabled(Page::Hide, &s, "Hide names and icons") && enabled(Page::Hide, &s, "Shortcut"));
             for label in [
                 "Hide when the desktop is idle",
@@ -1191,23 +1202,23 @@ mod tests {
         assert_eq!(c.master, Some(Field::SwipeEnabled));
         assert!(
             c.subtitle
-                .contains("Not related to Windows virtual desktops.")
+                .contains("Not the same as Windows virtual desktops.")
         );
-        assert!(!c.sections[0].rows[0].expanded);
-        assert_eq!(c.sections[1].rows.len(), 5);
+        assert!(c.sections[0].rows.iter().all(|r| r.kind == RowKind::Scene));
+        assert_eq!(c.sections[2].rows.len(), 5);
         assert!(
-            c.sections[1]
+            c.sections[2]
                 .rows
                 .iter()
                 .all(|r| r.kind == RowKind::CheckRow)
         );
         for on in [0, 1] {
             s.set(Field::SwipeEnabled, on);
-            for row in c.sections[1].rows.iter().chain(&c.sections[2].rows) {
+            for row in c.sections[2..].iter().flat_map(|s| &s.rows) {
                 assert_eq!(enabled(Page::Pages, &s, row.text), on == 1);
             }
         }
-        let ranges = &c.sections[3];
+        let ranges = &c.sections[1];
         let (add, list) = ranges.rows.split_last().unwrap();
         assert_eq!((add.text, add.button_text), (super::super::ranges::NEW, Some(super::super::ranges::ADD)));
         assert_eq!(list.len(), crate::pages::MAX_RANGES as usize);
@@ -1216,10 +1227,10 @@ mod tests {
             assert_eq!(row.gates, &[Gate::Range(n as u8), Gate::Enable(Field::SwipeEnabled)]);
         }
         s.swipe_animation_style = 0;
-        assert!(
-            enabled(Page::Pages, &s, "Animation"),
-            "Bounce remains selectable directly when animation is off"
-        );
+        assert!(enabled(Page::Pages, &s, "Bounce"), "remains selectable directly when animation is off");
+        for (row, (text, value)) in c.sections[3].rows.iter().zip(ANIMATION_CHOICES) {
+            assert_eq!((row.kind, row.text, row.value), (RowKind::PictureTile, *text, *value));
+        }
     }
 
     #[test]
@@ -1227,8 +1238,9 @@ mod tests {
         set_layout_flags(LayoutFlags::default());
         let mut s = Settings::default();
         let c = content(Page::Tabs);
+        assert!(c.sections[0].rows.iter().all(|r| r.kind == RowKind::Scene));
         assert_eq!(
-            c.sections[0]
+            c.sections[1]
                 .rows
                 .iter()
                 .map(|r| (r.kind, r.text, r.value))
@@ -1240,7 +1252,6 @@ mod tests {
                 (RowKind::TabStyleTile, "Rounded", 3)
             ]
         );
-        assert!(!c.sections[2].rows[0].expanded);
         assert!(!texts(Page::Tabs, &s).contains(&"Wait briefly before switching".to_string()));
         s.set(Field::TabsMouseover, 1);
         assert!(texts(Page::Tabs, &s).contains(&"Wait briefly before switching".to_string()));
@@ -1267,7 +1278,7 @@ mod tests {
     fn camouflage_page_keeps_applicability_gate_with_a_master_and_named_blur() {
         set_layout_flags(LayoutFlags::default());
         let mut s = Settings::default();
-        assert_eq!(texts(Page::Camouflage, &s), ["How it works"]);
+        assert!(texts(Page::Camouflage, &s).is_empty());
         s.set(Field::BlendIcons, 1);
         let visible = [
             "## Blending",
@@ -1279,7 +1290,6 @@ mod tests {
             "## Show real colors",
             "When you point at a Corral",
             "While the desktop is active",
-            "How it works",
         ];
         assert_eq!(texts(Page::Camouflage, &s), visible);
         s.set(Field::BlendIcons, 0);

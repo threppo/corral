@@ -6,6 +6,7 @@ use super::cache::{MonitorCache, MonitorInput, build_monitor};
 use super::composite::{Blend, Layer};
 use super::crossfade::Crossfade;
 use super::level::{Level, blend_levels};
+use super::live::Live;
 use super::monitors::{self, Monitor};
 use super::source::{self, SourceId, WicDecoder};
 use std::collections::HashSet;
@@ -145,6 +146,8 @@ struct Shared {
     current: Option<Arc<Snapshot>>,
     fade: Option<(Arc<Snapshot>, Crossfade)>,
     slideshow: bool,
+    /// When to look at the live wallpaper (or for one) again.
+    next_look: Option<Instant>,
     worker_started: bool,
     /// The worker took a job and has not published yet.
     busy: bool,
@@ -179,6 +182,7 @@ fn hub() -> &'static Hub {
             current: None,
             fade: None,
             slideshow: false,
+            next_look: None,
             worker_started: false,
             busy: false,
             settings_only: false,
@@ -402,6 +406,8 @@ struct Job {
     need: Need,
     previous: Option<Arc<Snapshot>>,
     was_fading: Option<(Arc<Snapshot>, Crossfade)>,
+    /// Nobody asked: only look whether the live wallpaper shows another picture.
+    look: bool,
 }
 
 /// Block until a request is due, a slideshow poll is due, or a cross-fade frame is due.
@@ -424,10 +430,16 @@ fn wait_for_job() -> Job {
                 need: guard.need(),
                 previous: guard.current.clone(),
                 was_fading: guard.fade.clone(),
+                look: false,
             };
         }
         let active = guard.need().any();
         let fading = guard.fade.is_some();
+        if active && !fading && guard.next_look.is_some_and(|due| due <= now) {
+            guard.next_look = None;
+            guard.busy = true;
+            return Job { radius: guard.radius, need: guard.need(), previous: guard.current.clone(), was_fading: None, look: true };
+        }
         let polling = !fading && guard.pending.is_none() && guard.slideshow && active;
         let timeout = if fading {
             Some(FADE_FRAME)
@@ -438,6 +450,10 @@ fn wait_for_job() -> Job {
         } else {
             None
         };
+        // The live wallpaper is looked at between all that.
+        let look = guard.next_look.filter(|_| active && !fading).map(|due| due.saturating_duration_since(now));
+        let looking = look.is_some_and(|l| timeout.is_none_or(|t| l < t));
+        let timeout = if looking { look } else { timeout };
         match timeout {
             Some(d) => {
                 let (g, result) = hub().wake.wait_timeout(guard, d).unwrap_or_else(|p| p.into_inner());
@@ -448,7 +464,7 @@ fn wait_for_job() -> Job {
                         drop(guard);
                         notify();
                         guard = lock();
-                    } else if polling && guard.pending.is_none() {
+                    } else if polling && !looking && guard.pending.is_none() {
                         // Slideshow poll: compare the sources again.
                         guard.pending = Some(Instant::now());
                     }
@@ -461,25 +477,32 @@ fn wait_for_job() -> Job {
 
 fn worker_main() {
     source::init_apartment();
-    let decoder = WicDecoder::new().ok();
+    let mut decoder = WicDecoder::new().ok();
     if decoder.is_none() {
         DECODER_FAILED.store(true, Ordering::Relaxed);
     }
     let mut caches: Vec<MonitorCache> = Vec::new();
     let mut attempts = 0u32;
+    let mut live = Live::default();
     loop {
-        let Job { radius, need, previous, was_fading } = wait_for_job();
+        let Job { radius, need, previous, was_fading, look } = wait_for_job();
         if !need.any() {
             caches.clear();
+            live = Live::default();
             continue;
         }
-        let Some(decoder) = decoder.as_ref() else {
+        let Some(decoder) = decoder.as_mut() else {
             log_once(&SourceId::Solid(0), "no image decoder");
             DECODER_FAILED.store(true, Ordering::Relaxed);
             lock().pending = None;
             continue;
         };
-        let (snapshot, slideshow, retry) = build_snapshot(&mut caches, decoder, radius, need);
+        let known = live.picture().is_some();
+        let another = if look || !known { live.look() } else { false };
+        lock().next_look = Some(Instant::now() + live.pause());
+        if look && !another { continue }
+        decoder.live = live.picture().map(|(frame, _)| frame);
+        let (snapshot, slideshow, retry) = build_snapshot(&mut caches, decoder, radius, need, live.picture().map(|(_, stamp)| stamp));
         let snapshot = Arc::new(snapshot);
         let mut s = lock();
         // A read that failed just now (a locked file) is tried again, a few times at most.
@@ -526,7 +549,7 @@ fn worker_main() {
 
 /// Build the snapshot for the current monitors and desktop state. Returns it, whether a slideshow is
 /// running, and whether a read failed just now and should be tried again.
-fn build_snapshot(caches: &mut Vec<MonitorCache>, decoder: &WicDecoder, radius: f32, need: Need) -> (Snapshot, bool, bool) {
+fn build_snapshot(caches: &mut Vec<MonitorCache>, decoder: &WicDecoder, radius: f32, need: Need, live: Option<u64>) -> (Snapshot, bool, bool) {
     let list: Vec<Monitor> = monitors::enumerate();
     let rects: Vec<[i32; 4]> = list.iter().map(|m| m.rect).collect();
     let virtual_rect = monitors::virtual_rect(&list);
@@ -536,7 +559,7 @@ fn build_snapshot(caches: &mut Vec<MonitorCache>, decoder: &WicDecoder, radius: 
     let mut sets = Vec::with_capacity(list.len());
     let mut retry = false;
     for (i, monitor) in list.iter().enumerate() {
-        let source = source::pick_source(query.paths.get(i).map_or("", String::as_str), &query.system_path, query.background, &source::file_stamp);
+        let source = live.map(SourceId::Live).unwrap_or_else(|| source::pick_source(query.paths.get(i).map_or("", String::as_str), &query.system_path, query.background, &source::file_stamp));
         let input = MonitorInput {
             canvas: monitor.rect,
             dpi: monitor.dpi,

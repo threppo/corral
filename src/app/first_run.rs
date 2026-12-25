@@ -77,11 +77,11 @@ fn untouched(layout: &Layout) -> bool {
 
 fn spec() -> DialogSpec {
     let mut spec = DialogSpec::new(
-        "Sort your desktop?",
-        "Corral can put your desktop icons into Corrals named Programs, Files and Folders, and add a Gate that shows your Downloads folder. Your files stay exactly where they are, and you can move or remove any of this later.",
-        "Sort my desktop",
+        crate::lang::tr("Sort your desktop?"),
+        crate::lang::tr("Corral can put your desktop icons into Corrals named Programs, Files and Folders, and add a Gate that shows your Downloads folder. Your files stay exactly where they are, and you can move or remove any of this later."),
+        crate::lang::tr("Sort my desktop"),
     );
-    spec.secondary = Some("Not now".into());
+    spec.secondary = Some(crate::lang::tr("Not now").into());
     spec
 }
 
@@ -377,7 +377,7 @@ fn sort(
     let categories = [Category::Programs, Category::Files, Category::Folders];
     for (index, (category, title)) in categories
         .into_iter()
-        .zip(["Programs", "Files", "Folders"])
+        .zip([crate::lang::tr("Programs"), crate::lang::tr("Files"), crate::lang::tr("Folders")])
         .enumerate()
     {
         let names: Vec<_> = facts
@@ -405,7 +405,7 @@ fn sort(
         add_group(
             layout,
             monitor,
-            "Downloads",
+            crate::lang::tr("Downloads"),
             body,
             GroupContent::Portal { path },
             page,
@@ -495,14 +495,7 @@ impl App {
                 self.settings.group_spacing_matches_desktop,
             ));
             let metrics = crate::group_paint::metrics(monitor.dpi);
-            // Reserve the separated-tab gap as well, so every title style stays on screen.
-            let strip = if self.settings.label_mode >= 1 {
-                metrics.title_h
-                    + metrics.gap
-                    + crate::group_paint::px(crate::group_paint::SEGMENT_BODY_GAP, monitor.dpi)
-            } else {
-                0
-            };
+            let strip = if self.settings.label_mode >= 1 { metrics.title_h + metrics.gap } else { 0 };
             let mut counts = [0; 3];
             for item in facts {
                 if let Some(category) = classify(item) {

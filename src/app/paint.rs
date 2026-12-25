@@ -90,7 +90,7 @@ impl App {
                     }
                 }
                 if todos > 0 {
-                    format!("{done}/{todos}")
+                    crate::trf!("{} of {}", done, todos)
                 } else {
                     lines.iter().filter(|l| !l.text.trim().is_empty()).count().to_string()
                 }
@@ -235,23 +235,23 @@ impl App {
             let Some((title, detail)) = crate::portal::error_text(*kind) else { return Vec::new() };
             return vec![(title, true), (detail, false), (self.private_text(path), false)];
         }
-        if !view.loaded { return vec![("Opening folder...".to_string(), false)]; }
+        if !view.loaded { return vec![(crate::lang::tr("Opening folder...").to_string(), false)]; }
         let Some(group) = self.layout.groups.iter().find(|g| g.id == id) else { return Vec::new() };
         if !self.group_members(group).is_empty() { return Vec::new(); }
         if self.group_search.is_filtered(id) {
-            return vec![("No matching items.".to_string(), false)];
+            return vec![(crate::lang::tr("No matching items.").to_string(), false)];
         }
         if self.has_sections(id) { return Vec::new(); } // the headings stand there
         if self.items.iter().any(|i| i.gate == Some(id)) {
-            return vec![("No items match the active filter.".to_string(), false)];
+            return vec![(crate::lang::tr("No items match the active filter.").to_string(), false)];
         }
-        vec![("This folder is empty.".to_string(), false)]
+        vec![(crate::lang::tr("This folder is empty.").to_string(), false)]
     }
 
     /// What an empty Corral is for, unless something else explains it (a search, a locked desktop, a Gate, a note).
     fn empty_corral_hint(&self, group: &model::Group) -> Option<&'static str> {
         let empty = matches!(&group.content, GroupContent::Items { items } if items.is_empty());
-        (empty && !self.has_sections(group.id) && !self.layout.desktop_locked && !self.group_search.is_filtered(group.id)).then_some("Drop files here")
+        (empty && !self.has_sections(group.id) && !self.layout.desktop_locked && !self.group_search.is_filtered(group.id)).then_some(crate::lang::tr("Drop files here"))
     }
 
     /// The Corral or Gate an item belongs to: a Corral by its stored list, a Gate by the folder it shows.
@@ -366,8 +366,15 @@ impl App {
                 }
             }
             super::pages_glue::register_touch(hwnd);
+            super::shadow::attach(hwnd, |rect| create_layer(w!("CorralShadow"), self.parent, self.detached(), rect, self.surface_hwnd, self.instance));
+            if !self.detached() {
+                // Below every Corral, above the loose icons.
+                for low in [super::shadow::of(hwnd), Some(self.surface_hwnd)].into_iter().flatten() {
+                    unsafe { let _ = SetWindowPos(low, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+                }
+            }
             self.groups.push(GroupWindow { id: group.id, hwnd, surface, rect, title: Rect::default(), body: Rect::default(), glyph: Rect::default(), menu_glyph: Rect::default(), close_glyph: Rect::default(), up_glyph: Rect::default(), tab_list: Rect::default(), tab_hover: None, strip_hot: false, hot_button: None,
-                segments: Vec::new(), segment_hot: None, segment_hover: Default::default() });
+                segments: Vec::new(), segment_hot: None, segment_hover: Default::default(), shadow: None });
             if tabs::body_visible(&self.layout.groups, &group) {
                 self.ensure_drop_target(hwnd, DropSite::Group(group.id));
             } else {
@@ -384,7 +391,7 @@ impl App {
             weight: 400,
             color: style::LABEL_TEXT,
             align: Align::Center,
-            shadow: Some((style::LABEL_SHADOW, 1.0, 1.0)),
+            shadow: Some(style::LABEL_SHADOW),
         }
     }
 
@@ -403,8 +410,7 @@ impl App {
         let sz = (14.0 * scale).max(12.0);
         let pill = RectF::new(icon_rect.right - sz + 2.0 * scale, icon_rect.top - 1.0 * scale, icon_rect.right + 2.0 * scale, icon_rect.top + sz - 1.0 * scale);
         // Amber with a dark edge: it must show on a white page icon and on a dark Corral.
-        ctx.fill_rounded_rect(pill, sz * 0.5, Rgba::new(235, 170, 68, 255))?;
-        ctx.stroke_rounded_rect(pill, sz * 0.5, 1.0, Rgba::new(24, 26, 32, 150))?;
+        ctx.framed_rounded_rect(pill, sz * 0.5, 1.0, Rgba::new(235, 170, 68, 255), Rgba::new(98, 74, 38, 255))?;
         let glyph = TextStyle {
             family: crate::glyphs::FLUENT,
             size_px: 8.5 * scale,
@@ -436,14 +442,9 @@ impl App {
         let a = f.effects.label_alpha;
         text.color = Rgba::new(c[0], c[1], c[2], a);
         // Dark labels get a light halo: a black shadow only smudges them.
-        if let Some((sc, _, _)) = text.shadow.as_mut().filter(|_| !group_paint::prefers_dark_backdrop(c)) {
-            *sc = Rgba::new(255, 255, 255, 130);
-        }
-        if a < 255 {
-            if let Some((mut sc, sx, sy)) = text.shadow {
-                sc.a = ((sc.a as u32 * a as u32 + 127) / 255) as u8;
-                text.shadow = Some((sc, sx, sy));
-            }
+        if let Some(shadow) = text.shadow.as_mut() {
+            if !group_paint::prefers_dark_backdrop(c) { *shadow = Rgba::new(255, 255, 255, 130); }
+            shadow.a = ((shadow.a as u32 * a as u32 + 127) / 255) as u8;
         }
     }
 
@@ -455,7 +456,7 @@ impl App {
         Self::apply_label_fx(&mut text, fx);
         let label = text.color;
         text.color.a = ((text.color.a as u32 * 217 + 127) / 255) as u8;
-        if let Some((mut c, x, y)) = text.shadow { c.a = (c.a as f32 * 0.85) as u8; text.shadow = Some((c, x, y)); }
+        if let Some(shadow) = text.shadow.as_mut() { shadow.a = (shadow.a as f32 * 0.85) as u8; }
         let separator = Rgba { a: 64, ..label };
         let (method, reverse) = self.group_sort_indicator(id);
         ctx.with_clip(rect(grid.header), |ctx| {
@@ -526,6 +527,19 @@ impl App {
             }
         }
         ctx.draw_text(&item.shell.display_name, rect(slot.label), &text)
+    }
+
+    /// The plate behind an icon and its name: as wide as they need, and no taller.
+    #[allow(clippy::too_many_arguments)]
+    fn plate_rect(&self, ctx: &crate::render::Ctx, item: &Item, x: f32, y: f32, cell: (i32, i32), dpi: u32, icon: f32, fx: Option<&CellFx<'_>>) -> windows::core::Result<RectF> {
+        let (cw, ch, s) = (cell.0 as f32, cell.1 as f32, dpi as f32 / 96.0);
+        let mut text = self.label_style(dpi);
+        Self::apply_label_fx(&mut text, fx);
+        let label_top = y + icon + 8.0 * s;
+        let (width, bottom) = ctx.label_extent(&self.private_text(&item.shell.display_name), RectF::new(x + 2.0, label_top, x + cw - 2.0, y + ch), &text, if item.selected { 6 } else { 2 })?;
+        let half = ((width + 14.0 * s).max(icon + 28.0 * s).min(cw - 2.0) / 2.0).round();
+        let middle = (x + cw / 2.0).round();
+        Ok(RectF::new(middle - half, y.round(), middle + half, (label_top + bottom + 6.0 * s).min(y + ch).round()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -663,10 +677,10 @@ impl App {
                     continue;
                 }
                 if item.selected || super::item_drag::item_drop_highlight(&item.shell.parsing_name) {
-                    let (cw, ch) = self.loose_cell();
-                    let r = RectF::new(item.pos.0 as f32 + 1.0, item.pos.1 as f32 + 1.0, (item.pos.0 + cw) as f32 - 1.0, (item.pos.1 + ch) as f32 - 1.0);
-                    ctx.fill_rect(r, Self::qh_scaled(style::SELECTION_FILL, qh_alpha))?;
-                    ctx.stroke_rounded_rect(r, 0.0, 1.0, Self::qh_scaled(style::SELECTION_BORDER, qh_alpha))?;
+                    let r = self.plate_rect(ctx, item, item.pos.0 as f32, item.pos.1 as f32, self.loose_cell(), self.dpi(), self.icon_px as f32, None)?;
+                    let radius = style::PLATE_RADIUS * self.dpi() as f32 / 96.0;
+                    ctx.fill_rounded_rect(r, radius, Self::qh_scaled(style::LOOSE_FILL, qh_alpha))?;
+                    ctx.stroke_rounded_rect(r, radius, 1.0, Self::qh_scaled(style::LOOSE_RING, qh_alpha))?;
                 }
                 if qh_alpha == 255 {
                     let loose_fx = self.loose_fx_for(item, surface_origin, loose_backdrop.as_ref());
@@ -686,13 +700,13 @@ impl App {
                 let dpi = self.monitors.iter().find(|m| m.name == p.monitor).map_or(96, |m| m.dpi) as f32;
                 let theme = crate::settings_ui::kit::theme::Theme::new(crate::menu_theme::system_uses_light_theme());
                 let o = p.rect.outer.offset(-origin.0, -origin.1);
-                let radius = if self.settings.square_edges { 0.0 } else { 8.0 * dpi / 96.0 };
+                let radius = if self.settings.square_edges { 0.0 } else { group_paint::RADIUS as f32 * dpi / 96.0 };
                 let (l, t, r, b) = (o.left as f32, o.top as f32, o.right as f32, o.bottom as f32);
                 let stroke = (2.0 * dpi / 96.0).max(1.0);
                 let accent = theme.accent;
                 ctx.fill_rounded_rect(RectF::new(l, t, r, b), radius, Rgba { a: 36, ..accent })?;
-                ctx.stroke_rounded_rect(RectF::new(l + stroke / 2.0, t + stroke / 2.0, r - stroke / 2.0, b - stroke / 2.0), (radius - stroke / 2.0).max(0.0), stroke, accent)?;
-                ctx.stroke_rounded_rect(RectF::new(l - 0.5, t - 0.5, r + 0.5, b + 0.5), radius + 0.5, 1.0, Rgba { a: 153, ..theme.on_accent })?;
+                ctx.stroke_rounded_rect(RectF::new(l, t, r, b), radius, stroke, accent)?;
+                ctx.stroke_rounded_rect(RectF::new(l - 1.0, t - 1.0, r + 1.0, b + 1.0), radius + 1.0, 1.0, Rgba { a: 153, ..theme.on_accent })?;
             }
             // grid-snapping-spec 4.2: a guide line along each aligned edge while the snap holds
             for g in &self.snap_guides {
@@ -890,14 +904,12 @@ impl App {
             self.title_button_state(index, TitleButton::Up, up_enabled),
             self.title_button_state(index, TitleButton::Close, true),
         );
-        // A single Corral is drawn as a set with one tab, so the title looks the same in both (user decision 2026-11-04).
-        // Only the drawing: its hit rectangles stay those of a plain title, it has no tab to reorder or tear off.
-        let solo = draw_title && tab_members.len() < 2 && (group_paint::TABS_FLAT..=group_paint::TABS_ROUNDED).contains(&tab_style);
         let colors_on = self.settings.tabs_always_show_colors || self.settings.tabs_colored_per_tab_in_segment_view;
         let tab_items: Vec<group_paint::TabItem> = tab_cells.iter().map(|cell| {
             let member = tab_members[cell.index as usize];
             let member_look = crate::color_state::effective_of(&self.settings, &member.style);
-            let own = colors_on.then(|| group_paint::colorref_rgb(camouflage::recolor_colorref(member_look.color, self.group_effects(member))));
+            // Only a colour of its own: the shared one on every tab would hide which tab is open.
+            let own = (colors_on && member.style.color.is_some_and(|c| c != self.settings.color)).then(|| group_paint::colorref_rgb(camouflage::recolor_colorref(member_look.color, self.group_effects(member))));
             group_paint::TabItem {
                 title: title_metrics.titles.get(cell.index as usize).cloned().unwrap_or_default(), hit: cell.hit, active: member.id == group.id,
                 hovered: hovered_tab == Some(cell.index), own_color: own,
@@ -925,13 +937,6 @@ impl App {
                 }),
             }
         }).collect();
-        let tab_items = if solo {
-            let own = colors_on.then(|| group_paint::colorref_rgb(base_color));
-            vec![group_paint::TabItem { title: title_text.clone(), hit: title, active: true, hovered: false, own_color: own,
-                custom_text: (!look.text_auto).then(|| group_paint::colorref_rgb(fx.text)), weight, italic,
-                segment: Some(group_paint::SegmentChrome { layout, hover: if self.groups[index].strip_hot { hover } else { 0.0 }, buttons: hover,
-                    menu: menu_state, up: up_state, close: close_state }) }]
-        } else { tab_items };
         let high_contrast = group_paint::high_contrast();
         let paint = group_paint::PaintInputs {
             outer: Rect::new(0, 0, w, h),
@@ -948,7 +953,7 @@ impl App {
             reveal,
             strip_hover: if self.groups[index].strip_hot { hover } else { 0.0 },
             text: if look.text_auto { group_paint::TextMode::Auto } else { group_paint::TextMode::Custom(group_paint::colorref_rgb(fx.text)) },
-            backdrop_mean: fx.mean,
+            backdrop_mean: self.settings.finish().behind(fx.mean, tint::blur_enabled()),
             title: &title_text,
             weight,
             italic,
@@ -957,7 +962,7 @@ impl App {
             up: up_state,
             close: close_state,
             buttons: hover,
-            tabs: (tabbed || solo).then(|| group_paint::TabsPaint { style: tab_style, tabs: &tab_items }),
+            tabs: tabbed.then(|| group_paint::TabsPaint { style: tab_style, tabs: &tab_items }),
             high_contrast,
         };
 
@@ -975,7 +980,7 @@ impl App {
         let close_rect = layout.close.filter(|_| shown);
         // Up takes the pointer whenever the strip is shown (it is not a hover control).
         let up_rect = layout.up.filter(|_| draw_title && up_enabled && reveal > 0.0);
-        let segment_hits: Vec<_> = tab_items.iter().enumerate().filter(|_| !solo).filter_map(|(i, tab)| {
+        let segment_hits: Vec<_> = tab_items.iter().enumerate().filter_map(|(i, tab)| {
             let chrome = tab.segment?;
             Some(SegmentHit { member: tab_members[i].id, segment: group_paint::TabSegment { hit: tab.hit, layout: chrome.layout },
                 buttons: (chrome.buttons > 0.0 && fade > 0 && reveal > 0.0) || high_contrast.is_some(),
@@ -1004,10 +1009,10 @@ impl App {
                         group_paint::paint_mask(&mut group_paint::CtxSink(ctx), &paint)
                     });
                     if drawn.is_ok() {
-                        let shapes = group_paint::finish_shapes(&paint);
-                        tint::composite_blurred_backdrop(surface.pixels_mut(), mask.pixels(), w as usize, h as usize, origin, fade, finish.lens(&shapes, geo.dpi, paint.text_rgb()).as_ref());
+                        let shape = group_paint::finish_shape(&paint);
+                        tint::composite_blurred_backdrop(surface.pixels_mut(), mask.pixels(), w as usize, h as usize, origin, fade, finish.lens(shape, geo.dpi, paint.text_rgb()).as_ref());
                         finish.paint_light(surface.pixels_mut(), mask.pixels(), w as usize, h as usize,
-                            &crate::finish::Light { shapes: &shapes, dpi: geo.dpi, fade, accents: crate::finish::accents(&fx.grid), ink: paint.text_rgb() });
+                            &crate::finish::Light { shape, dpi: geo.dpi, fade, accents: crate::finish::accents(&fx.grid), ink: paint.text_rgb() });
                     }
                 }
             }
@@ -1030,21 +1035,20 @@ impl App {
                         if y + cell.1 <= body.top || y >= body.bottom {
                             continue;
                         }
-                        let hot = !stale_hover && grid.is_list() && self.item_hover.as_ref().is_some_and(|(id, name)| *id == group.id && name.eq_ignore_ascii_case(&item.shell.parsing_name));
-                        let focused = grid.is_list() && self.selection.focus.as_ref().is_some_and(|key| key.matches(item.gate, &item.shell.parsing_name));
-                        if grid.is_list() && (item.selected || hot || focused || super::item_drag::item_drop_highlight(&item.shell.parsing_name)) {
-                            let r = RectF::new(x as f32, y as f32, (x + cell.0) as f32, (y + cell.1) as f32);
-                            let radius = 4.0 * geo.dpi as f32 / 96.0;
-                            ctx.fill_rounded_rect(r, radius, style::SELECTION_FILL)?;
-                            ctx.stroke_rounded_rect(r, radius, 1.0, style::SELECTION_BORDER)?;
-                        } else if !grid.is_list() && (item.selected || super::item_drag::item_drop_highlight(&item.shell.parsing_name)) {
-                            let r = RectF::new(x as f32 + 1.0, y as f32 + 1.0, (x + cell.0) as f32 - 1.0, (y + cell.1) as f32 - 1.0);
-                            ctx.fill_rect(r, style::SELECTION_FILL)?;
-                            ctx.stroke_rounded_rect(r, 0.0, 1.0, style::SELECTION_BORDER)?;
-                        } else if !grid.is_list() && self.selection.focus_cue && self.selection.focus.as_ref().is_some_and(|key| key.matches(item.gate, &item.shell.parsing_name)) {
-                            // Ctrl+arrow moved here without selecting: an outline, so Ctrl+Space has a visible target.
-                            let r = RectF::new(x as f32 + 1.0, y as f32 + 1.0, (x + cell.0) as f32 - 1.0, (y + cell.1) as f32 - 1.0);
-                            ctx.stroke_rounded_rect(r, 0.0, 1.0, style::SELECTION_BORDER)?;
+                        let hot = !stale_hover && self.item_hover.as_ref().is_some_and(|(id, name)| *id == group.id && name.eq_ignore_ascii_case(&item.shell.parsing_name));
+                        // In icon view the outline shows only after Ctrl+arrow moved without selecting, so Ctrl+Space has a visible target.
+                        let focused = (grid.is_list() || self.selection.focus_cue) && self.selection.focus.as_ref().is_some_and(|key| key.matches(item.gate, &item.shell.parsing_name));
+                        let plate = if item.selected || super::item_drag::item_drop_highlight(&item.shell.parsing_name) { Some(style::Plate::Selected) }
+                            else if focused { Some(style::Plate::Focus) } else if hot { Some(style::Plate::Hot) } else { None };
+                        if let Some(plate) = plate {
+                            let r = if grid.is_list() { RectF::new(x as f32, y as f32, (x + cell.0) as f32, (y + cell.1) as f32) } else {
+                                self.plate_rect(ctx, item, x as f32, y as f32, cell, geo.dpi, self.group_icon_px_of(group.id, geo.dpi) as f32, cell_fx.as_ref())?
+                            };
+                            let (cr, cg, cb) = colorref(fx.label);
+                            let (fill, ring) = plate.colors(Rgba::new(cr, cg, cb, 255));
+                            let radius = if grid.is_list() { 6.0 } else { style::PLATE_RADIUS } * geo.dpi as f32 / 96.0;
+                            ctx.fill_rounded_rect(r, radius, fill)?;
+                            if ring.a > 0 { ctx.stroke_rounded_rect(r, radius, 1.0, ring)?; }
                         }
                         if grid.is_list() {
                             self.draw_list_slot(ctx, item, grid.slot(slot), geo.dpi, group.id, cell_fx.as_ref())?;
@@ -1057,12 +1061,15 @@ impl App {
                     if let Some((_, y)) = insertion {
                         let inset = to_px(8, geo.dpi);
                         ctx.fill_rect(RectF::new((body.left + inset) as f32, y as f32 - 1.0,
-                            (body.right - inset).max(body.left + inset) as f32, y as f32 + 1.0), style::SELECTION_BORDER)?;
+                            (body.right - inset).max(body.left + inset) as f32, y as f32 + 1.0), {
+                                let (r, g, b) = colorref(fx.label);
+                                Rgba { a: style::INSERTION.a, ..Rgba::new(r, g, b, 255) }
+                            })?;
                     }
                     // A Gate's empty, loading or error text (or a Corral's "No matching items." during search).
                     let mut lines = self.gate_body_lines(group.id);
                     if lines.is_empty() && members.is_empty() && self.group_search.is_filtered(group.id) {
-                        lines.push(("No matching items.".to_string(), false));
+                        lines.push((crate::lang::tr("No matching items.").to_string(), false));
                     }
                     if lines.is_empty() && members.is_empty() {
                         lines.extend(self.empty_corral_hint(&group).map(|text| (text.to_string(), false)));
@@ -1074,7 +1081,7 @@ impl App {
                         |b| b[0].top as f32 - 12.0 * geo.dpi as f32 / 96.0 - line_h * lines.len() as f32);
                     let (r, g, b) = colorref(fx.label);
                     // dark text on a light Corral only gets smudged by a dark shadow
-                    let shadow = (r as u32 + g as u32 + b as u32 > 3 * 127).then_some((Rgba::new(0, 0, 0, 140), 1.0, 1.0));
+                    let shadow = (r as u32 + g as u32 + b as u32 > 3 * 127).then_some(Rgba::new(0, 0, 0, 140));
                     for (text, strong) in &lines {
                         let style = crate::render::TextStyle { family: style::FONT, size_px: (if *strong { 14.0 } else { 12.0 }) * geo.dpi as f32 / 96.0,
                             weight: if *strong { 600 } else { 400 }, color: Rgba::new(r, g, b, 255), align: crate::render::Align::Center,
@@ -1088,7 +1095,7 @@ impl App {
                         let style = crate::render::TextStyle { family: style::FONT, size_px: 12.0 * scale,
                             weight: 400, color: Rgba::new(r, g, b, 255), align: crate::render::Align::Center,
                             shadow };
-                        for (button, text) in buttons.into_iter().zip(["Try again", "Choose a different folder..."]) {
+                        for (button, text) in buttons.into_iter().zip([crate::lang::tr("Try again"), crate::lang::tr("Choose a different folder...")]) {
                             let rect = RectF::new(button.left as f32, button.top as f32, button.right as f32, button.bottom as f32);
                             ctx.stroke_rounded_rect(rect, 4.0 * scale, 1.0, style.color)?;
                             ctx.draw_text(text, rect, &style)?;
@@ -1144,6 +1151,10 @@ impl App {
                 result = surface.draw(|ctx| draw_join_overlay(ctx, title, paint.radius(), mark, geo.dpi, high_contrast));
             }
         }
+        let shadow = (self.settings.shadow && high_contrast.is_none()).then(|| crate::soft_shadow::Cast {
+            width: w, height: h, radius: paint.radius(), dpi: geo.dpi,
+            strength: group_paint::apply_fade(crate::soft_shadow::strength(finish, paint.fill_alpha, tint::blur_enabled()), paint.fade),
+        });
         let mut insertion_painted = result.is_ok();
         if result.is_ok() && !self.pages.snapshotting && self.page_layer_visible(&group) {
             // quick-hide fade (non-exempt groups); a fully faded group window stays hidden
@@ -1152,6 +1163,7 @@ impl App {
             if self.tab_fade == Some(group.id) { qh_alpha = (u32::from(qh_alpha) * 70 / 100) as u8; }
             if qh_alpha > 0 {
                 insertion_painted = present_layered(hwnd, &surface, self.window_xy((union.left, union.top)), qh_alpha).is_ok();
+                super::shadow::present(hwnd, shadow, self.window_xy((union.left, union.top)), qh_alpha);
                 if !unsafe { IsWindowVisible(hwnd) }.as_bool() { unsafe { let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW); } }
             } else { unsafe { let _ = ShowWindow(hwnd, SW_HIDE); } }
             // QA hook: CORRAL_QA_DUMP_DIR=<dir> writes each rendered group surface (no screen capture)
@@ -1172,6 +1184,7 @@ impl App {
         }
         let gw = &mut self.groups[index];
         gw.surface = surface;
+        gw.shadow = shadow;
         gw.rect = union;
         gw.title = title;
         gw.body = body;
@@ -1523,8 +1536,7 @@ fn draw_join_overlay(ctx: &crate::render::Ctx, strip: Rect, radius: f32, mark: O
     let line = group_paint::px(2.0, dpi) as f32;
     let rect = RectF::new(strip.left as f32, strip.top as f32, strip.right as f32, strip.bottom as f32);
     ctx.fill_rounded_rect(rect, radius, Rgba::new(accent.r, accent.g, accent.b, 46))?;
-    let inner = RectF::new(rect.left + line / 2.0, rect.top + line / 2.0, rect.right - line / 2.0, rect.bottom - line / 2.0);
-    ctx.stroke_rounded_rect(inner, (radius - line / 2.0).max(0.0), line, accent)?;
+    ctx.stroke_rounded_rect(rect, radius, line, accent)?;
     if let Some(x) = mark {
         let inset = group_paint::px(4.0, dpi) as f32;
         ctx.fill_rect(RectF::new(x as f32 - line / 2.0, rect.top + inset, x as f32 + line / 2.0, rect.bottom - inset), accent)?;

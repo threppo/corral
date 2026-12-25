@@ -130,11 +130,11 @@ pub fn scaled_duration(base_ms: f64, fraction: f64, animate: bool) -> f64 {
 }
 
 /// Durations of the spec (1.1).
-pub const FOLD_OPEN_MS: f64 = 180.0;
-pub const FOLD_CLOSE_MS: f64 = 140.0;
+pub const FOLD_OPEN_MS: f64 = 250.0;
+pub const FOLD_CLOSE_MS: f64 = 167.0;
 pub const CLEAR_VIEW_OUT_MS: f64 = 150.0;
 pub const CLEAR_VIEW_IN_MS: f64 = 220.0;
-pub const RANGES_SLIDE_MS: f64 = 240.0;
+pub const RANGES_SLIDE_MS: f64 = 300.0;
 pub const RANGES_BOUNCE_MS: f64 = 360.0;
 /// Camouflage real-colour fades keep their own durations (spec 1.1).
 pub const CAMOUFLAGE_TO_REAL_MS: f64 = 120.0;
@@ -179,7 +179,7 @@ pub fn now_ms() -> f64 {
 
 /// The two calls a window needs from the timer API.
 pub trait TimerApi {
-    fn set(&mut self, id: usize, interval_ms: u32);
+    fn set(&mut self, id: usize);
     fn kill(&mut self, id: usize);
 }
 
@@ -207,7 +207,7 @@ impl TimerGate {
             return;
         }
         if self.active.is_empty() {
-            api.set(self.id, FRAME_MS as u32);
+            api.set(self.id);
         }
         self.active.push(key);
     }
@@ -363,7 +363,7 @@ mod tests {
     }
 
     impl TimerApi for FakeTimers {
-        fn set(&mut self, id: usize, _interval_ms: u32) {
+        fn set(&mut self, id: usize) {
             self.calls.push(("set", id));
         }
         fn kill(&mut self, id: usize) {

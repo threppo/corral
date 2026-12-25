@@ -10,10 +10,6 @@ use crate::dialog::{Checkbox, DialogRow, DialogSpec, RowKind};
 pub const TITLE: &str = "Sort the desktop now";
 pub const INCLUDE_MANUAL: &str = "Include icons I placed myself";
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 /// Build the dialog for `plan`. `name_of` gives the display name of a destination.
 pub fn preview_spec(
     plan: &Plan,
@@ -22,27 +18,27 @@ pub fn preview_spec(
 ) -> DialogSpec {
     let moves = plan.move_count();
     let body = if moves == 0 {
-        "Nothing to move. Icons change Corrals only; your files are never moved or deleted."
+        crate::lang::tr("Nothing to move. Icons change Corrals only; your files are never moved or deleted.")
     } else {
-        "Icons change Corrals only. Your files stay exactly where they are."
+        crate::lang::tr("Icons change Corrals only. Your files stay exactly where they are.")
     };
     let mut spec = DialogSpec::new(
-        TITLE,
+        crate::lang::tr(TITLE),
         body,
         if moves == 0 {
-            "Close".to_string()
+            crate::lang::tr("Close").to_string()
         } else {
-            format!("Move {}", plural(moves, "icon", "icons"))
+            if moves == 1 { crate::lang::tr("Move 1 icon").to_string() } else { crate::trf!("Move {} icons", moves) }
         },
     );
     spec.width = 680.;
-    spec.secondary = (moves > 0).then(|| "Cancel".to_string());
+    spec.secondary = (moves > 0).then(|| crate::lang::tr("Cancel").to_string());
 
     let mut rows = Vec::new();
     if moves > 0 {
         rows.push(DialogRow::new(
             RowKind::Heading,
-            format!("Will move ({moves})"),
+            crate::trf!("Will move ({})", moves),
         ));
         let mut moving: Vec<_> = plan
             .entries
@@ -59,7 +55,7 @@ pub fn preview_spec(
                 RowKind::Item,
                 format!("{} \u{2192} {destination}", entry.label),
             ));
-            let rule = entry.rule.as_deref().unwrap_or("Default");
+            let rule = entry.rule.as_deref().unwrap_or(crate::lang::tr("Default"));
             let why = entry.reasons.join("; ");
             rows.push(DialogRow::new(RowKind::Caption, format!("{rule}: {why}")));
         }
@@ -68,15 +64,15 @@ pub fn preview_spec(
     if unchecked > 0 {
         rows.push(DialogRow::new(
             RowKind::Heading,
-            format!("Could not be checked ({unchecked})"),
+            crate::trf!("Could not be checked ({})", unchecked),
         ));
         for entry in &plan.entries {
             if let PlanStatus::Unchecked(reason) = &entry.status {
                 rows.push(DialogRow::new(RowKind::Item, entry.label.clone()));
-                let rule = entry.rule.as_deref().unwrap_or("Round-up");
+                let rule = entry.rule.as_deref().unwrap_or(crate::lang::tr("Round-up"));
                 rows.push(DialogRow::new(
                     RowKind::Caption,
-                    format!("{rule}: {reason} It stays where it is."),
+                    crate::trf!("{}: {} It stays where it is.", rule, reason),
                 ));
             }
         }
@@ -86,12 +82,12 @@ pub fn preview_spec(
     if manual > 0 {
         rows.push(DialogRow::new(
             RowKind::Heading,
-            format!("Skipped, placed by you ({manual})"),
+            crate::trf!("Skipped, placed by you ({})", manual),
         ));
     }
     rows.push(DialogRow::new(
         RowKind::Heading,
-        format!("No change ({})", plan.unchanged_count()),
+        crate::trf!("No change ({})", plan.unchanged_count()),
     ));
     for warning in &plan.warnings {
         rows.push(DialogRow::new(RowKind::Caption, warning.clone()));
@@ -99,7 +95,7 @@ pub fn preview_spec(
     spec.rows = rows;
     if manual > 0 || included > 0 || include_manual {
         spec.checks
-            .push(Checkbox::new(INCLUDE_MANUAL, include_manual));
+            .push(Checkbox::new(crate::lang::tr(INCLUDE_MANUAL), include_manual));
     }
     spec
 }

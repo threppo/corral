@@ -28,6 +28,8 @@ mod install;
 mod menu_theme;
 mod model;
 mod motion;
+#[macro_use]
+mod lang;
 mod desk_setup;
 mod pages;
 mod peek_keys;
@@ -57,6 +59,7 @@ mod settings;
 mod settings_ui;
 mod sort_prompt;
 mod snap;
+mod soft_shadow;
 mod snapshot;
 mod sorting;
 mod shell;
@@ -105,6 +108,7 @@ fn main() {
             open_settings(&path, &layout, page);
         }
         // Windows' list of apps starts this one.
+        Some("--install" | "--uninstall") if { lang::init(settings::load_with_backup(&settings::default_path()).language); false } => {}
         Some("--uninstall") if args.iter().any(|a| a == "--quiet") => finish(removal::run_quiet()),
         // Package managers start this one.
         Some("--install") => finish(install::run()),
@@ -240,7 +244,7 @@ fn probe() {
 
 /// `corral [--desktop | --preview] [--layout PATH] [--seconds N]`
 /// Default is `--preview` until desktop mode has passed its gating tests.
-fn parse_options(args: &[String]) -> app::Options {
+pub(crate) fn parse_options(args: &[String]) -> app::Options {
     let mut options = app::Options {
         mode: app::Mode::Preview,
         layout_path: default_layout_path(),

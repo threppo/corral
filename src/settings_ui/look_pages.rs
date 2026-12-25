@@ -85,8 +85,8 @@ pub fn effective(settings: &Settings) -> Effective {
 }
 pub fn reset_label() -> String {
     scope().title.map_or_else(
-        || "Reset all Corrals…".into(),
-        |t| format!("Reset \"{t}\"…"),
+        || crate::lang::tr("Reset all Corrals…").into(),
+        |t| crate::trf!("Reset \"{}\"…", t),
     )
 }
 /// "A", "A and B", "A, B and C", "A, B, C and 2 more".
@@ -96,29 +96,29 @@ pub fn title_list(titles: &[String]) -> String {
     match (shown, more) {
         ([], _) => String::new(),
         ([only], 0) => only.clone(),
-        (_, 0) => format!("{} and {}", shown[..shown.len() - 1].join(", "), shown[shown.len() - 1]),
-        _ => format!("{} and {more} more", shown.join(", ")),
+        (_, 0) => crate::trf!("{} and {}", shown[..shown.len() - 1].join(", "), shown[shown.len() - 1]),
+        _ => crate::trf!("{} and {} more", shown.join(", "), more),
     }
 }
 pub fn scope_caption() -> String {
     let s = scope();
     if let Some(title) = s.title {
-        return format!(
-            "Changes apply only to \"{title}\".{}",
-            if s.own { " It has its own look." } else { "" }
-        );
+        return if s.own {
+            crate::trf!("Changes apply only to \"{}\". It has its own look.", title)
+        } else {
+            crate::trf!("Changes apply only to \"{}\".", title)
+        };
     }
     let n = s.own_titles.len();
     if n == 0 {
-        return "All Corrals share this look.".into();
+        return crate::lang::tr("All Corrals share this look.").into();
     }
     let names = title_list(&s.own_titles);
-    format!(
-        "{n} {} {} {} own look: {names}. Pick one above to edit only that Corral.",
-        if n == 1 { "Corral" } else { "Corrals" },
-        if n == 1 { "has" } else { "have" },
-        if n == 1 { "its" } else { "their" }
-    )
+    if n == 1 {
+        crate::trf!("1 Corral has its own look: {}. Pick one above to edit only that Corral.", names)
+    } else {
+        crate::trf!("{} Corrals have their own look: {}. Pick one above to edit only that Corral.", n, names)
+    }
 }
 pub const BLUR_RADII: [u32; 5] = [0, 15, 30, 60, 120];
 pub const BLUR_NAMES: [&str; 5] = ["Off", "Subtle", "Soft", "Medium", "Strong"];
@@ -201,6 +201,7 @@ pub fn style_command(row: &Row, value: i64) -> Option<Cmd> {
     Some(match row.text {
         "Rounded corners" => Cmd::RoundCorners,
         "Outline" => Cmd::Outline,
+        "Shadow" => Cmd::Shadow,
         "Titlebar shade" => Cmd::Darken(value.clamp(0, 2) as u32),
         "Titlebar buttons on hover" => Cmd::ButtonsOnHover,
         "Titlebar below near the screen top" => Cmd::TitleBelowNearTop,
@@ -216,7 +217,7 @@ pub fn supports_group(row: &Row) -> bool {
 pub fn adapt_row(mut row: Row, settings: &Settings) -> (Row, bool) {
     let mut enabled = true;
     if scope().title.is_some() && !supports_group(&row) {
-        row.desc = Some("Applies to all Corrals.");
+        row.desc = Some(crate::lang::tr("Applies to all Corrals."));
         enabled = false;
     }
     let m = effective(settings);
@@ -232,6 +233,7 @@ pub fn checked(row: &Row, settings: &Settings) -> bool {
     match row.text {
         "Rounded corners" => !settings.square_edges,
         "Outline" => settings.outline,
+        "Shadow" => settings.shadow,
         "Titlebar buttons on hover" => settings.use_titlebar_controls,
         "Titlebar below near the screen top" => settings.title_edge_auto_adjust,
         _ => row.bind.is_some_and(|f| settings.is_on(f)),
@@ -426,7 +428,7 @@ fn contains(r: RectF, x: f32, y: f32) -> bool {
 }
 pub(super) fn draw_scope(ctx: &Ctx, s: &ScopeLay, t: &Theme, dpi: u32) -> Result<()> {
     ctx.draw_text_cached(
-        "Apply changes to",
+        crate::lang::tr("Apply changes to"),
         s.label,
         &style(
             kit::theme::font_family(),
@@ -440,7 +442,7 @@ pub(super) fn draw_scope(ctx: &Ctx, s: &ScopeLay, t: &Theme, dpi: u32) -> Result
         ctx,
         kit::controls::Control::Dropdown,
         s.dropdown,
-        scope().title.as_deref().unwrap_or("All Corrals"),
+        scope().title.as_deref().unwrap_or(crate::lang::tr("All Corrals")),
         true,
         false,
         t,
@@ -473,47 +475,25 @@ pub(super) fn draw_scope(ctx: &Ctx, s: &ScopeLay, t: &Theme, dpi: u32) -> Result
     }
     Ok(())
 }
+/// Circles stand 4 DIP apart, so the ring of the chosen one never touches its neighbours.
+const SWATCH_STEP: f32 = 36.0;
+
 fn swatches(row: &RowLay, dpi: u32) -> Result<Vec<(ColorChoice, RectF)>> {
     let Some(channel) = channel(&row.row) else {
         return Ok(vec![]);
     };
     let r = control_rect(row, dpi)?;
     let n = if channel == ColorChannel::Text { 7 } else { 8 };
-    let mut out = vec![];
-    let mut x = r.left;
-    if channel == ColorChannel::Text {
-        out.push((
-            ColorChoice::Auto,
-            RectF::new(
-                x,
-                r.top + scf(2.0, dpi),
-                x + scf(28.0, dpi),
-                r.top + scf(30.0, dpi),
-            ),
-        ));
-        x += scf(32.0, dpi);
-    }
-    for i in 0..n {
-        out.push((
-            ColorChoice::Preset(i),
-            RectF::new(
-                x,
-                r.top + scf(2.0, dpi),
-                x + scf(28.0, dpi),
-                r.top + scf(30.0, dpi),
-            ),
-        ));
-        x += scf(32.0, dpi);
-    }
-    out.push((
-        ColorChoice::Custom,
-        RectF::new(
-            x,
-            r.top + scf(2.0, dpi),
-            x + scf(28.0, dpi),
-            r.top + scf(30.0, dpi),
-        ),
-    ));
+    let auto = (channel == ColorChannel::Text).then_some(ColorChoice::Auto);
+    let mut out: Vec<(ColorChoice, RectF)> = auto.into_iter()
+        .chain((0..n).map(ColorChoice::Preset))
+        .chain([ColorChoice::Custom])
+        .enumerate()
+        .map(|(i, choice)| {
+            let x = r.left + i as f32 * scf(SWATCH_STEP, dpi);
+            (choice, RectF::new(x, r.top, x + scf(kit::controls::SWATCH_BOX, dpi), r.top + scf(kit::controls::SWATCH_BOX, dpi)))
+        })
+        .collect();
     out.push((
         ColorChoice::Eyedropper,
         RectF::new(r.right - scf(32.0, dpi), r.top, r.right, r.bottom),
@@ -639,7 +619,7 @@ pub(super) fn draw_row(
         return Ok(false);
     }
     let r = control_rect(row, dpi)?;
-    let stack = row.w < scf(488.0, dpi);
+    let stack = super::stacks(&row.row, row.w, dpi)?;
     let right = if stack {
         row.x + row.w
     } else {
@@ -648,7 +628,7 @@ pub(super) fn draw_row(
     let fg = super::with_alpha(t.nav_text, if row.enabled { 255 } else { 102 });
     let secondary = super::with_alpha(t.sub_header_text, if row.enabled { 255 } else { 102 });
     let mut yy = row.y + scf(10.0, dpi);
-    for line in wrap(row.row.text, scf(14.0, dpi), 400, right - row.x)? {
+    for line in wrap(crate::lang::tr(row.row.text), scf(14.0, dpi), 400, right - row.x)? {
         ctx.draw_text_cached(
             &line,
             RectF::new(row.x, yy, right, yy + scf(20.0, dpi)),
@@ -664,7 +644,7 @@ pub(super) fn draw_row(
     }
     if let Some(desc) = row.row.desc {
         yy += scf(2.0, dpi);
-        for line in wrap(desc, scf(12.0, dpi), 400, right - row.x)? {
+        for line in wrap(crate::lang::tr(desc), scf(12.0, dpi), 400, right - row.x)? {
             ctx.draw_text_cached(
                 &line,
                 RectF::new(row.x, yy, right, yy + scf(16.0, dpi)),
@@ -704,88 +684,22 @@ pub(super) fn draw_row(
                 )?;
                 continue;
             }
-            let custom = choice == ColorChoice::Custom;
-            let auto = choice == ColorChoice::Auto;
-            kit_draw(
+            let shown = |c: u32| rgba(c, true);
+            let fill = match choice {
+                ColorChoice::Auto => kit::controls::SwatchFill::Auto,
+                ColorChoice::Preset(i) => kit::controls::SwatchFill::Color(shown(preset(ch, i).unwrap())),
+                _ => kit::controls::SwatchFill::Custom((selected == ColorChoice::Custom).then(|| shown(current))),
+            };
+            let (hovered, pressed) = super::control_pointer_state(swatch);
+            let scale = scf(1.0, dpi);
+            kit::controls::draw_swatch(
                 ctx,
-                if auto {
-                    kit::controls::Control::AutoSwatch
-                } else if custom {
-                    kit::controls::Control::CustomSwatch
-                } else {
-                    kit::controls::Control::Swatch
-                },
-                swatch,
-                "",
-                row.enabled,
-                choice == selected,
-                t,
+                RectF::new(swatch.left / scale, swatch.top / scale, swatch.right / scale, swatch.bottom / scale),
+                fill,
+                kit::controls::VisualState { enabled: row.enabled, selected: choice == selected, hovered, pressed, ..Default::default() },
+                &kit::theme::Theme::new(t.light),
                 dpi,
-                0.0,
             )?;
-            if !auto && (!custom || selected == ColorChoice::Custom) {
-                let c = if let ColorChoice::Preset(i) = choice {
-                    preset(ch, i).unwrap()
-                } else {
-                    current
-                };
-                let inset = scf(4.0, dpi);
-                ctx.fill_rounded_rect(
-                    RectF::new(
-                        swatch.left + inset,
-                        swatch.top + inset,
-                        swatch.right - inset,
-                        swatch.bottom - inset,
-                    ),
-                    scf(10.0, dpi),
-                    rgba(c, row.enabled),
-                )?;
-                ctx.stroke_rounded_rect(
-                    RectF::new(
-                        swatch.left + inset,
-                        swatch.top + inset,
-                        swatch.right - inset,
-                        swatch.bottom - inset,
-                    ),
-                    scf(10.0, dpi),
-                    scf(1.0, dpi),
-                    super::with_alpha(
-                        kit::theme::Theme::new(t.light).border_strong,
-                        if row.enabled { 255 } else { 102 },
-                    ),
-                )?;
-            }
-            if custom && selected != ColorChoice::Custom {
-                // Small dash segments around the empty Custom swatch preserve the standard colour-row affordance.
-                let cx = (swatch.left + swatch.right) / 2.0;
-                let cy = (swatch.top + swatch.bottom) / 2.0;
-                ctx.stroke_rounded_rect(
-                    RectF::new(
-                        cx - scf(10.0, dpi),
-                        cy - scf(10.0, dpi),
-                        cx + scf(10.0, dpi),
-                        cy + scf(10.0, dpi),
-                    ),
-                    scf(10.0, dpi),
-                    scf(2.0, dpi),
-                    t.group_fill,
-                )?;
-                for i in 0..16 {
-                    let a = i as f32 * std::f32::consts::TAU / 16.0;
-                    let x = cx + a.cos() * scf(10.0, dpi);
-                    let y = cy + a.sin() * scf(10.0, dpi);
-                    ctx.fill_rounded_rect(
-                        RectF::new(
-                            x - scf(0.8, dpi),
-                            y - scf(0.8, dpi),
-                            x + scf(0.8, dpi),
-                            y + scf(0.8, dpi),
-                        ),
-                        scf(0.7, dpi),
-                        secondary,
-                    )?;
-                }
-            }
         }
         let dx = r.right - scf(49.0, dpi);
         ctx.fill_rect(
@@ -814,7 +728,7 @@ pub(super) fn draw_row(
                 } else {
                     0.0
                 });
-                (index as f32 / 4.0, BLUR_NAMES[index].to_owned())
+                (index as f32 / 4.0, crate::lang::tr(BLUR_NAMES[index]).to_owned())
             }
         };
         let value = SLIDER_POINTER
@@ -828,7 +742,7 @@ pub(super) fn draw_row(
         // While dragging, Blur shows the step under the pointer; the value is applied on release.
         let dragging = SLIDER_POINTER.with(|p| p.get()).is_some_and(|(k, _)| k == kind);
         let label = if kind == SliderKind::Blur && dragging {
-            BLUR_NAMES[(value * 4.0).round() as usize].to_owned()
+            crate::lang::tr(BLUR_NAMES[(value * 4.0).round() as usize]).to_owned()
         } else {
             label
         };

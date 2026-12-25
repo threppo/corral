@@ -76,7 +76,7 @@ impl Recovery {
         if self.saving_disabled {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "Layout saving is off until a backup is successfully restored or Corral restarts.",
+                crate::lang::tr("Layout saving is off until a backup is successfully restored or Corral restarts."),
             ));
         }
         // Startup and quit autosaves must not answer the first-run question. Anything the user has
@@ -209,7 +209,7 @@ fn load_with_retry(
                 Layout::new(),
                 Recovery {
                     saving_disabled: true,
-                    notice: Some(TEMPORARY_NOTICE.into()),
+                    notice: Some(crate::lang::tr(TEMPORARY_NOTICE).into()),
                     ..Recovery::default()
                 },
             )
@@ -249,14 +249,14 @@ fn load_with_retry(
                 .collect::<Vec<_>>()
                 .join("\n");
             let folder = path.parent().unwrap_or_else(|| Path::new("."));
-            let mut notice = "The layout could not be read.".to_owned();
+            let mut notice = crate::lang::tr("The layout could not be read.").to_owned();
             if !names.is_empty() {
-                notice.push_str(&format!(" The unreadable files were kept under new names in the Corral settings folder:\n\n{names}\n\n{}", folder.display()));
+                notice.push_str(&crate::trf!(" The unreadable files were kept under new names in the Corral settings folder:\n\n{}\n\n{}", names, folder.display()));
             }
             if saving_disabled {
-                notice.push_str("\n\nA file could not be renamed and was left in place. Layout saving is off until a backup is successfully restored or Corral restarts.");
+                notice.push_str(crate::lang::tr("\n\nA file could not be renamed and was left in place. Layout saving is off until a backup is successfully restored or Corral restarts."));
             }
-            notice.push_str("\n\nBackups can be restored from Settings.");
+            notice.push_str(crate::lang::tr("\n\nBackups can be restored from Settings."));
             (
                 Layout::new(),
                 Recovery {

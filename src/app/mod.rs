@@ -15,7 +15,9 @@ mod layout_startup;
 mod find_overlay;
 mod quick_look;
 mod notes;
+pub(crate) use notes::copy_text_to_clipboard;
 mod first_run;
+pub(crate) mod frames;
 mod metrics;
 mod views;
 mod details;
@@ -37,6 +39,7 @@ mod quick_hide_glue;
 mod round_up_glue;
 mod section_glue;
 mod selection;
+mod shadow;
 mod showdesk;
 mod shell_items;
 mod snapshot_glue;
@@ -175,6 +178,8 @@ struct GroupWindow {
     segments: Vec<SegmentHit>,
     segment_hot: Option<(u64, group_paint::SegmentPart)>,
     segment_hover: std::collections::HashMap<u64, f64>,
+    /// The shadow it casts, as last painted.
+    shadow: Option<crate::soft_shadow::Cast>,
 }
 
 struct SegmentHit {
@@ -353,11 +358,6 @@ mod title_side_tests {
                 assert!(!title_below_on_screen(0, 0, auto, false, Rect::new(0, top + m.title_h + m.gap, 400, top + 300), top, &m, false));
                 // the release path is unchanged: it pushes the body down instead
                 assert!(!title_below_for_body(0, 0, auto, false, Rect::new(0, top, 400, top + 300), top, &m, false));
-                // Rounded segments must fit their 2 DIP body gap above the work area too.
-                let separated = group_paint::Metrics { gap: group_paint::px(group_paint::SEGMENT_BODY_GAP, dpi), ..m };
-                let fits = top + separated.title_h + separated.gap;
-                assert!(title_below_on_screen(0, 0, auto, false, Rect::new(0, fits - 1, 400, fits + 300), top, &separated, false));
-                assert!(!title_below_on_screen(0, 0, auto, false, Rect::new(0, fits, 400, fits + 300), top, &separated, false));
             }
         }
     }
@@ -1076,6 +1076,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         peek::guard_surface_zorder(hwnd, lparam); // before the APP borrow; no-op unless Peek is on
         zguard::guard(hwnd, lparam); // desktop mode: activation must not lift the surface/groups/portals
     }
+    shadow::follow(hwnd, msg, lparam);
+    // A frame of an animation arrives as the timer it stands for.
+    let frame = msg == frames::WM_FRAME;
+    if frame && !frames::wanted(hwnd, wparam.0) { return LRESULT(0); }
+    let msg = if frame { WM_TIMER } else { msg };
     let handled = APP.with(|cell| match cell.try_borrow_mut() {
         Ok(mut guard) => guard.as_mut().and_then(|app| {
             let result = app.handle(hwnd, msg, wparam, lparam);
@@ -1096,6 +1101,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         unsafe { let _ = SetTimer(hwnd, shell_items::TIMER_ICONS, 50, None); }
         return LRESULT(0);
     }
+    if frame { frames::done(hwnd, wparam.0); }
     style_glue::post_pending(true);
     run_pending_ole_drag();
     match handled {
@@ -1214,12 +1220,13 @@ pub fn run(opts: Options) -> i32 {
         log(&format!("OleInitialize failed: {e}"));
     }
     let stored = crate::settings::load_with_backup(&opts.settings_path);
+    crate::lang::init(stored.language);
     crate::portal_menu::set_hidden_entries(&stored.hidden_shell_menu_entries);
     let blocked = crate::shell_guard::block_extensions(&stored.blocked_shell_extensions);
     log(&format!("shell extensions refused in-process: {blocked:?}"));
     log(&format!("menu theme (SetPreferredAppMode): {:?}", crate::menu_theme::apply()));
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }.map(|m| HINSTANCE(m.0)).unwrap_or_default();
-    for class in [w!("CorralPreview"), w!("CorralSurface"), w!("CorralGroup"), w!("CorralMessage"), w!("CorralGhost"), w!("CorralTaskbarItem"), w!("CorralFind"), w!("CorralQuickLook")] {
+    for class in [w!("CorralPreview"), w!("CorralSurface"), w!("CorralGroup"), w!("CorralShadow"), w!("CorralMessage"), w!("CorralGhost"), w!("CorralTaskbarItem"), w!("CorralFind"), w!("CorralQuickLook")] {
         register_class(instance, class);
     }
     let app = match App::create(opts, instance, settings_existed) {
@@ -1289,7 +1296,7 @@ impl App {
                 let (max_w, max_h) = primary.map(|m| (m.work.width(), m.work.height())).unwrap_or((1280, 760));
                 let (pw, ph) = (to_px(1280, dpi).min(max_w), to_px(760, dpi).min(max_h));
                 let hwnd = unsafe {
-                    CreateWindowExW(WINDOW_EX_STYLE(0), w!("CorralPreview"), w!("Corral preview"), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
+                    CreateWindowExW(WINDOW_EX_STYLE(0), w!("CorralPreview"), &crate::lang::w("Corral preview"), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
                         CW_USEDEFAULT, CW_USEDEFAULT, pw, ph, HWND::default(), HMENU::default(), instance, None)
                 }
                 .map_err(|e| format!("preview window: {e}"))?;
@@ -1314,12 +1321,7 @@ impl App {
         let surface = Surface::new(width.max(1) as u32, height.max(1) as u32).map_err(|e| format!("surface: {e}"))?;
         let watchdog = match &host {
             Some(h) => {
-                let args = watchdog::Args {
-                    parent_pid: std::process::id(),
-                    listview: h.listview.0 as usize,
-                    explorer_pid: h.explorer_pid,
-                    was_visible: h.listview_was_visible,
-                };
+                let args = watchdog::Args::new(h.listview.0 as usize, h.explorer_pid, h.listview_was_visible);
                 let child = watchdog::spawn(&args).map_err(|e| format!("watchdog: {e}"))?;
                 if !crate::settings::load_with_backup(&opts.settings_path).disabled {
                     desktop::hide_listview(h);
@@ -1709,15 +1711,6 @@ impl App {
                 below: false, rolled: true, metrics: group_paint::metrics(dpi), dpi };
         }
         let mut metrics = self.group_title_metrics(group, dpi);
-        // Include the separated-bar gap when deciding whether a title still fits above
-        // the monitor edge. The stored body and the measured strip height stay intact.
-        let reserved = group_paint::strip_reserved(self.settings.label_mode, group.roll != RollState::Expanded) || group.dock_edge().is_some();
-        let style = crate::tabs::TabSettings::from(&self.settings).effective_style(group.style.tabs_style);
-        // A single Corral draws as a set with one tab (`render_group`), so it has the same gap.
-        let solo = group.tab.is_none() && (group_paint::TABS_SEGMENTED..=group_paint::TABS_ROUNDED).contains(&style);
-        let separated = reserved && group_paint::segment_body_gap(style, self.settings.square_edges)
-            && (solo || self.tab_segments_of(group, Rect::new(body.left, 0, body.right, metrics.title_h), dpi).is_some());
-        if separated { metrics.gap = group_paint::px(group_paint::SEGMENT_BODY_GAP, dpi); }
         // Corral policy: Preserve the press-time side throughout a captured move/
         // resize. Re-evaluate on release against the work area, using the full measured strip.
         let dragging = matches!(self.drag, Drag::MoveGroup { id, .. } | Drag::ResizeGroup { id, .. } if id == group.id);
@@ -1725,7 +1718,6 @@ impl App {
             title_below_on_screen(group.title_side, group.title_side_last,
                 self.settings.title_edge_auto_adjust, self.settings.outline, body, work_top - oy, &metrics, dragging)
         };
-        if below { metrics.gap = 0; }
         // A nearly empty body is shown at the minimum open height (ranges-dock-clearview-spec 4): the picture
         // and hit-testing only, the stored rect and preferred size stay as they are.
         let body = if dragging || !lift { body } else { rollup::lifted_body(body, below, dpi) };
@@ -2295,6 +2287,7 @@ impl App {
         self.taskbar_configure();
         self.corral_off_changed(off_was);
         self.sync_range_keys();
+        if crate::lang::init(self.settings.language) { self.taskbar_off_changed(); }
         if self.settings.privacy_mode != private_was { self.privacy_changed(); }
         // colour-state-spec 6: a settings reload cancels the draft. The freshly loaded settings hold
         // the stored look already; the Corral part of the draft is taken off the layout.

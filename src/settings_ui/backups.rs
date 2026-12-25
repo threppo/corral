@@ -78,7 +78,7 @@ pub fn load_tiles(layout_path: &Path) -> Vec<Tile> {
 
 /// `Taken: <date and time>` tooltip.
 pub fn tooltip_text(taken: &str) -> String {
-    format!("Taken: {taken}")
+    crate::trf!("Taken: {}", taken)
 }
 
 /// `yyyy-MM-dd HH:mm` from local calendar parts.
@@ -521,9 +521,9 @@ pub fn subtitle(tile: &Tile) -> String {
         "{} · {}",
         format_taken(tile.created_ms),
         if tile.automatic {
-            "Automatic"
+            crate::lang::tr("Automatic")
         } else {
-            "Saved by you"
+            crate::lang::tr("Saved by you")
         }
     )
 }
@@ -564,7 +564,7 @@ pub fn draw_list(
         }
         if view.tiles.is_empty() {
             return ctx.draw_text_cached(
-                EMPTY_TEXT,
+                crate::lang::tr(EMPTY_TEXT),
                 RectF::new(x, top + sc(10.0, dpi), x + inner_w, top + sc(46.0, dpi)),
                 &Type::Caption.style(dpi, theme.color(theme.secondary, enabled)),
             );
@@ -642,7 +642,7 @@ pub fn draw_list(
                     ctx,
                     kind,
                     dip(rect),
-                    if action.part() == 0 { "Restore" } else { "" },
+                    if action.part() == 0 { crate::lang::tr("Restore") } else { "" },
                     state,
                     &theme,
                     dpi,

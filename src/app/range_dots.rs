@@ -70,9 +70,7 @@ fn draw(surface: &mut Surface, pill: &Pill, current: i32, name: &str, style: &Te
     surface.draw(|ctx| {
         ctx.clear(Rgba::TRANSPARENT);
         let (w, h) = (pill.width as f32, pill.height as f32);
-        let line = scale.max(1.0);
-        ctx.fill_rounded_rect(RectF::new(0.0, 0.0, w, h), h / 2.0, theme.surface)?;
-        ctx.stroke_rounded_rect(RectF::new(line / 2.0, line / 2.0, w - line / 2.0, h - line / 2.0), (h - line) / 2.0, line, theme.border)?;
+        ctx.framed_rounded_rect(RectF::new(0.0, 0.0, w, h), h / 2.0, scale, theme.surface, theme.border)?;
         let d = DOT * scale;
         let top = (h - d) / 2.0;
         for (i, left) in pill.dots.iter().enumerate() {

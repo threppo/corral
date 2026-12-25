@@ -9,13 +9,13 @@ use crate::sections::{self, MAX, Sections};
 use crate::style;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::PCWSTR;
 
 /// Command ids the "Move to section" submenu takes, counted from the base the item menu gives it.
 pub(super) const COMMANDS: usize = 0x20;
 const NEW: usize = 0x1F;
 
-fn shown_title(title: &str) -> &str { if title.is_empty() { "Unnamed section" } else { title } }
+fn shown_title(title: &str) -> &str { if title.is_empty() { crate::lang::tr("Unnamed section") } else { title } }
 
 impl App {
     fn group(&self, id: u64) -> Option<&Group> { self.layout.groups.iter().find(|g| g.id == id) }
@@ -104,7 +104,7 @@ impl App {
             if head.bottom <= body.top || head.top >= body.bottom { continue; }
             let text = self.private_text(sections.get(section).map_or("", |s| s.title.as_str()));
             let style = TextStyle { family: style::FONT, size_px: 12.0 * scale, weight: 600, color: Rgba::new(r, g, b, 255), align: Align::Left,
-                shadow: light.then_some((Rgba::new(0, 0, 0, 140), 1.0, 1.0)) };
+                shadow: light.then_some(Rgba::new(0, 0, 0, 140)) };
             let (left, right) = (head.left as f32 + 10.0 * scale, head.right as f32 - 10.0 * scale);
             let wide = measure_text_styled(&text, style.family, style.size_px, style.weight, false).map_or(0.0, |m| m.0.ceil());
             let end = (left + wide + 1.0).min(right);
@@ -182,8 +182,8 @@ impl App {
     pub(super) fn new_section(&mut self, id: u64, items: &[String]) {
         if self.new_section_offer(id) != Some(true) { return; }
         self.finish_naming(true);
-        self.push_undo_before("New section");
-        let Some(part) = self.edit_sections(id, |s| s.add(sections::DEFAULT_TITLE, items)).flatten() else { return };
+        self.push_undo_before(crate::lang::tr("New section"));
+        let Some(part) = self.edit_sections(id, |s| s.add(crate::lang::tr(sections::DEFAULT_TITLE), items)).flatten() else { return };
         log(&format!("group {id}: section {} added with {} icon(s)", part - 1, items.len()));
         if self.group(id).is_some_and(|g| !crate::tabs::body_visible(&self.layout.groups, g)) { self.select_tab(id); }
         if self.group(id).is_some_and(|g| g.roll != RollState::Expanded) { self.toggle_roll(id); }
@@ -226,7 +226,7 @@ impl App {
     pub(super) fn name_section(&mut self, id: u64, section: usize, text: &str) {
         let title = sections::clean_title(text);
         if self.sections(id).get(section).is_none_or(|s| s.title == title) { return; }
-        self.push_undo_before("Rename section");
+        self.push_undo_before(crate::lang::tr("Rename section"));
         self.edit_sections(id, |s| if let Some(s) = s.get_mut(section) { s.title = title });
         self.record_desk_edit();
         self.save();
@@ -240,12 +240,12 @@ impl App {
         let grey = |on: bool| if on { MF_STRING } else { MF_STRING | MF_GRAYED };
         let picked = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            let _ = AppendMenuW(menu, MF_STRING, 1, w!("Rename section"));
-            let _ = AppendMenuW(menu, grey(section > 0), 2, w!("Move section up"));
-            let _ = AppendMenuW(menu, grey(section + 1 < sections.len()), 3, w!("Move section down"));
-            let _ = AppendMenuW(menu, grey(sections.len() < MAX), 4, w!("New section"));
+            let _ = AppendMenuW(menu, MF_STRING, 1, &crate::lang::w("Rename section"));
+            let _ = AppendMenuW(menu, grey(section > 0), 2, &crate::lang::w("Move section up"));
+            let _ = AppendMenuW(menu, grey(section + 1 < sections.len()), 3, &crate::lang::w("Move section down"));
+            let _ = AppendMenuW(menu, grey(sections.len() < MAX), 4, &crate::lang::w("New section"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, 5, w!("Remove heading, keep icons"));
+            let _ = AppendMenuW(menu, MF_STRING, 5, &crate::lang::w("Remove heading, keep icons"));
             let _ = SetForegroundWindow(owner);
             let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.0, screen.1, 0, owner, None).0;
             let _ = DestroyMenu(menu);
@@ -279,7 +279,7 @@ impl App {
         unsafe {
             let Ok(sub) = CreatePopupMenu() else { return };
             if !sections.is_empty() {
-                let _ = AppendMenuW(sub, MF_STRING, base, w!("No section"));
+                let _ = AppendMenuW(sub, MF_STRING, base, &crate::lang::w("No section"));
                 for (n, s) in sections.iter().enumerate().take(MAX) { let _ = AppendMenuW(sub, MF_STRING, base + n + 1, &menu_text(shown_title(&s.title))); }
                 let part = sections.part_of(&names[0]);
                 if part <= MAX && names.iter().all(|n| sections.part_of(n) == part) {
@@ -287,8 +287,8 @@ impl App {
                 }
                 let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
             }
-            let _ = AppendMenuW(sub, if sections.len() < MAX { MF_STRING } else { MF_STRING | MF_GRAYED }, base + NEW, w!("New section"));
-            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Move to section"));
+            let _ = AppendMenuW(sub, if sections.len() < MAX { MF_STRING } else { MF_STRING | MF_GRAYED }, base + NEW, &crate::lang::w("New section"));
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &crate::lang::w("Move to section"));
         }
     }
 

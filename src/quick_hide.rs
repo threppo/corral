@@ -7,9 +7,6 @@
 use crate::motion::{self, Curve, Tween};
 use crate::pages::{Button, Mods, PointerEvent, PointerKind, Target};
 
-/// Pacing of the fade frames (`WM_TIMER`, motion-sorting-spec 8).
-pub const FRAME_MS: u32 = motion::FRAME_MS as u32;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Shown,

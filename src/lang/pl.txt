@@ -1,0 +1,1033 @@
+# Polish. One text per line: English ⇒ Polish. "\n" is a line break, "\t" sets off a shortcut, "&" marks a menu letter.
+# "{}" are filled in order, "{0}" by number. "{0:ikona|ikony|ikon}" picks the word for the number in place 0 (1, 2-4, 5+).
+
+## Names
+Corral ⇒ Corral
+Corrals ⇒ Zagrody
+Welcome ⇒ Start
+Look ⇒ Wygląd
+Desktop ⇒ Pulpit
+Organize ⇒ Porządek
+Personalization ⇒ Personalizacja
+Camouflage ⇒ Kamuflaż
+Folder Gates ⇒ Bramy folderów
+Tabs ⇒ Karty
+Fold ⇒ Zwijanie
+Clear view ⇒ Czysty widok
+Glance ⇒ Zerknięcie
+Ranges ⇒ Strony
+Round-up ⇒ Porządkowanie
+Layout ⇒ Układ
+Backups ⇒ Kopie zapasowe
+About ⇒ Informacje
+Gate ⇒ Brama
+Notes ⇒ Notatki
+Note ⇒ Notatka
+
+## Settings: Welcome
+Welcome to Corral ⇒ Witaj w Corralu
+Keep desktop icons in Corrals and browse folders through Gates. ⇒ Trzymaj ikony w zagrodach i przeglądaj foldery przez bramy.
+Drag on the desktop to make a Corral ⇒ Przeciągnij po pulpicie, a powstanie zagroda
+Right-click its title to rename it ⇒ Kliknij tytuł prawym przyciskiem, by zmienić nazwę
+Drag the title to move it, an edge to resize it ⇒ Ciągnij tytuł, by przesunąć, a krawędź, by zmienić rozmiar
+Corral is on ⇒ Corral jest włączony
+Corral is off ⇒ Corral jest wyłączony
+Turn it off to see the plain desktop. ⇒ Wyłącz, by zobaczyć zwykły pulpit.
+Turn it on to bring them back. ⇒ Włącz, by wróciły.
+Explore ⇒ Poznaj Corral
+Colors, see-through and titlebars. ⇒ Kolory, przezroczystość i paski tytułu.
+Icons that blend into the wallpaper. ⇒ Ikony wtopione w tapetę.
+Browse a folder right on the desktop. ⇒ Folder otwarty prosto na pulpicie.
+Stack Corrals in one place as tabs. ⇒ Kilka zagród w jednym miejscu.
+Fold Corrals down to their titles. ⇒ Zagrody zwinięte do tytułu.
+Temporarily hide desktop icons and Corrals. ⇒ Ukryj na chwilę ikony i zagrody.
+Bring Corrals above your windows. ⇒ Zagrody ponad oknami.
+Organize icons across separate desktop pages. ⇒ Ikony rozłożone na kilku stronach pulpitu.
+Send new icons to the right Corral. ⇒ Nowe ikony trafiają do właściwej zagrody.
+Save and restore your layout. ⇒ Zapisz i przywróć swój układ.
+General ⇒ Ogólne
+Make Corrals with ⇒ Twórz zagrody
+Either mouse button ⇒ Dowolnym przyciskiem
+Left mouse button ⇒ Lewym przyciskiem
+Right mouse button ⇒ Prawym przyciskiem
+Start with Windows ⇒ Uruchamiaj z Windows
+Language ⇒ Język
+Same as Windows ⇒ Taki jak w Windows
+On ⇒ Wł.
+Off ⇒ Wył.
+
+## Settings: Personalization and Camouflage
+Changes show on your desktop right away. ⇒ Zmiany od razu widać na pulpicie.
+Apply changes to ⇒ Zmieniaj wygląd
+All Corrals ⇒ Wszystkie zagrody
+{} · own look ⇒ {} · własny wygląd
+Reset all Corrals… ⇒ Przywróć domyślny wygląd…
+Reset "{}"… ⇒ Przywróć „{}”…
+All Corrals share this look. ⇒ Wszystkie zagrody mają ten sam wygląd.
+Changes apply only to "{}". ⇒ Zmiany dotyczą tylko zagrody „{}”.
+Changes apply only to "{}". It has its own look. ⇒ Zmiany dotyczą tylko zagrody „{}”. Ma własny wygląd.
+1 Corral has its own look: {}. Pick one above to edit only that Corral. ⇒ 1 zagroda ma własny wygląd: {}. Wybierz ją powyżej, by zmienić tylko ją.
+{} Corrals have their own look: {}. Pick one above to edit only that Corral. ⇒ {} {0:zagroda ma|zagrody mają|zagród ma} własny wygląd: {1}. Wybierz jedną powyżej, by zmienić tylko ją.
+{} and {} ⇒ {} i {}
+{} and {} more ⇒ {} i jeszcze {}
+Look presets ⇒ Gotowe wyglądy
+Revert last preset ⇒ Cofnij ostatni wygląd
+Go back to the look you had before it. ⇒ Wróć do wyglądu sprzed zmiany.
+Revert ⇒ Cofnij
+Background ⇒ Tło
+Surface ⇒ Powierzchnia
+Plain ⇒ Gładka
+Glass ⇒ Szkło
+Frosted ⇒ Szron
+Color ⇒ Kolor
+See-through ⇒ Przezroczystość
+Blur ⇒ Rozmycie
+Wallpaper blur ⇒ Rozmycie tapety
+Subtle ⇒ Lekkie
+Soft ⇒ Miękkie
+Medium ⇒ Średnie
+Strong ⇒ Mocne
+With a live wallpaper, blur uses the still picture Windows reports. ⇒ Przy ruchomej tapecie rozmycie korzysta z obrazu, który podaje Windows.
+Rounded corners ⇒ Zaokrąglone rogi
+Outline ⇒ Obramowanie
+None ⇒ Brak
+Fine outline ⇒ Cienka linia
+Fading ⇒ Zanikające
+Glowing edge ⇒ Świecąca krawędź
+Shadow ⇒ Cień
+Titlebar ⇒ Pasek tytułu
+Show the titlebar ⇒ Pokazuj pasek tytułu
+Always ⇒ Zawsze
+On hover ⇒ Po najechaniu
+Never ⇒ Nigdy
+Text color ⇒ Kolor tekstu
+Titlebar shade ⇒ Odcień paska
+Dark ⇒ Ciemny
+Darker ⇒ Ciemniejszy
+Show item counts ⇒ Pokazuj liczbę elementów
+Icons ⇒ Ikony
+Like all Corrals ⇒ Jak wszystkie zagrody
+Tint icons ⇒ Barwienie ikon
+Match Corral ⇒ Jak zagroda
+Custom ⇒ Własne
+Tint color ⇒ Kolor barwienia
+Shortcut arrows ⇒ Strzałki skrótów
+Advanced ⇒ Zaawansowane
+Titlebar buttons on hover ⇒ Przyciski na pasku po najechaniu
+Titlebar below near the screen top ⇒ Pasek pod zagrodą przy górze ekranu
+When a Corral touches the top edge. ⇒ Gdy zagroda dotyka górnej krawędzi.
+Scrollbars only on hover ⇒ Paski przewijania tylko po najechaniu
+Restore see-through on hover ⇒ Pełna widoczność po najechaniu
+A faded Corral becomes solid while you point at it. ⇒ Wyblakła zagroda robi się wyraźna, gdy na nią wskażesz.
+Applies to all Corrals. ⇒ Dotyczy wszystkich zagród.
+Not available while idle hiding is on. ⇒ Niedostępne, gdy włączone jest ukrywanie po bezczynności.
+Custom color ⇒ Własny kolor
+Automatic text color ⇒ Automatyczny kolor tekstu
+Hue ⇒ Barwa
+Saturation ⇒ Nasycenie
+Brightness ⇒ Jasność
+Hex ⇒ Hex
+Pick color from screen ⇒ Pobierz kolor z ekranu
+Pick from screen ⇒ Pobierz z ekranu
+Pick a colour — Esc to cancel ⇒ Wybierz kolor — Esc anuluje
+Eyedropper ⇒ Kroplomierz
+Auto ⇒ Automatyczny
+Custom… ⇒ Własny…
+Using the color all Corrals share. Changing it gives this Corral its own. ⇒ To kolor wspólny dla wszystkich zagród. Zmiana da tej zagrodzie własny.
+Couldn't save. Your previous colors are back. ⇒ Nie udało się zapisać. Wróciły poprzednie kolory.
+This preview can't save colors. Run Corral on the desktop. ⇒ Ten podgląd nie zapisuje kolorów. Uruchom Corral na pulpicie.
+"{}" was removed. Showing all Corrals. ⇒ Usunięto „{}”. Widzisz wszystkie zagrody.
+Icons take on the colors of the wallpaper behind them, for a quieter desktop. ⇒ Ikony przyjmują kolory tapety, więc pulpit jest spokojniejszy.
+Live view of your main desktop. ⇒ Podgląd twojego głównego pulpitu na żywo.
+Blending ⇒ Wtapianie
+Style ⇒ Styl
+Adaptive glass ⇒ Szkło z tapety
+Quiet fade ⇒ Ciche zanikanie
+Icon blend strength: 50% ⇒ Siła wtapiania ikon: 50%
+Icon blend strength: 60% ⇒ Siła wtapiania ikon: 60%
+Icon blend strength: 70% ⇒ Siła wtapiania ikon: 70%
+Icon blend strength: 80% ⇒ Siła wtapiania ikon: 80%
+Icon blend strength: 90% ⇒ Siła wtapiania ikon: 90%
+Icon blend strength: 100% ⇒ Siła wtapiania ikon: 100%
+Blend strength ⇒ Siła wtapiania
+The same setting as Blur in Personalization. ⇒ To samo ustawienie co Rozmycie w Personalizacji.
+Blend Corral backgrounds ⇒ Wtapiaj też tła zagród
+Use the icon tint color ⇒ Użyj koloru barwienia ikon
+Instead of the colors of the wallpaper. ⇒ Zamiast kolorów tapety.
+Show real colors ⇒ Prawdziwe kolory
+When you point at a Corral ⇒ Gdy wskazujesz zagrodę
+While the desktop is active ⇒ Gdy pulpit jest aktywny
+From a click on the desktop until you switch to a window. ⇒ Od kliknięcia pulpitu do przejścia do okna.
+Work ⇒ Praca
+Personal ⇒ Prywatne
+Document ⇒ Dokument
+Folder ⇒ Folder
+
+## Look presets
+Adaptive Glass ⇒ Szkło z tapety
+Frosted Dark ⇒ Ciemny szron
+Aurora ⇒ Zorza
+Quiet Fade ⇒ Cichy
+Clear Minimal ⇒ Minimalny
+High Legibility ⇒ Czytelny
+Softly blurred glass in the light of your wallpaper ⇒ Miękko rozmyte szkło w świetle twojej tapety
+Smoky frosted panes, lit from above ⇒ Przydymione, oszronione tafle oświetlone z góry
+Dark panes with a glowing edge in your wallpaper's colors ⇒ Ciemne tafle ze świecącą krawędzią w kolorach tapety
+Muted icons on Corrals that melt into the wallpaper ⇒ Przygaszone ikony na zagrodach wtopionych w tapetę
+Just a fine outline, title on hover ⇒ Tylko cienka linia, tytuł po najechaniu
+Solid dark panels with crisp outlines ⇒ Pełne ciemne panele z ostrym obramowaniem
+
+## Settings: Folder Gates and Tabs
+Browse a folder on the desktop without opening a window. Removing a Gate never deletes the folder. ⇒ Przeglądaj folder na pulpicie bez otwierania okna. Usunięcie bramy nigdy nie kasuje folderu.
+Hold Alt and drop a folder on the desktop ⇒ Upuść folder na pulpicie z wciśniętym Alt
+Double-click a folder to look inside ⇒ Kliknij folder dwa razy, by zajrzeć do środka
+Ctrl + mouse wheel changes the icon size ⇒ Ctrl + kółko myszy zmienia rozmiar ikon
+Subfolders use the parent folder view ⇒ Podfoldery z widokiem folderu nadrzędnego
+Stack several Corrals in one place and switch between them with tabs. ⇒ Złóż kilka zagród w jedno miejsce i przełączaj je kartami.
+Drop one Corral onto another ⇒ Upuść jedną zagrodę na drugą
+Drag a tab away to split it off ⇒ Odciągnij kartę, by ją oddzielić
+Hold Shift and drag a tab to reorder ⇒ Z Shiftem zmienisz kolejność kart
+Tab style ⇒ Styl kart
+Menu only ⇒ Tylko menu
+Flat ⇒ Płaskie
+Segmented ⇒ Segmenty
+Rounded ⇒ Zaokrąglone
+Behavior ⇒ Zachowanie
+Make tabs by dropping one Corral onto another ⇒ Twórz karty przez upuszczenie zagrody na zagrodę
+Ask before combining Corrals ⇒ Pytaj przed łączeniem zagród
+Switch tabs on hover ⇒ Przełączaj karty po najechaniu
+Wait briefly before switching ⇒ Odczekaj chwilę przed przełączeniem
+Color each tab like its Corral ⇒ Karty w kolorach swoich zagród
+
+## Settings: Fold and Clear view
+Fold a Corral down to its title and open it only when you need it. ⇒ Zwiń zagrodę do tytułu i otwieraj ją tylko wtedy, gdy jej potrzebujesz.
+Open a folded Corral ⇒ Otwieranie zwiniętej zagrody
+After a pause ⇒ Po chwili
+On click ⇒ Po kliknięciu
+Folding ⇒ Kiedy zwijać
+Double-click a title to fold or unfold ⇒ Dwuklik na tytule zwija i rozwija
+Fold Corrals docked at a screen edge ⇒ Zwijaj zagrody przy krawędzi ekranu
+Double-click an empty part of the desktop to hide your icons. Double-click again to bring them back. ⇒ Kliknij dwa razy puste miejsce na pulpicie, by ukryć ikony. Kolejny dwuklik je przywraca.
+What to hide ⇒ Co ukrywać
+Everything ⇒ Wszystko
+Loose icons ⇒ Luźne ikony
+Hide desktop icons and Corrals ⇒ Ukrywaj ikony i zagrody
+Hide only ungrouped icons ⇒ Ukrywaj tylko luźne ikony
+Hide only Corrals ⇒ Ukrywaj tylko zagrody
+To keep one Corral visible, right-click it and choose View, then Keep visible in Clear view. ⇒ By jakaś zagroda została widoczna, kliknij ją prawym przyciskiem i wybierz Widok, a potem Zostaw w czystym widoku.
+Automatically ⇒ Automatycznie
+Hide when the desktop is idle ⇒ Ukrywaj po bezczynności
+Immediately ⇒ Od razu
+After 1 second ⇒ Po 1 sekundzie
+After 30 seconds ⇒ Po 30 sekundach
+After 2 minutes ⇒ Po 2 minutach
+After 10 minutes ⇒ Po 10 minutach
+Show icons when you click the desktop ⇒ Pokazuj ikony po kliknięciu pulpitu
+Show icons while you drop files on the desktop ⇒ Pokazuj ikony przy upuszczaniu plików na pulpit
+Start with icons visible ⇒ Zaczynaj z widocznymi ikonami
+Privacy mode ⇒ Tryb prywatny
+Hide names and icons ⇒ Ukryj nazwy i ikony
+For when you share your screen. Everything still opens. ⇒ Na czas pokazywania ekranu. Wszystko dalej się otwiera.
+Shortcut ⇒ Skrót
+
+## Settings: Glance
+Bring your Corrals above open windows. ⇒ Wyciągnij zagrody ponad otwarte okna.
+Press the shortcut, press again to go back ⇒ Naciśnij skrót, kolejne naciśnięcie wraca
+Or only while you hold the keys ⇒ Albo tylko, gdy trzymasz klawisze
+Or click the corner of the taskbar ⇒ Albo kliknij róg paska zadań
+Shortcuts are not available ⇒ Skróty są niedostępne
+Corral could not listen for keys. Try turning the shortcuts off and on. ⇒ Corral nie może nasłuchiwać klawiszy. Wyłącz i włącz skróty.
+Shortcuts ⇒ Skróty
+Glance shortcuts ⇒ Skróty zerknięcia
+Show Corrals until you press again ⇒ Zagrody do kolejnego naciśnięcia
+Windows also uses Win + Space to switch the input language. ⇒ Windows używa Win + Spacja także do zmiany języka klawiatury.
+While shortcuts are on, Corral takes it. ⇒ Gdy skróty są włączone, przejmuje go Corral.
+The saved toggle shortcut is no longer available. ⇒ Zapisany skrót przełączania jest już niedostępny.
+Corral uses Win + Space instead. Pick another one to replace it. ⇒ Zamiast niego działa Win + Spacja. Możesz wybrać inny.
+Show Corrals while held ⇒ Zagrody, dopóki trzymasz
+The saved hold shortcut is no longer available. ⇒ Zapisany skrót przytrzymania jest już niedostępny.
+Corral uses Win + Ctrl + Space instead. Pick another one to replace it. ⇒ Zamiast niego działa Win + Ctrl + Spacja. Możesz wybrać inny.
+Keep Glance open when you click other windows ⇒ Nie kończ zerknięcia po kliknięciu innego okna
+Speed up Show desktop (Win + D) ⇒ Szybszy pulpit pod Win + D
+Show the desktop until you press again ⇒ Pulpit do kolejnego naciśnięcia
+Show the desktop while held ⇒ Pulpit, dopóki trzymasz
+Tray icon ⇒ Ikona przy zegarze
+Show the Corral icon in the notification area ⇒ Pokazuj ikonę Corrala przy zegarze
+Click it to Glance at your Corrals. ⇒ Kliknij ją, by zerknąć na zagrody.
+Screen corner ⇒ Róg ekranu
+Use the bottom-right corner ⇒ Używaj prawego dolnego rogu
+Left click ⇒ Lewy przycisk
+Right click ⇒ Prawy przycisk
+Do nothing ⇒ Nic nie rób
+Show Corrals ⇒ Pokaż zagrody
+Show the full desktop ⇒ Pokaż cały pulpit
+Show the full desktop (fast) ⇒ Pokaż cały pulpit (szybko)
+Show the full desktop (classic) ⇒ Pokaż cały pulpit (klasycznie)
+Disabled ⇒ Wyłączony
+Win + Space ⇒ Win + Spacja
+Win + Shift + Space ⇒ Win + Shift + Spacja
+Win + Ctrl + Space ⇒ Win + Ctrl + Spacja
+Win + Tilde ⇒ Win + Tylda
+Ctrl + Shift + Space ⇒ Ctrl + Shift + Spacja
+Space ⇒ Spacja
+Tilde ⇒ Tylda
+
+## Settings: Ranges
+Separate desktops for your icons and Corrals. Not the same as Windows virtual desktops. ⇒ Osobne strony na ikony i zagrody. To nie są pulpity wirtualne Windows.
+Pull a screen edge to change Range ⇒ Pociągnij krawędź ekranu, by zmienić stronę
+Hold an icon at the edge to carry it over ⇒ Przytrzymaj ikonę przy krawędzi, by ją przenieść
+An app can bring its own Range: right-click its icon ⇒ Program może otwierać swoją stronę: kliknij jego ikonę prawym przyciskiem
+Your Ranges ⇒ Twoje strony
+Range 1 ⇒ Strona 1
+Range 2 ⇒ Strona 2
+Range 3 ⇒ Strona 3
+Range 4 ⇒ Strona 4
+Range 5 ⇒ Strona 5
+Range 6 ⇒ Strona 6
+Range 7 ⇒ Strona 7
+Range 8 ⇒ Strona 8
+Range {} ⇒ Strona {}
+Edit… ⇒ Edytuj…
+New Range ⇒ Nowa strona
+Add… ⇒ Dodaj…
+Add a Range ⇒ Dodaj stronę
+Edit {} ⇒ Edytuj: {}
+No name yet ⇒ Bez nazwy
+No shortcut ⇒ Bez skrótu
+{} is used by another program ⇒ {} zajmuje inny program
+ · shows with {} ⇒  · otwiera się z {}
+ · shows with {} and {} ⇒  · otwiera się z {} i {}
+ · shows with {} and {} more ⇒  · otwiera się z {} i {1} {1:innym|innymi|innymi}
+Icons on it move to {}. No files are deleted. Ctrl+Z on the desktop brings it back. ⇒ Ikony z niej trafią na: {}. Żaden plik nie zostanie usunięty. Ctrl+Z na pulpicie to cofa.
+These and any icons on it move to {}. No files are deleted. Ctrl+Z on the desktop brings it back. ⇒ Te zagrody i ikony z niej trafią na: {}. Żaden plik nie zostanie usunięty. Ctrl+Z na pulpicie to cofa.
+Delete {}? ⇒ Usunąć: {}?
+and {} more ⇒ i jeszcze {}
+Remove {} ⇒ Usuń {}
+Rename… ⇒ Zmień nazwę…
+Name this Range… ⇒ Nazwij tę stronę…
+Show when an app opens… ⇒ Pokazuj z programem…
+Delete Range… ⇒ Usuń stronę…
+Choose a program… ⇒ Wybierz program…
+Choose a program ⇒ Wybierz program
+Programs ⇒ Programy
+Switch Ranges by ⇒ Zmieniaj strony przez
+Pulling a screen edge ⇒ Pociągnięcie krawędzi ekranu
+Swiping with two fingers ⇒ Przesunięcie dwoma palcami
+Alt + arrow keys or Alt + mouse wheel ⇒ Alt + strzałki lub Alt + kółko myszy
+Dragging with the middle button ⇒ Przeciągnięcie środkowym przyciskiem
+Dragging with both buttons ⇒ Przeciągnięcie oboma przyciskami
+Animation ⇒ Animacja
+Slide ⇒ Przesuwanie
+Bounce ⇒ Odbicie
+Show hidden icons when you change Range ⇒ Pokazuj ukryte ikony przy zmianie strony
+This is your only Range. ⇒ To twoja jedyna strona.
+Delete Range ⇒ Usuń stronę
+Another Range already has that name. ⇒ Inna strona ma już tę nazwę.
+Use 32 characters or fewer. ⇒ Najwyżej 32 znaki.
+Turn on Corral and Ranges first. ⇒ Najpierw włącz Corral i strony.
+The desktop is locked. Unlock it to change your Ranges. ⇒ Pulpit jest zablokowany. Odblokuj go, by zmieniać strony.
+Close the Range name window on the desktop first. ⇒ Najpierw zamknij okno z nazwą strony na pulpicie.
+There are 8 Ranges already. ⇒ Masz już 8 stron.
+Your Ranges changed in the meantime. Please try again. ⇒ Strony zmieniły się w międzyczasie. Spróbuj ponownie.
+Finish the drag on the desktop first. ⇒ Najpierw dokończ przeciąganie na pulpicie.
+Name this Range first. ⇒ Najpierw nazwij tę stronę.
+That program cannot switch Ranges. ⇒ Ten program nie może zmieniać stron.
+A Range can have {} apps. ⇒ Strona może mieć {} {0:program|programy|programów}.
+{} already switches to {}. ⇒ {} otwiera już stronę {}.
+That shortcut cannot be used. ⇒ Tego skrótu nie można użyć.
+{} already uses that shortcut. ⇒ Tego skrótu używa już {}.
+Another program already uses {}. ⇒ Skrótu {} używa już inny program.
+Edit Range ⇒ Edycja strony
+Corral could not change this Range right now. Please try again. ⇒ Corral nie mógł teraz zmienić tej strony. Spróbuj ponownie.
+Create ⇒ Utwórz
+Rename {} ⇒ Zmień nazwę: {}
+Save ⇒ Zapisz
+For example Gaming or Work. ⇒ Na przykład Gry albo Praca.
+Leave it empty to remove the name. ⇒ Zostaw puste, by usunąć nazwę.
+Name {} ⇒ Nazwij: {}
+It shows when {} opens. ⇒ Pokaże się, gdy otworzy się {}.
+one of these {} apps ⇒ jeden z tych {} programów
+Link app to Range ⇒ Połączenie programu ze stroną
+Move to new Range ⇒ Przeniesienie na nową stronę
+Move to Range ⇒ Przenieś na stronę
+New Range... ⇒ Nowa strona...
+Rename this Range... ⇒ Zmień nazwę tej strony...
+Range settings ⇒ Ustawienia stron
+Show on every Range ⇒ Pokazuj na każdej stronie
+No Range ⇒ Bez strony
+Show a Range when this opens ⇒ Pokazuj stronę, gdy to się otwiera
+Show a Range when one of these opens ⇒ Pokazuj stronę, gdy coś z tego się otwiera
+
+## Settings: Layout and desk setups
+How Corrals line up, and what happens to them when your monitors change. ⇒ Jak układają się zagrody i co się z nimi dzieje, gdy zmieniasz monitory.
+When monitors change ⇒ Gdy zmienią się monitory
+Remember each setup ⇒ Pamiętaj każdy zestaw
+Scale to fit the display ⇒ Dopasuj do ekranu
+Don't adjust ⇒ Nic nie zmieniaj
+This desk setup ⇒ Ten zestaw monitorów
+Saved setups… ⇒ Zapisane zestawy…
+Swap monitors ⇒ Zamień monitory
+Move the Corrals of your first two monitors to the other screen. ⇒ Zagrody z dwóch pierwszych monitorów zamienią się miejscami.
+Swap ⇒ Zamień
+Snapping ⇒ Przyciąganie
+Snap Corrals while moving ⇒ Przyciągaj zagrody przy przesuwaniu
+Keep a gap between Corrals ⇒ Zostawiaj odstęp między zagrodami
+Gap ⇒ Odstęp
+In pixels at 100 % scaling. ⇒ W pikselach przy skali 100%.
+Resize in whole icon cells ⇒ Zmieniaj rozmiar co całą ikonę
+Align edges with nearby Corrals ⇒ Wyrównuj krawędzie do sąsiednich zagród
+Hold Shift while you drag or resize to skip snapping. ⇒ Przytrzymaj Shift przy przeciąganiu, by nie przyciągać.
+Icon spacing ⇒ Odstępy ikon
+Match the desktop icon spacing ⇒ Takie same jak na pulpicie
+Corral spacing ⇒ Odstęp między zagrodami
+Enter a whole number from 0 to 100. ⇒ Wpisz liczbę całkowitą od 0 do 100.
+Enter a whole number from 0 to 100. Spacing was not changed. ⇒ Wpisz liczbę całkowitą od 0 do 100. Odstęp się nie zmienił.
+Pixels apart ⇒ Odstęp w pikselach
+0–100 pixels ⇒ 0–100 pikseli
+Saved desk setups ⇒ Zapisane zestawy monitorów
+No saved setups yet. Move a Corral to save one. ⇒ Nie ma jeszcze zapisanych zestawów. Przesuń zagrodę, by zapisać.
+New monitor setup. Move a Corral to save a layout for it. ⇒ Nowy zestaw monitorów. Przesuń zagrodę, by zapisać dla niego układ.
+Corral stops remembering where Corrals sit for this monitor setup. Corrals and files are not changed. ⇒ Corral przestanie pamiętać położenie zagród dla tego zestawu. Zagrody i pliki się nie zmienią.
+{} Corrals · last used {} ⇒ {} {0:zagroda|zagrody|zagród} · ostatnio {}
+{} Corrals · last used {}, this setup ⇒ {} {0:zagroda|zagrody|zagród} · ostatnio {}, ten zestaw
+{} Corrals · last used {}, from an earlier version ⇒ {} {0:zagroda|zagrody|zagród} · ostatnio {}, z wcześniejszej wersji
+Forget "{}"? ⇒ Zapomnieć „{}”?
+Forget ⇒ Zapomnij
+Forget this setup ⇒ Zapomnij ten zestaw
+In use ⇒ W użyciu
+Done ⇒ Gotowe
+Built-in display ⇒ Wbudowany ekran
+Display {} ({}x{}) ⇒ Ekran {} ({}x{})
+Saved layout restored. ⇒ Przywrócono zapisany układ.
+Your monitor settings changed. Corrals are fitted for now; move one to save a layout for these settings. ⇒ Zmieniły się ustawienia monitorów. Zagrody dopasowano na razie; przesuń jedną, by zapisać układ.
+{} is not connected. Its Corrals are shown on {} for now and go back when it returns. ⇒ {} jest odłączony. Jego zagrody są na razie na: {}. Wrócą razem z nim.
+{} is new. Move a Corral onto it to save a layout. ⇒ {} jest nowy. Przesuń na niego zagrodę, by zapisać układ.
+ Identical monitors are matched by position. Use Swap monitors if they are the wrong way round. ⇒  Jednakowe monitory są rozpoznawane po położeniu. Jeśli są odwrotnie, użyj Zamień monitory.
+Layout saved for {}. ⇒ Zapisano układ dla: {}.
+Earlier layout: {} monitors, {} ⇒ Wcześniejszy układ: {} {0:monitor|monitory|monitorów}, {}
+This request could not be applied. The active setup cannot be forgotten; try again after monitor changes settle. ⇒ Nie udało się tego zrobić. Nie można zapomnieć używanego zestawu; spróbuj, gdy monitory przestaną się zmieniać.
+
+## Settings: Backups
+Save your Corral layout and bring it back later. ⇒ Zapisz układ zagród i wróć do niego później.
+Save a backup now ⇒ Zapisz kopię teraz
+Save backup ⇒ Zapisz kopię
+Save a backup every day ⇒ Zapisuj kopię codziennie
+Keeps the last seven days. ⇒ Przechowuje siedem ostatnich dni.
+Saved backups ⇒ Zapisane kopie
+Restoring is safe to try ⇒ Przywracanie jest bezpieczne
+Corral offers to save the current layout first. Your files are never moved or deleted. ⇒ Corral zaproponuje najpierw zapisanie obecnego układu. Pliki nigdy nie są przenoszone ani usuwane.
+No backups yet. Save one to keep your current layout. ⇒ Nie ma jeszcze kopii. Zapisz jedną, by zachować obecny układ.
+Corral is still working on the request. Check the backup list in a moment. ⇒ Corral jeszcze pracuje. Sprawdź listę za chwilę.
+Corral did not answer within 10 seconds. The backup request was not completed. Make sure Corral is running and try again. ⇒ Corral nie odpowiedział w 10 sekund i kopia nie powstała. Sprawdź, czy Corral działa, i spróbuj ponownie.
+Taken: {} ⇒ Zapisano: {}
+Rename ⇒ Zmień nazwę
+Update to current layout ⇒ Zastąp obecnym układem
+Delete ⇒ Usuń
+Automatic ⇒ Automatyczna
+Saved by you ⇒ Zapisana przez ciebie
+Restore ⇒ Przywróć
+More ⇒ Więcej
+This backup is removed for good. Your current layout isn't affected. ⇒ Kopia zniknie na dobre. Obecny układ się nie zmieni.
+Replace this backup with the current layout? ⇒ Zastąpić tę kopię obecnym układem?
+Don't ask again ⇒ Nie pytaj więcej
+Back up the current layout first ⇒ Najpierw zapisz obecny układ
+Rename backup ⇒ Zmień nazwę kopii
+Name this backup ⇒ Nazwij tę kopię
+Up to 255 characters. ⇒ Najwyżej 255 znaków.
+Use 255 characters or fewer. ⇒ Najwyżej 255 znaków.
+Restore "{}"? ⇒ Przywrócić „{}”?
+Your Corrals go back to how they were {}. Files on the desktop are not moved or deleted. ⇒ Zagrody wrócą do stanu z {}. Pliki na pulpicie nie będą przenoszone ani usuwane.
+Delete "{}"? ⇒ Usunąć „{}”?
+Update "{}"? ⇒ Zastąpić „{}”?
+Update ⇒ Zastąp
+Backup captured ⇒ Zapisano kopię
+Backup deleted ⇒ Usunięto kopię
+Backup updated ⇒ Zastąpiono kopię
+Backup renamed ⇒ Zmieniono nazwę kopii
+Backup restored ⇒ Przywrócono kopię
+You must give the snapshot a name ⇒ Podaj nazwę kopii
+Saving of backup failed.\n\nUnable to access application data directory. ⇒ Nie udało się zapisać kopii.\n\nBrak dostępu do folderu danych programu.
+Problem restoring snapshot.\n\nAn icon drag is in progress. ⇒ Nie udało się przywrócić kopii.\n\nTrwa przeciąganie ikony.
+The backup request was out of date and was not run. ⇒ Polecenie dotyczące kopii było nieaktualne i zostało pominięte.
+The restore will be completed the next time Corral starts. ⇒ Przywracanie dokończy się przy następnym uruchomieniu Corrala.
+The backup request was not run because Corral was not running. ⇒ Polecenie dotyczące kopii pominięto, bo Corral nie działał.
+Saving of backup failed. ⇒ Nie udało się zapisać kopii.
+Problem saving renaming. ⇒ Nie udało się zmienić nazwy.
+Problem deleting backup. ⇒ Nie udało się usunąć kopii.
+Problem restoring snapshot. ⇒ Nie udało się przywrócić kopii.
+Saving of backup failed.\n\nThe backup before restoring could not be taken; nothing was restored. ⇒ Nie udało się zapisać kopii.\n\nNie powstała kopia sprzed przywracania, więc nic nie przywrócono.
+Daily Backup ({}) ⇒ Kopia dzienna ({})
+Before resetting all Corrals {} {} ⇒ Przed przywróceniem wyglądu zagród {} {}
+Before Round-up ⇒ Przed porządkowaniem
+Couldn't save a backup first, so nothing was reset. {} ⇒ Nie udało się najpierw zapisać kopii, więc niczego nie przywrócono. {}
+
+## Settings: About, updates, reports, removing
+Version  ⇒ Wersja 
+, portable ⇒ , przenośna
+An independent desktop organizer for Windows: Corrals, Folder Gates, Tabs, Ranges and more. ⇒ Niezależny program do porządkowania pulpitu Windows: zagrody, bramy folderów, karty, strony i nie tylko.
+Free software under the GNU General Public License, version 3 or later. ⇒ Wolne oprogramowanie na licencji GNU GPL w wersji 3 lub nowszej.
+Manage ⇒ Zarządzanie
+Updates ⇒ Aktualizacje
+Corral looks for a new version only when you ask. ⇒ Corral szuka nowej wersji tylko na twoje życzenie.
+Asking GitHub… ⇒ Pytam GitHuba…
+You have the newest version, {}. ⇒ Masz najnowszą wersję: {}.
+{} is available. You have {}. ⇒ Jest już {}. Masz {}.
+Downloading {}: {} % ⇒ Pobieranie {}: {}%
+Installing {}. Corral restarts in a moment. ⇒ Instaluję {}. Corral zaraz uruchomi się ponownie.
+Update… ⇒ Zaktualizuj…
+Check for updates ⇒ Sprawdź aktualizacje
+Update Corral to {}? ⇒ Zaktualizować Corral do {}?
+Corral downloads it from GitHub, checks the file and restarts, so your desktop icons show for a moment. Your Corrals and settings are copied first. If the new version doesn't start, Corral goes back to this one. ⇒ Corral pobierze ją z GitHuba, sprawdzi plik i uruchomi się ponownie, więc na chwilę pokażą się zwykłe ikony. Najpierw skopiuje zagrody i ustawienia. Jeśli nowa wersja nie ruszy, wróci do tej.
+Update now ⇒ Zaktualizuj
+What's new ⇒ Co nowego
+Couldn't reach GitHub. Check your internet connection and try again. ⇒ Nie udało się połączyć z GitHubem. Sprawdź internet i spróbuj ponownie.
+GitHub's answer could not be read. Try again later. ⇒ Nie udało się odczytać odpowiedzi GitHuba. Spróbuj później.
+GitHub isn't answering right now (error {}). Try again later. ⇒ GitHub teraz nie odpowiada (błąd {}). Spróbuj później.
+The download was cut off. Nothing changed; try again. ⇒ Pobieranie zostało przerwane. Nic się nie zmieniło; spróbuj ponownie.
+The file on GitHub is larger than expected. Nothing changed. ⇒ Plik na GitHubie jest większy, niż powinien. Nic się nie zmieniło.
+The download doesn't match what GitHub lists, so it was thrown away. Nothing changed. ⇒ Pobrany plik nie zgadza się z tym, co podaje GitHub, więc został odrzucony. Nic się nie zmieniło.
+Couldn't save the download beside Corral: {} ⇒ Nie udało się zapisać pobranego pliku obok Corrala: {}
+The download changed after it was saved, maybe because of antivirus software. Nothing changed. ⇒ Pobrany plik zmienił się po zapisaniu, może przez program antywirusowy. Nic się nie zmieniło.
+{} Corral couldn't be started again: {} ⇒ {} Nie udało się ponownie uruchomić Corrala: {}
+Couldn't copy your Corrals and settings first: {}. Nothing changed. ⇒ Nie udało się najpierw skopiować zagród i ustawień: {}. Nic się nie zmieniło.
+Couldn't replace the program: {}. You still have the old version. ⇒ Nie udało się podmienić programu: {}. Dalej masz starą wersję.
+The new version didn't start, and the old one couldn't be put back: {}. It is saved as {}. ⇒ Nowa wersja nie ruszyła, a starej nie udało się przywrócić: {}. Jest zapisana jako {}.
+The new version didn't start, so Corral went back to the old one. ⇒ Nowa wersja nie ruszyła, więc Corral wrócił do starej.
+Another Corral Settings window is still open. Close it and try again. ⇒ Inne okno ustawień Corrala jest jeszcze otwarte. Zamknij je i spróbuj ponownie.
+Corral is still busy, for example with an open window or menu. Close it and try again. ⇒ Corral jest jeszcze zajęty, na przykład otwartym oknem albo menu. Zamknij je i spróbuj ponownie.
+Report a problem ⇒ Zgłoś problem
+Post it on GitHub or copy the text. ⇒ Wyślij na GitHubie albo skopiuj tekst.
+Report… ⇒ Zgłoś…
+The report holds only the lines below. Post it on GitHub, or copy it into a message, and add what happened. ⇒ W zgłoszeniu są tylko poniższe linie. Wyślij je na GitHubie albo skopiuj do wiadomości i dopisz, co się stało.
+Copy text ⇒ Kopiuj tekst
+Copied ⇒ Skopiowano
+What happened: ⇒ Co się stało:
+Paste it into a message and add what happened. ⇒ Wklej tekst do wiadomości i dopisz, co się stało.
+Corral keeps crashing ⇒ Corral ciągle się zamyka
+It stopped several times in a row, so it stays closed for now. Your icons are back on the desktop, and your files and Corrals are safe. ⇒ Zatrzymał się kilka razy z rzędu, więc na razie zostaje zamknięty. Ikony są z powrotem na pulpicie, a pliki i zagrody są bezpieczne.
+Open GitHub ⇒ Otwórz GitHub
+Settings and layouts ⇒ Ustawienia i układy
+Open folder ⇒ Otwórz folder
+Remove Corral ⇒ Usuń Corral
+Your files, folders and shortcuts stay where they are. ⇒ Pliki, foldery i skróty zostają na swoich miejscach.
+Remove… ⇒ Usuń…
+Remove Corral? ⇒ Usunąć Corral?
+Windows shows its own desktop icons again. Your files, folders and shortcuts stay where they are. ⇒ Windows znów pokaże zwykłe ikony. Pliki, foldery i skróty zostają na swoich miejscach.
+Remove ⇒ Usuń
+Keep my Corrals and settings, in case I come back ⇒ Zachowaj zagrody i ustawienia, może wrócę
+Your Corrals and settings are still in the corral-data folder beside the program. ⇒ Zagrody i ustawienia są dalej w folderze corral-data obok programu.
+Your Corrals and settings are kept for the next time. ⇒ Zagrody i ustawienia czekają na następny raz.
+Your settings are in the Recycle Bin. ⇒ Ustawienia są w Koszu.
+Corral is removed ⇒ Corral został usunięty
+Corral wasn't removed ⇒ Corral nie został usunięty
+Start with Windows could not be turned off: {}. Delete the task Corral in Task Scheduler. ⇒ Nie udało się wyłączyć uruchamiania z Windows: {}. Usuń zadanie Corral w Harmonogramie zadań.
+The settings could not be moved to the Recycle Bin. Delete this folder yourself: {} ⇒ Nie udało się przenieść ustawień do Kosza. Usuń ten folder samodzielnie: {}
+You can delete the program now: {} ⇒ Możesz teraz usunąć program: {}
+The entry in Windows' list of apps could not be removed: {} ⇒ Nie udało się usunąć wpisu z listy aplikacji Windows: {}
+The Start menu shortcut could not be deleted: {} ⇒ Nie udało się usunąć skrótu z menu Start: {}
+The program could not be removed: {}. Delete it yourself: {} ⇒ Nie udało się usunąć programu: {}. Usuń go samodzielnie: {}
+There is no folder for programs (LOCALAPPDATA is not set). ⇒ Brak folderu na programy (LOCALAPPDATA nie jest ustawione).
+Corral is installed, but Windows' list of apps could not be changed: {} ⇒ Corral jest zainstalowany, ale nie udało się zmienić listy aplikacji Windows: {}
+Corral is installed, but not in the Start menu: {} ⇒ Corral jest zainstalowany, ale nie ma go w menu Start: {}
+Couldn't copy Corral to {}: {} ⇒ Nie udało się skopiować Corrala do {}: {}
+Organize your desktop icons ⇒ Porządek na pulpicie
+
+## Settings: windows and questions
+Corral Settings ⇒ Ustawienia Corrala
+Close ⇒ Zamknij
+Cancel ⇒ Anuluj
+Continue ⇒ Dalej
+Reset ⇒ Przywróć
+Enter a name. ⇒ Wpisz nazwę.
+Turn off Corral? ⇒ Wyłączyć Corral?
+Your Corrals and Gates are hidden and Windows shows the desktop icons. To turn Corral back on, use its icon in the notification area or this page, and everything returns to where it was. Your files are not touched. ⇒ Zagrody i bramy znikną, a Windows pokaże zwykłe ikony. Włączysz Corral z powrotem jego ikoną przy zegarze albo na tej stronie, a wszystko wróci na miejsce. Pliki pozostaną nietknięte.
+Turn off ⇒ Wyłącz
+Windows did not accept the change, so nothing changed. Try again, or check that the Task Scheduler service is running. ⇒ Windows nie przyjął zmiany, więc nic się nie zmieniło. Spróbuj ponownie albo sprawdź, czy działa usługa Harmonogram zadań.
+The settings window was closed. ⇒ Okno ustawień zostało zamknięte.
+Cannot request appearance change: {} ⇒ Nie udało się przekazać zmiany wyglądu: {}
+The engine did not confirm this appearance change. ⇒ Corral nie potwierdził tej zmiany wyglądu.
+Titlebar buttons are hidden ⇒ Przyciski na pasku są ukryte
+You can still open a Corral's options: right-click its titlebar. ⇒ Opcje zagrody dalej otworzysz: kliknij jej tytuł prawym przyciskiem.
+Corral is still working on the last change. Try again in a moment. ⇒ Corral jeszcze pracuje nad ostatnią zmianą. Spróbuj za chwilę.
+Corral did not answer, so nothing was changed. Make sure Corral is running and try again. ⇒ Corral nie odpowiedział, więc nic się nie zmieniło. Sprawdź, czy Corral działa, i spróbuj ponownie.
+Corral is still working on this change. Check the list again in a moment. ⇒ Corral jeszcze pracuje nad tą zmianą. Sprawdź listę za chwilę.
+Cannot request backup action: {} ⇒ Nie udało się przekazać polecenia kopii: {}
+Hide the small arrow on these kinds of shortcuts inside Corrals. Icons on the desktop itself keep their arrows. ⇒ Ukryj małą strzałkę na tych skrótach w zagrodach. Ikony na samym pulpicie zachowają strzałki.
+Choose which shortcut arrows to hide ⇒ Wybierz, które strzałki ukryć
+Web links ⇒ Linki do stron
+Program shortcuts ⇒ Skróty do programów
+Folder shortcuts ⇒ Skróty do folderów
+Document shortcuts ⇒ Skróty do dokumentów
+Saved. Corral will show this as soon as it can. ⇒ Zapisano. Corral pokaże to, gdy tylko będzie mógł.
+Reset appearance ⇒ Przywracanie wyglądu
+Reset "{}"? ⇒ Przywrócić „{}”?
+Its own color, see-through, text color, tint and Camouflage choice are removed, so it uses the look all Corrals share. Other Corrals are not changed. ⇒ Zniknie jej własny kolor, przezroczystość, kolor tekstu, barwienie i kamuflaż, więc będzie wyglądać jak wszystkie. Inne zagrody się nie zmienią.
+Reset the look of all Corrals? ⇒ Przywrócić wygląd wszystkich zagród?
+The color, see-through and text color that all Corrals share go back to the defaults. ⇒ Wspólny kolor, przezroczystość i kolor tekstu wrócą do domyślnych.
+Blur, corners, outline, titlebar options and Advanced settings are not changed. ⇒ Rozmycie, rogi, obramowanie, pasek tytułu i ustawienia zaawansowane się nie zmienią.
+Keep Corrals with their own look ⇒ Zostaw zagrody z własnym wyglądem
+{} keep their colors. Recommended. ⇒ {}: kolory zostają. Zalecane.
+Reset every Corral ⇒ Przywróć każdą zagrodę
+{} lose their own look too. This cannot be undone. ⇒ {}: własny wygląd też zniknie. Nie można tego cofnąć.
+
+## Round-up
+Send new desktop icons to the right Corral automatically. ⇒ Nowe ikony z pulpitu same trafiają do właściwej zagrody.
+New icons ⇒ Nowe ikony
+When no rule matches ⇒ Gdy nie pasuje żadna reguła
+Where a new icon goes when no rule applies. ⇒ Dokąd trafia nowa ikona, gdy nie pasuje żadna reguła.
+Leave it on the desktop ⇒ Zostaw na pulpicie
+Leave on the desktop ⇒ Zostaw na pulpicie
+Your rules ⇒ Twoje reguły
+Choose a Corral ⇒ Wybierz zagrodę
+Corral missing ⇒ Brak zagrody
+Unnamed Corral ⇒ Zagroda bez nazwy
+Unnamed Corral with 1 icon ⇒ Zagroda bez nazwy z 1 ikoną
+Unnamed Corral with {} icons ⇒ Zagroda bez nazwy ({} {0:ikona|ikony|ikon})
+Needs an update of Corral. ⇒ Wymaga nowszej wersji Corrala.
+This rule needs an update of Corral. ⇒ Ta reguła wymaga nowszej wersji Corrala.
++  Add a rule… ⇒ +  Dodaj regułę…
+Running ⇒ Działanie
+Keep Round-up active ⇒ Porządkuj na bieżąco
+Icons are sorted again when they change. The ones you placed yourself stay put. ⇒ Ikony są układane na nowo, gdy się zmienią. Te, które ułożono ręcznie, zostają.
+Sort the desktop now ⇒ Uporządkuj pulpit teraz
+You see what would move first. ⇒ Najpierw zobaczysz, co się przeniesie.
+Run now ⇒ Uruchom
+Needs review ⇒ Do sprawdzenia
+Rewrite… ⇒ Popraw…
+Dismiss ⇒ Odrzuć
+Round-up is paused ⇒ Porządkowanie jest wstrzymane
+Round-up is paused. ⇒ Porządkowanie jest wstrzymane.
+Round-up is paused: its settings were saved by a newer version of Corral. ⇒ Porządkowanie jest wstrzymane: jego ustawienia zapisała nowsza wersja Corrala.
+Round-up is paused: its saved settings could not be read. ⇒ Porządkowanie jest wstrzymane: nie udało się odczytać jego ustawień.
+Round-up is paused: the settings and layout could not be backed up. {} ⇒ Porządkowanie jest wstrzymane: nie powstała kopia ustawień i układu. {}
+Round-up is paused: your layout could not be backed up. {} ⇒ Porządkowanie jest wstrzymane: nie powstała kopia układu. {}
+Round-up is paused: the settings could not be saved. {} ⇒ Porządkowanie jest wstrzymane: nie udało się zapisać ustawień. {}
+Round-up is paused in previews that share the real settings file. ⇒ Porządkowanie jest wstrzymane w podglądach, które korzystają z prawdziwych ustawień.
+1 rule points to a Corral that no longer exists. They wait until the Corral is back or you choose another one. ⇒ 1 reguła wskazuje zagrodę, której już nie ma. Poczeka, aż zagroda wróci albo wybierzesz inną.
+{} rules point to a Corral that no longer exists. They wait until the Corral is back or you choose another one. ⇒ {} {0:reguła wskazuje|reguły wskazują|reguł wskazuje} zagrodę, której już nie ma. Poczekają, aż zagroda wróci albo wybierzesz inną.
+1 icon could not be checked. It stays where it is. ⇒ 1 ikony nie udało się sprawdzić. Zostaje na miejscu.
+{} icons could not be checked. They stay where they are. ⇒ {} ikon nie udało się sprawdzić. Zostają na miejscu.
+Some Corrals are missing ⇒ Brakuje niektórych zagród
+Some icons could not be checked ⇒ Niektórych ikon nie udało się sprawdzić
+Only Folder Gate groups found. ⇒ Są tylko bramy folderów.
+No groups found ⇒ Nie ma zagród
+Create an ordinary Corral to use Round-up. ⇒ Utwórz zwykłą zagrodę, by korzystać z porządkowania.
+Move up ⇒ Przesuń w górę
+Move down ⇒ Przesuń w dół
+Delete… ⇒ Usuń…
+Reset to default… ⇒ Przywróć domyślną…
+Reset to default ⇒ Przywróć domyślną
+Reset rule? ⇒ Przywrócić regułę?
+Remove rule? ⇒ Usunąć regułę?
+Reset this rule to its default conditions? ⇒ Przywrócić domyślne warunki tej reguły?
+Remove this Round-up rule? ⇒ Usunąć tę regułę porządkowania?
+Dismiss this rule? ⇒ Odrzucić tę regułę?
+It will not be converted. A copy of your old settings stays next to your settings file. ⇒ Nie zostanie przeniesiona. Kopia starych ustawień zostaje obok pliku ustawień.
+Folders ⇒ Foldery
+Documents ⇒ Dokumenty
+Images ⇒ Obrazy
+Music and video ⇒ Muzyka i filmy
+Downloads ⇒ Pobrane
+Round-up rule ⇒ Reguła porządkowania
+Icons that match these conditions go to the Corral you pick. ⇒ Ikony spełniające te warunki trafiają do wybranej zagrody.
+An icon matches when this is true: ⇒ Ikona pasuje, gdy spełniony jest warunek:
+An icon matches when ⇒ Ikona pasuje, gdy
+All ⇒ Wszystkie
+Any ⇒ Dowolny
+of these are true: ⇒ z warunków jest spełniony:
+Where ⇒ Gdzie
+Needs an update ⇒ Wymaga aktualizacji
+Saved by a newer version of Corral. It is kept as it is. ⇒ Zapisany przez nowszą wersję Corrala. Zostaje bez zmian.
+Conditions {} to {} of {}. Scroll to see the others. ⇒ Warunki {}–{} z {}. Przewiń, by zobaczyć pozostałe.
++  Add a condition ⇒ +  Dodaj warunek
+Send matching icons to ⇒ Pasujące ikony przenieś do
+Rule name ⇒ Nazwa reguły
+Leave it empty to name the rule automatically. ⇒ Zostaw puste, a nazwa powstanie sama.
+Checking today's desktop… ⇒ Sprawdzam pulpit…
+Date rules are checked only when Round-up runs, not on a timer. ⇒ Reguły z datą działają tylko przy porządkowaniu, nie same z upływem czasu.
+Delete rule ⇒ Usuń regułę
+Rename rule ⇒ Zmień nazwę reguły
+Choose where matching icons go. ⇒ Wybierz, dokąd trafią pasujące ikony.
+Enter a whole number. ⇒ Wpisz liczbę całkowitą.
+The time zone could not be read. ⇒ Nie udało się odczytać strefy czasowej.
+Item type ⇒ Typ elementu
+Extension ⇒ Rozszerzenie
+Name ⇒ Nazwa
+Size ⇒ Rozmiar
+Date modified ⇒ Data modyfikacji
+Date created ⇒ Data utworzenia
+Shortcut points to ⇒ Skrót prowadzi do
+Target extension ⇒ Rozszerzenie celu
+Target path ⇒ Ścieżka celu
+is ⇒ to
+is not ⇒ to nie
+contains ⇒ zawiera
+does not contain ⇒ nie zawiera
+starts with ⇒ zaczyna się od
+ends with ⇒ kończy się na
+matches pattern ⇒ pasuje do wzorca
+is one of ⇒ jedno z
+is none of ⇒ żadne z
+has none ⇒ brak
+is at least ⇒ co najmniej
+is less than ⇒ mniej niż
+is newer than ⇒ nowsza niż
+is older than ⇒ starsza niż
+File ⇒ Plik
+System item ⇒ Element systemowy
+Program ⇒ Program
+hour ⇒ godzina
+hours ⇒ godziny
+days ⇒ dni
+weeks ⇒ tygodnie
+months ⇒ miesiące
+Hours ⇒ godziny
+Days ⇒ dni
+Weeks ⇒ tygodnie
+Months ⇒ miesiące
+Add a condition. ⇒ Dodaj warunek.
+This condition needs an update of Corral. ⇒ Ten warunek wymaga nowszej wersji Corrala.
+Enter some text. ⇒ Wpisz tekst.
+Enter at least one extension. ⇒ Wpisz przynajmniej jedno rozszerzenie.
+Write extensions without a dot, like pdf. ⇒ Pisz rozszerzenia bez kropki, na przykład pdf.
+That size is too large. ⇒ Ten rozmiar jest za duży.
+Enter a number above 0. ⇒ Wpisz liczbę większą od 0.
+ and  ⇒  i 
+ or  ⇒  lub 
+When an item {}, leave it on the desktop. ⇒ Gdy element {}, zostaw go na pulpicie.
+When an item {}, put it in {}. ⇒ Gdy element {}, przenieś go do: {}.
+is a folder ⇒ jest folderem
+is a file ⇒ jest plikiem
+is a shortcut ⇒ jest skrótem
+is a system item ⇒ jest elementem systemowym
+is not a folder ⇒ nie jest folderem
+is not a file ⇒ nie jest plikiem
+is not a shortcut ⇒ nie jest skrótem
+is not a system item ⇒ nie jest elementem systemowym
+points to a program ⇒ prowadzi do programu
+points to a folder ⇒ prowadzi do folderu
+points to a file ⇒ prowadzi do pliku
+does not point to a program ⇒ nie prowadzi do programu
+does not point to a folder ⇒ nie prowadzi do folderu
+does not point to a file ⇒ nie prowadzi do pliku
+has no extension ⇒ nie ma rozszerzenia
+has the extension {} ⇒ ma rozszerzenie {}
+has one of the extensions {} ⇒ ma jedno z rozszerzeń {}
+has none of the extensions {} ⇒ nie ma żadnego z rozszerzeń {}
+its target has no extension ⇒ ma cel bez rozszerzenia
+its target has the extension {} ⇒ ma cel z rozszerzeniem {}
+its target has one of the extensions {} ⇒ ma cel z jednym z rozszerzeń {}
+its target has none of the extensions {} ⇒ ma cel bez rozszerzeń {}
+its name is "{}" ⇒ ma nazwę „{}”
+its name contains "{}" ⇒ ma w nazwie „{}”
+its name does not contain "{}" ⇒ nie ma w nazwie „{}”
+its name starts with "{}" ⇒ ma nazwę zaczynającą się od „{}”
+its name ends with "{}" ⇒ ma nazwę kończącą się na „{}”
+its name matches the pattern "{}" ⇒ ma nazwę pasującą do wzorca „{}”
+its target path is "{}" ⇒ ma cel „{}”
+its target path contains "{}" ⇒ ma w ścieżce celu „{}”
+its target path does not contain "{}" ⇒ nie ma w ścieżce celu „{}”
+its target path starts with "{}" ⇒ ma ścieżkę celu zaczynającą się od „{}”
+its target path ends with "{}" ⇒ ma ścieżkę celu kończącą się na „{}”
+its target path matches the pattern "{}" ⇒ ma ścieżkę celu pasującą do wzorca „{}”
+has a size of at least {} {} ⇒ ma co najmniej {} {}
+has a size below {} {} ⇒ ma mniej niż {} {}
+was changed in the last {} hours ⇒ zmienił się w ciągu {} {0:godziny|godzin|godzin}
+was changed in the last {} days ⇒ zmienił się w ciągu {} {0:dnia|dni|dni}
+was changed in the last {} weeks ⇒ zmienił się w ciągu {} {0:tygodnia|tygodni|tygodni}
+was changed in the last {} months ⇒ zmienił się w ciągu {} {0:miesiąca|miesięcy|miesięcy}
+was last changed more than {} hours ago ⇒ nie zmienił się od {} {0:godziny|godzin|godzin}
+was last changed more than {} days ago ⇒ nie zmienił się od {} {0:dnia|dni|dni}
+was last changed more than {} weeks ago ⇒ nie zmienił się od {} {0:tygodnia|tygodni|tygodni}
+was last changed more than {} months ago ⇒ nie zmienił się od {} {0:miesiąca|miesięcy|miesięcy}
+needs an update ⇒ wymaga aktualizacji
+a Corral that no longer exists ⇒ zagroda, której już nie ma
+a Corral you choose ⇒ wybrana zagroda
+the desktop ⇒ pulpit
+Rule {} ⇒ Reguła {}
+1 rule points to a Corral that no longer exists. ⇒ 1 reguła wskazuje zagrodę, której już nie ma.
+{} rules point to a Corral that no longer exists. ⇒ {} {0:reguła wskazuje|reguły wskazują|reguł wskazuje} zagrodę, której już nie ma.
+no rule matched ⇒ nie pasowała żadna reguła
+Matches no icons now. ⇒ Teraz nie pasuje żadna ikona.
+Matches 1 icon now: {}. ⇒ Teraz pasuje 1 ikona: {}.
+Matches {} icons now: {}. ⇒ Teraz pasuje {} {0:ikona|ikony|ikon}: {}.
+ 1 is taken by a rule above. ⇒  1 zabiera reguła wyżej.
+ {} are taken by rules above. ⇒  {} zabierają reguły wyżej.
+ {} could not be checked. ⇒  {} nie udało się sprawdzić.
+Include icons I placed myself ⇒ Uwzględnij ikony ułożone przeze mnie
+Nothing to move. Icons change Corrals only; your files are never moved or deleted. ⇒ Nie ma czego przenosić. Ikony zmieniają tylko zagrody; pliki nigdy nie są przenoszone ani usuwane.
+Icons change Corrals only. Your files stay exactly where they are. ⇒ Ikony zmieniają tylko zagrody. Pliki zostają dokładnie tam, gdzie są.
+Move 1 icon ⇒ Przenieś 1 ikonę
+Move {} icons ⇒ Przenieś {} {0:ikonę|ikony|ikon}
+Will move ({}) ⇒ Przeniosą się ({})
+Default ⇒ Domyślnie
+Could not be checked ({}) ⇒ Nie udało się sprawdzić ({})
+{}: {} It stays where it is. ⇒ {}: {} Zostaje na miejscu.
+Skipped, placed by you ({}) ⇒ Pominięte, bo ułożone ręcznie ({})
+No change ({}) ⇒ Bez zmian ({})
+The desktop icons could not be read. ⇒ Nie udało się odczytać ikon pulpitu.
+The shortcut's target could not be read. ⇒ Nie udało się odczytać celu skrótu.
+The size could not be read. ⇒ Nie udało się odczytać rozmiaru.
+The size limit is too large. ⇒ Limit rozmiaru jest za duży.
+The change date could not be read. ⇒ Nie udało się odczytać daty zmiany.
+The date limit could not be worked out. ⇒ Nie udało się wyliczyć granicy daty.
+Unnamed rule ⇒ Reguła bez nazwy
+The time zone could not be read, so Round-up cannot check the desktop now. ⇒ Nie udało się odczytać strefy czasowej, więc nie można teraz sprawdzić pulpitu.
+Round-up did not move anything ⇒ Porządkowanie niczego nie przeniosło
+The automatic backup could not be saved, so no icons were moved.\n{} ⇒ Nie powstała automatyczna kopia, więc żadna ikona nie została przeniesiona.\n{}
+1 icon could not be checked and stayed where it was. ⇒ 1 ikony nie udało się sprawdzić. Została na miejscu.
+{} icons could not be checked and stayed where they were. ⇒ {} ikon nie udało się sprawdzić. Zostały na miejscu.
+
+## Desktop: menus
+Fold ⇒ Zwijanie
+Fold this Corral ⇒ Zwiń
+Keep visible in Clear view ⇒ Zostaw w czystym widoku
+Ignore individual Corral opacity ⇒ Pomiń osobne krycie zagrody
+0% (Visible only on mouseover) ⇒ 0% (widać tylko po najechaniu)
+100% (Fully visible) ⇒ 100% (w pełni widoczna)
+Opacity ⇒ Krycie
+Titlebar position ⇒ Położenie paska tytułu
+Place title below Corrals near the screen top ⇒ Tytuł pod zagrodą przy górze ekranu
+Colors… ⇒ Kolory…
+Copy color ⇒ Kopiuj kolor
+Paste color ⇒ Wklej kolor
+Reset color ⇒ Przywróć kolor
+List ⇒ Lista
+Details ⇒ Szczegóły
+&View ⇒ &Widok
+View ⇒ Widok
+S&ort by ⇒ S&ortuj według
+Sort by ⇒ Sortuj według
+Reverse order ⇒ Odwróć kolejność
+Columns ⇒ Kolumny
+Reset columns ⇒ Przywróć kolumny
+Type ⇒ Typ
+Rename Corral ⇒ Zmień nazwę zagrody
+Find...\tCtrl+F ⇒ Znajdź...\tCtrl+F
+Find anything...\tCtrl+Alt+F ⇒ Znajdź cokolwiek...\tCtrl+Alt+F
+Find anything ⇒ Znajdź cokolwiek
+Quit Corral ⇒ Wyłącz Corral
+Configure Corral... ⇒ Ustawienia Corrala...
+Configure Corral ⇒ Ustawienia Corrala
+Exit Corral ⇒ Wyłącz Corral
+Look &presets ⇒ Gotowe wy&glądy
+Title &icon ⇒ &Ikona przy tytule
+&Look ⇒ Wy&gląd
+Code ⇒ Kod
+Games ⇒ Gry
+Inbox ⇒ Skrzynka
+Star ⇒ Gwiazdka
+Tools ⇒ Narzędzia
+Show tab ⇒ Pokaż kartę
+Move tab left ⇒ Przesuń kartę w lewo
+Move tab right ⇒ Przesuń kartę w prawo
+Remove from tabs ⇒ Wyjmij z kart
+Separate all tabs ⇒ Rozdziel wszystkie karty
+Edit note… ⇒ Edytuj notatkę…
+Add checklist item ⇒ Dodaj zadanie
+Copy note text ⇒ Kopiuj tekst notatki
+New section ⇒ Nowa sekcja
+Rename section ⇒ Zmień nazwę sekcji
+Move section up ⇒ Przesuń sekcję w górę
+Move section down ⇒ Przesuń sekcję w dół
+Remove heading, keep icons ⇒ Usuń nagłówek, zostaw ikony
+No section ⇒ Bez sekcji
+Move to section ⇒ Przenieś do sekcji
+Unnamed section ⇒ Sekcja bez nazwy
+Quick Look\tSpace ⇒ Szybki podgląd\tSpacja
+Quick Look ⇒ Szybki podgląd
+Unpin from top\tCtrl+P ⇒ Odepnij z góry\tCtrl+P
+Pin to top\tCtrl+P ⇒ Przypnij na górze\tCtrl+P
+Let Round-up decide ⇒ Niech zdecyduje porządkowanie
+Refresh ⇒ Odśwież
+Paste ⇒ Wklej
+Paste shortcut ⇒ Wklej skrót
+New Note Corral ⇒ Nowa notatka
+Turn Corral on ⇒ Włącz Corral
+Hide Corrals ⇒ Ukryj zagrody
+Hide this icon ⇒ Ukryj tę ikonę
+Corral is off. Click to turn it on ⇒ Corral jest wyłączony. Kliknij, by włączyć
+Privacy mode\t{} ⇒ Tryb prywatny\t{}
+Open all {} items... ⇒ Otwórz wszystkie ({})...
+Open all (up to {} items) ⇒ Otwórz wszystkie (najwyżej {})
+Open all {} items? ⇒ Otworzyć {} {0:element|elementy|elementów}?
+Everything in {} opens at once. ⇒ Wszystko z „{}” otworzy się naraz.
+Open all ⇒ Otwórz wszystkie
+{} could not be opened. ⇒ Nie udało się otworzyć: {}.
+{} and {} more could not be opened. ⇒ Nie udało się otworzyć: {} i jeszcze {}.
+All file types ⇒ Wszystkie typy plików
+Audio & video ⇒ Dźwięk i wideo
+Archives ⇒ Archiwa
+Programs & installers ⇒ Programy i instalatory
+Modified any time ⇒ Dowolna data zmiany
+Last 24 hours ⇒ Ostatnie 24 godziny
+Last 7 days ⇒ Ostatnie 7 dni
+Last 30 days ⇒ Ostatnie 30 dni
+Last {} days ⇒ Ostatnie dni: {}
+Clear filter ⇒ Wyczyść filtr
+Filter ⇒ Filtr
+Filter: {} ⇒ Filtr: {}
+Icon size ⇒ Rozmiar ikon
+Small ⇒ Małe
+Large ⇒ Duże
+Extra large ⇒ Bardzo duże
+Navigate up ⇒ Folder wyżej
+Navigate to root ⇒ Do folderu głównego
+Allow navigation ⇒ Pozwól wchodzić do folderów
+Choose a different folder... ⇒ Wybierz inny folder...
+Configure folder ⇒ Ustawienia folderu
+Hide shortcut arrows ⇒ Ukryj strzałki skrótów
+
+## Desktop: making, removing, tabs
+New Corral ⇒ Nowa zagroda
+&Create Corral here ⇒ &Utwórz tu zagrodę
+Create &Folder Gate here ⇒ Utwórz tu bramę &folderu
+Create &Note Corral here ⇒ Utwórz tu &notatkę
+Drop up to 6 folders at once ⇒ Upuść najwyżej 6 folderów naraz
+Create Folder Gate here ⇒ Utwórz tu bramę folderu
+Create {} Folder Gates here ⇒ Utwórz tu {} {0:bramę|bramy|bram} folderów
+This drag can't create Folder Gates ⇒ Z tego nie da się utworzyć bram folderów
+Remove this Corral? ⇒ Usunąć tę zagrodę?
+The files stay on your desktop. ⇒ Pliki zostają na pulpicie.
+Restore the shared colors for this Corral?\n\nIts custom color settings will be cleared. ⇒ Przywrócić tej zagrodzie wspólne kolory?\n\nJej własne kolory znikną.
+Titles will now stay above Corrals near the screen top.\n\nFor a Corral already docked there, drag it away from the edge to apply the change. ⇒ Tytuły zostaną teraz nad zagrodami przy górze ekranu.\n\nJeśli zagroda już tam jest, odciągnij ją od krawędzi, by zmiana zadziałała.
+Done. Titlebars no longer move underneath a Corral when it is placed near the top of the screen.\n\nCorrals already docked at the top keep their titlebar underneath until you move them. Pull such a Corral away from the edge to release it. ⇒ Gotowe. Pasek tytułu nie przechodzi już pod zagrodę przy górze ekranu.\n\nZagrody, które już tam są, zachowają pasek na dole, dopóki ich nie przesuniesz. Odciągnij taką zagrodę od krawędzi.
+Combine into tabs? ⇒ Połączyć w karty?
+Combine ⇒ Połącz
+Merge tabs ⇒ Połącz karty
+Add to tabs ⇒ Dodaj do kart
+Combine as tabs ⇒ Połącz w karty
+"{}" ({} tabs) ⇒ „{}” ({} {1:karta|karty|kart})
+"{}" ⇒ „{}”
+{} and {} will share one place, as two tabs. Hold Shift and drag a tab away to separate them again. ⇒ {} i {} będą w jednym miejscu jako dwie karty. By je rozdzielić, odciągnij kartę z wciśniętym Shiftem.
+{} and {} will share one place, as {} tabs. Hold Shift and drag a tab away to separate them again. ⇒ {} i {} będą w jednym miejscu, razem {} {2:karta|karty|kart}. By je rozdzielić, odciągnij kartę z wciśniętym Shiftem.
+Couldn't save the layout, so nothing was changed. ⇒ Nie udało się zapisać układu, więc nic się nie zmieniło.
+Sort your desktop? ⇒ Uporządkować pulpit?
+Corral can put your desktop icons into Corrals named Programs, Files and Folders, and add a Gate that shows your Downloads folder. Your files stay exactly where they are, and you can move or remove any of this later. ⇒ Corral może ułożyć ikony w zagrodach Programy, Pliki i Foldery oraz dodać bramę z folderem Pobrane. Pliki zostają dokładnie tam, gdzie są, a wszystko możesz potem przesunąć lub usunąć.
+Sort my desktop ⇒ Uporządkuj pulpit
+Not now ⇒ Nie teraz
+Files ⇒ Pliki
+Stop sorting the desktop? ⇒ Wyłączyć sortowanie pulpitu?
+Stop sorting this Corral? ⇒ Wyłączyć sortowanie tej zagrody?
+You moved an icon on the desktop. Stop sorting on the desktop to arrange its icons by hand? ⇒ Przesunięto ikonę na pulpicie. Wyłączyć sortowanie, by układać ikony ręcznie?
+You moved an icon inside a sorted Corral. Stop sorting it so you can arrange its icons by hand? ⇒ Przesunięto ikonę w sortowanej zagrodzie. Wyłączyć sortowanie, by układać ikony ręcznie?
+Stop sorting ⇒ Wyłącz sortowanie
+Keep sorting ⇒ Sortuj dalej
+Always use this answer ⇒ Zawsze tak odpowiadaj
+{} × {} ({} × {} icons) ⇒ {} × {} (ikony: {} × {})
+
+## Desktop: inside Corrals and Gates
+Opening folder... ⇒ Otwieram folder...
+No matching items. ⇒ Nic nie pasuje.
+No items match the active filter. ⇒ Nic nie pasuje do filtra.
+This folder is empty. ⇒ Ten folder jest pusty.
+Drop files here ⇒ Upuść tu pliki
+Try again ⇒ Spróbuj ponownie
+{} of {} ⇒ {} z {}
+Search ({})… ⇒ Szukaj ({})…
+Search in this Gate… ⇒ Szukaj w tej bramie…
+Search in this Corral… ⇒ Szukaj w tej zagrodzie…
+Double-click to write a note ⇒ Kliknij dwa razy, by pisać
+Add task ⇒ Dodaj zadanie
+- [ ] First task\n- [ ] Second task ⇒ - [ ] Pierwsze zadanie\n- [ ] Drugie zadanie
+This folder isn't here ⇒ Tego folderu tu nie ma
+It may have been moved, renamed or deleted. ⇒ Mógł zostać przeniesiony, przemianowany albo usunięty.
+Can't reach this folder ⇒ Brak połączenia z folderem
+Check the network connection or the drive, then try again. ⇒ Sprawdź sieć albo dysk i spróbuj ponownie.
+No access ⇒ Brak dostępu
+You don't have permission to open this folder. ⇒ Nie masz uprawnień do tego folderu.
+Can't open this folder ⇒ Nie można otworzyć tego folderu
+Windows reported error 0x{}. ⇒ Windows zgłosił błąd 0x{}.
+Choose folder ⇒ Wybierz folder
+Return to the Gate root to rename it ⇒ Wróć do folderu głównego, by zmienić nazwę
+A Gate shows the current subfolder name. Return to its root folder before setting a custom title; that title is saved for the root. ⇒ Brama pokazuje nazwę bieżącego podfolderu. Wróć do folderu głównego, by nadać własny tytuł; zapisze się dla niego.
+{} File ⇒ Plik {}
+{} file ⇒ Plik {}
+Are you sure you want to open these {} items? ⇒ Na pewno otworzyć {} {0:element|elementy|elementów}?
+Open selected items? ⇒ Otworzyć zaznaczone?
+Open ⇒ Otwórz
+Some shortcuts weren't created ⇒ Niektóre skróty nie powstały
+Created {} shortcut(s). {} item(s) couldn't have a shortcut here, for example a shortcut file or an item that no longer exists. ⇒ Utworzone skróty: {}. Nieudane: {}, na przykład plik skrótu albo element, którego już nie ma.
+Couldn't paste shortcuts ⇒ Nie udało się wkleić skrótów
+The clipboard has no usable files, or this folder couldn't create shortcuts to them. Copy the files again and try Paste shortcut. ⇒ W schowku nie ma odpowiednich plików albo w tym folderze nie da się tworzyć skrótów. Skopiuj pliki ponownie i wybierz Wklej skrót.
+
+## Desktop: Quick Look
+(Empty file) ⇒ (pusty plik)
+Folder contents unavailable. ⇒ Zawartość folderu jest niedostępna.
+Network path (skipped for instant preview) ⇒ Ścieżka sieciowa (pominięta w szybkim podglądzie)
+Online-only cloud file — skipped to avoid triggering a download. ⇒ Plik tylko w chmurze — pominięty, by go nie pobierać.
+Cloud file ⇒ Plik w chmurze
+Empty folder ⇒ Pusty folder
+Folder · 1 item ⇒ Folder · 1 element
+Folder · {} items ⇒ Folder · {} {0:element|elementy|elementów}
+preview truncated ⇒ podgląd skrócony
+Loading preview… ⇒ Wczytuję podgląd…
+… and {} more ⇒ … i jeszcze {}
+Space / Esc Close   ·   ← / → Next item   ·   Enter Open ⇒ Spacja / Esc Zamknij   ·   ← / → Następny   ·   Enter Otwórz
+
+## Desktop: Find anything
+Just now ⇒ Przed chwilą
+{}m ago ⇒ {} min temu
+{}h ago ⇒ {} godz. temu
+{}d ago ⇒ {} dn. temu
+{}mo ago ⇒ {} mies. temu
+{} · Gate{} ⇒ {} · Brama{}
+Show desktop (exit Clear view) ⇒ Pokaż pulpit (koniec czystego widoku)
+Clear view (hide desktop icons) ⇒ Czysty widok (ukryj ikony)
+Turn Privacy mode off ⇒ Wyłącz tryb prywatny
+Turn Privacy mode on (hide names and icons) ⇒ Włącz tryb prywatny (ukryj nazwy i ikony)
+Fold all Corrals ⇒ Zwiń wszystkie zagrody
+Unfold all Corrals ⇒ Rozwiń wszystkie zagrody
+Turn Camouflage off ⇒ Wyłącz kamuflaż
+Turn Camouflage on ⇒ Włącz kamuflaż
+Camouflage: Adaptive glass ⇒ Kamuflaż: Szkło z tapety
+Camouflage: Quiet fade ⇒ Kamuflaż: Ciche zanikanie
+Run Round-up now ⇒ Uporządkuj teraz
+Save layout backup ⇒ Zapisz kopię układu
+Backup ⇒ Kopia
+Hide titlebar item counts ⇒ Ukryj liczbę elementów w tytułach
+Show titlebar item counts ⇒ Pokaż liczbę elementów w tytułach
+Open Corral Settings ⇒ Otwórz ustawienia Corrala
+App ⇒ Program
+Undo last layout change ⇒ Cofnij ostatnią zmianę układu
+Redo layout change ⇒ Ponów zmianę układu
+Look preset: {} ⇒ Gotowy wygląd: {}
+Preset ⇒ Wygląd
+Revert last Look preset ⇒ Cofnij ostatni gotowy wygląd
+Switch to {} ⇒ Przejdź do: {}
+Range ⇒ Strona
+Quick backup ⇒ Szybka kopia
+Find any item, or type > for commands… ⇒ Znajdź cokolwiek albo wpisz >, by zobaczyć polecenia…
+No matching commands. ⇒ Nie ma takiego polecenia.
+Privacy mode hides your files. Type > for commands. ⇒ Tryb prywatny ukrywa pliki. Wpisz >, by zobaczyć polecenia.
+No desktop or Gate items available. ⇒ Nie ma czego szukać.
+Enter  Run command    ·    Esc  Close ⇒ Enter  Wykonaj    ·    Esc  Zamknij
+Enter Open · Tab Reveal · Ctrl+Space Preview · > Commands ⇒ Enter Otwórz · Tab Pokaż · Ctrl+Spacja Podgląd · > Polecenia
+1 command ⇒ 1 polecenie
+{} commands ⇒ {} {0:polecenie|polecenia|poleceń}
+Recent ⇒ Ostatnie
+Recent  ⇒ Ostatnie 
+{}{} of {} ⇒ {}{} z {}
+
+## Desktop: messages
+Privacy mode is on. {} turns it off. ⇒ Tryb prywatny włączony. {} go wyłącza.
+Privacy mode is on ⇒ Tryb prywatny włączony
+Privacy mode is off ⇒ Tryb prywatny wyłączony
+Turn off Privacy mode to edit notes ⇒ Wyłącz tryb prywatny, by edytować notatki
+Turn off Privacy mode to tick a task ⇒ Wyłącz tryb prywatny, by odhaczać zadania
+Turn off Privacy mode to preview files ⇒ Wyłącz tryb prywatny, by podglądać pliki
+Preview mode — your real desktop stays untouched ⇒ Tryb podglądu — twój pulpit pozostaje bez zmian
+Corral preview ⇒ Podgląd Corrala
+Use on my desktop ⇒ Użyj na moim pulpicie
+Use Corral on your desktop? ⇒ Użyć Corrala na pulpicie?
+Corral will replace the Windows desktop icons with your Corrals. Your files stay where they are. You can turn Corral off at any time in Settings, and you can make it start with Windows there too. ⇒ Corral zastąpi zwykłe ikony zagrodami. Pliki zostają tam, gdzie są. W ustawieniach możesz go w każdej chwili wyłączyć albo sprawić, by startował z Windows.
+Couldn't check whether Corral is already running. Please try again. ⇒ Nie udało się sprawdzić, czy Corral już działa. Spróbuj ponownie.
+The preview has closed. ⇒ Podgląd został zamknięty.
+Corral is already running on the desktop. ⇒ Corral już działa na pulpicie.
+Couldn't start Corral on the desktop ⇒ Nie udało się uruchomić Corrala na pulpicie
+The layout could not be opened right now. The layout files have not been changed. Nothing will be saved unless a backup is successfully restored from Settings. Restart Corral to try opening the layout again. ⇒ Nie udało się teraz otworzyć układu. Pliki układu się nie zmieniły. Nic się nie zapisze, dopóki nie przywrócisz kopii w ustawieniach. Uruchom Corral ponownie, by spróbować jeszcze raz.
+Layout saving is off until a backup is successfully restored or Corral restarts. ⇒ Zapisywanie układu jest wyłączone, dopóki nie przywrócisz kopii albo nie uruchomisz Corrala ponownie.
+The layout could not be read. ⇒ Nie udało się odczytać układu.
+ The unreadable files were kept under new names in the Corral settings folder:\n\n{}\n\n{} ⇒  Nieczytelne pliki zostały pod nowymi nazwami w folderze ustawień Corrala:\n\n{}\n\n{}
+\n\nA file could not be renamed and was left in place. Layout saving is off until a backup is successfully restored or Corral restarts. ⇒ \n\nJednego pliku nie udało się przemianować i został na miejscu. Zapisywanie układu jest wyłączone, dopóki nie przywrócisz kopii albo nie uruchomisz Corrala ponownie.
+\n\nBackups can be restored from Settings. ⇒ \n\nKopie przywrócisz w ustawieniach.

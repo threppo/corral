@@ -993,8 +993,8 @@ impl DropTarget {
         *effect = if matches!(decision, AltDrop::Accept(_)) { DROPEFFECT_LINK } else { DROPEFFECT_NONE };
         let (kind, text) = match decision {
             AltDrop::Accept(count) => (6, creation::alt_drop_tip(count)),
-            AltDrop::TooMany => (0, creation::TOO_MANY_TIP.to_string()),
-            AltDrop::Refused(Refusal::NoLink) => (0, creation::NO_LINK_TIP.to_string()),
+            AltDrop::TooMany => (0, crate::lang::tr(creation::TOO_MANY_TIP).to_string()),
+            AltDrop::Refused(Refusal::NoLink) => (0, crate::lang::tr(creation::NO_LINK_TIP).to_string()),
             AltDrop::Refused(Refusal::NotClassified) | AltDrop::Ordinary => return,
         };
         if dropping { return }

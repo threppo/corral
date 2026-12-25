@@ -85,13 +85,13 @@ fn delete_entry(key: &str, exe: &Path) -> Result<(), String> {
 
 fn question(can_remove_settings: bool) -> dialog::DialogSpec {
     let mut spec = dialog::DialogSpec::new(
-        "Remove Corral?",
-        "Windows shows its own desktop icons again. Your files, folders and shortcuts stay where they are.",
-        "Remove",
+        crate::lang::tr("Remove Corral?"),
+        crate::lang::tr("Windows shows its own desktop icons again. Your files, folders and shortcuts stay where they are."),
+        crate::lang::tr("Remove"),
     );
     spec.primary.danger = true;
     if can_remove_settings {
-        spec.checks = vec![dialog::Checkbox::new("Keep my Corrals and settings, in case I come back", true)];
+        spec.checks = vec![dialog::Checkbox::new(crate::lang::tr("Keep my Corrals and settings, in case I come back"), true)];
     }
     spec
 }
@@ -111,19 +111,19 @@ pub fn run(owner: HWND, light: bool, layout: &Path, settings: &Path) -> bool {
     match outcome {
         Ok(left) => {
             let mut text = String::from(match (portable, keep) {
-                (true, _) => "Your Corrals and settings are still in the corral-data folder beside the program.",
-                (false, true) => "Your Corrals and settings are kept for the next time.",
-                (false, false) => "Your settings are in the Recycle Bin.",
+                (true, _) => crate::lang::tr("Your Corrals and settings are still in the corral-data folder beside the program."),
+                (false, true) => crate::lang::tr("Your Corrals and settings are kept for the next time."),
+                (false, false) => crate::lang::tr("Your settings are in the Recycle Bin."),
             });
             for line in left {
                 text.push('\n');
                 text.push_str(&line);
             }
-            dialog::notice(owner, light, "Corral is removed", &text);
+            dialog::notice(owner, light, crate::lang::tr("Corral is removed"), &text);
             true
         }
         Err(why) => {
-            dialog::notice(owner, light, "Corral wasn't removed", &why);
+            dialog::notice(owner, light, crate::lang::tr("Corral wasn't removed"), &why);
             false
         }
     }
@@ -143,28 +143,28 @@ fn remove(exe: &Path, settings_too: bool) -> Result<Vec<String>, String> {
     instance::quit(exe)?;
     let mut left = Vec::new();
     if let Err(e) = autostart::remove_for(exe) {
-        left.push(format!("Start with Windows could not be turned off: {e}. Delete the task Corral in Task Scheduler."));
+        left.push(crate::trf!("Start with Windows could not be turned off: {}. Delete the task Corral in Task Scheduler.", e));
     }
     if settings_too {
         if let Some(folder) = crate::default_layout_path().parent().filter(|f| f.is_dir()) {
             if recycle(folder).is_err() || folder.exists() {
-                left.push(format!("The settings could not be moved to the Recycle Bin. Delete this folder yourself: {}", folder.display()));
+                left.push(crate::trf!("The settings could not be moved to the Recycle Bin. Delete this folder yourself: {}", folder.display()));
             }
         }
     }
     autostart::remove_logs();
     if !is_installed(exe) {
-        left.push(format!("You can delete the program now: {}", exe.display()));
+        left.push(crate::trf!("You can delete the program now: {}", exe.display()));
         return Ok(left);
     }
     if let Err(e) = delete_entry(KEY, exe) {
-        left.push(format!("The entry in Windows' list of apps could not be removed: {e}"));
+        left.push(crate::trf!("The entry in Windows' list of apps could not be removed: {}", e));
     }
     if let Err(e) = crate::install::remove_from_start_menu(exe) {
-        left.push(format!("The Start menu shortcut could not be deleted: {e}"));
+        left.push(crate::trf!("The Start menu shortcut could not be deleted: {}", e));
     }
     if let Err(e) = remove_program(exe, &std::env::temp_dir()) {
-        left.push(format!("The program could not be removed: {e}. Delete it yourself: {}", exe.display()));
+        left.push(crate::trf!("The program could not be removed: {}. Delete it yourself: {}", e, exe.display()));
     }
     Ok(left)
 }

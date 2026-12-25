@@ -98,13 +98,13 @@ impl RoundUp {
 /// How a rule is named in a plan: its name, else its place in the list.
 pub fn rule_label(rules: &[Rule], rule: &Rule) -> String {
     if !rule.name.trim().is_empty() {
-        return rule.name.clone();
+        return rule.shown_name().to_string();
     }
     let place = rules
         .iter()
         .position(|r| r.id == rule.id)
         .map_or(0, |i| i + 1);
-    format!("Rule {place}")
+    crate::trf!("Rule {}", place)
 }
 
 /// Decide every item (round-up-spec 3).
@@ -125,9 +125,9 @@ pub fn plan(
     let missing = round_up.missing_destinations(|id| corral_exists(layout, id));
     if missing > 0 {
         plan.warnings.push(if missing == 1 {
-            "1 rule points to a Corral that no longer exists.".to_string()
+            crate::lang::tr("1 rule points to a Corral that no longer exists.").to_string()
         } else {
-            format!("{missing} rules point to a Corral that no longer exists.")
+            crate::trf!("{} rules point to a Corral that no longer exists.", missing)
         });
     }
     let default_destination = Some(&round_up.default_destination)
@@ -156,7 +156,7 @@ pub fn plan(
             let reason = round_up
                 .paused_reason
                 .clone()
-                .unwrap_or_else(|| "Round-up is paused.".into());
+                .unwrap_or_else(|| crate::lang::tr("Round-up is paused.").into());
             entry.status = PlanStatus::Unchecked(reason);
             plan.entries.push(entry);
             continue;
@@ -187,7 +187,7 @@ pub fn plan(
         if !decided {
             if let Some(default) = default_destination {
                 entry.to = default.clone();
-                entry.reasons = vec!["no rule matched".into()];
+                entry.reasons = vec![crate::lang::tr("no rule matched").into()];
             }
         }
         if !matches!(entry.status, PlanStatus::Unchecked(_)) && entry.from != entry.to {
@@ -353,46 +353,27 @@ pub fn caption(
             Verdict::No => {}
         }
     }
-    let plural = |n: usize, one: &str, many: &str| {
-        if n == 1 {
-            one.to_string()
-        } else {
-            many.to_string()
+    let mut text = if matched.is_empty() {
+        crate::lang::tr("Matches no icons now.").to_string()
+    } else {
+        let titles: Vec<String> = matched.iter().map(|t| t.to_string()).collect();
+        let shown = titles[..titles.len().min(3)].join(", ");
+        let shown = match titles.len().saturating_sub(3) {
+            0 => shown,
+            more => crate::trf!("{} and {} more", shown, more),
+        };
+        match matched.len() {
+            1 => crate::trf!("Matches 1 icon now: {}.", shown),
+            n => crate::trf!("Matches {} icons now: {}.", n, shown),
         }
     };
-    let mut text = if matched.is_empty() {
-        "Matches no icons now.".to_string()
-    } else {
-        let shown = matched
-            .iter()
-            .take(3)
-            .copied()
-            .collect::<Vec<_>>()
-            .join(", ");
-        let more = matched.len().saturating_sub(3);
-        format!(
-            "Matches {} {} now: {shown}{}.",
-            matched.len(),
-            plural(matched.len(), "icon", "icons"),
-            if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            }
-        )
-    };
-    if taken > 0 {
-        text.push_str(&format!(
-            " {taken} {}",
-            plural(
-                taken,
-                "is taken by a rule above.",
-                "are taken by rules above."
-            )
-        ));
+    match taken {
+        0 => {}
+        1 => text.push_str(crate::lang::tr(" 1 is taken by a rule above.")),
+        _ => text.push_str(&crate::trf!(" {} are taken by rules above.", taken)),
     }
     if unchecked > 0 {
-        text.push_str(&format!(" {unchecked} could not be checked."));
+        text.push_str(&crate::trf!(" {} could not be checked.", unchecked));
     }
     text
 }

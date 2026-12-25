@@ -107,7 +107,7 @@ pub enum Align {
 }
 
 /// Text appearance for [`Ctx::draw_text`]. Text is vertically centred in the rect, never wraps and
-/// is trimmed with an ellipsis. `shadow` is `(colour, dx, dy)` drawn beneath the text.
+/// is trimmed with an ellipsis. `shadow` is a soft blur of that colour beneath the text.
 #[derive(Clone, Copy, Debug)]
 pub struct TextStyle<'a> {
     pub family: &'a str,
@@ -116,8 +116,10 @@ pub struct TextStyle<'a> {
     pub weight: u16,
     pub color: Rgba,
     pub align: Align,
-    pub shadow: Option<(Rgba, f32, f32)>,
+    pub shadow: Option<Rgba>,
 }
+
+mod soft_text;
 
 struct Factories {
     d2d: ID2D1Factory,
@@ -325,6 +327,11 @@ impl Drop for Surface {
     }
 }
 
+/// Whole pixels for a line of `width`: 1 up to 150 % scaling, then 2 and more.
+pub fn line_px(width: f32) -> f32 {
+    (width + 0.4).floor().max(1.0)
+}
+
 /// Drawing context valid inside [`Surface::draw`].
 pub struct Ctx<'a> {
     rt: &'a ID2D1DCRenderTarget,
@@ -365,9 +372,11 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// Stroke lies fully inside `rect` (the geometry is inset by half the width).
+    /// Stroke lies fully inside `rect` (the geometry is inset by half the width, so callers pass the outer edge).
+    /// The width is a whole number of pixels: half a pixel would smear the line over its neighbours.
     pub fn stroke_rounded_rect(&self, rect: RectF, radius: f32, width: f32, color: Rgba) -> Result<()> {
         let brush = self.brush(color)?;
+        let width = line_px(width);
         let half = width / 2.0;
         let rr = D2D1_ROUNDED_RECT {
             rect: rect.inset(half).to_d2d(),
@@ -377,6 +386,14 @@ impl Ctx<'_> {
         // SAFETY: inside Begin/End.
         unsafe { self.rt.DrawRoundedRectangle(&rr, &brush, width, None::<&ID2D1StrokeStyle>) };
         Ok(())
+    }
+
+    /// A filled shape with a border. The fill ends under the middle of the border, so only one antialiased edge
+    /// touches what lies behind: two edges on the same curve look jagged.
+    pub fn framed_rounded_rect(&self, rect: RectF, radius: f32, width: f32, fill: Rgba, border: Rgba) -> Result<()> {
+        let half = line_px(width) / 2.0;
+        self.fill_rounded_rect(rect.inset(half), (radius - half).max(0.0), fill)?;
+        self.stroke_rounded_rect(rect, radius, width, border)
     }
 
     /// Closed path of `rect` with an own radius per corner `[top-left, top-right, bottom-right,
@@ -449,6 +466,25 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// A closed shape of straight edges with an outline of `width` px around it.
+    pub fn fill_polygon(&self, points: &[(f32, f32)], fill: Rgba, width: f32, outline: Rgba) -> Result<()> {
+        let [first, rest @ ..] = points else { return Ok(()) };
+        let rest: Vec<_> = rest.iter().map(|p| D2D_POINT_2F { x: p.0, y: p.1 }).collect();
+        let (inside, edge) = (self.brush(fill)?, self.brush(outline)?);
+        // SAFETY: the sink is closed before the geometry is used; geometry and brushes outlive the calls.
+        unsafe {
+            let path = self.factories.d2d.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.BeginFigure(D2D_POINT_2F { x: first.0, y: first.1 }, D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLines(&rest);
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            self.rt.DrawGeometry(&path, &edge, width * 2.0, None);
+            self.rt.FillGeometry(&path, &inside, None);
+        }
+        Ok(())
+    }
+
     /// Straight anti-aliased line with round caps (vector glyph fallback, corral-painting-spec 6).
     pub fn stroke_line(&self, from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) -> Result<()> {
         use windows::Win32::Graphics::Direct2D::{D2D1_CAP_STYLE_ROUND, D2D1_STROKE_STYLE_PROPERTIES, D2D1_DASH_STYLE_SOLID, D2D1_LINE_JOIN_ROUND};
@@ -515,6 +551,7 @@ impl Ctx<'_> {
         if let Some(bar) = crate::privacy::bar_width(text, style.size_px) {
             return self.draw_bar(bar, RectF::new(rect.left, rect.top, rect.right, rect.top + line_h), style).map(|_| line_h);
         }
+        if let Some(shadow) = style.shadow { return soft_text::draw(self, text, rect, style, shadow, soft_text::Flow::Label(max_lines)); }
         let layout = make_layout(&self.factories.dwrite, text, style.family, style.size_px, style.weight, width, height)?;
         unsafe {
             let format = layout.cast::<windows::Win32::Graphics::DirectWrite::IDWriteTextFormat>()?;
@@ -530,15 +567,19 @@ impl Ctx<'_> {
             layout.SetTrimming(&trimming, &sign)?;
             let clip = RectF::new(rect.left, rect.top, rect.right, rect.top + height);
             self.rt.PushAxisAlignedClip(&clip.to_d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            if let Some((shadow, dx, dy)) = style.shadow {
-                let brush = self.brush(shadow)?;
-                self.rt.DrawTextLayout(D2D_POINT_2F { x: rect.left + dx, y: rect.top + dy }, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-            }
             let brush = self.brush(style.color)?;
             self.rt.DrawTextLayout(D2D_POINT_2F { x: rect.left, y: rect.top }, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             self.rt.PopAxisAlignedClip();
         }
         Ok(height)
+    }
+
+    /// Width and bottom (from `rect.top`) of what [`Self::draw_label`] will show.
+    pub fn label_extent(&self, text: &str, rect: RectF, style: &TextStyle, max_lines: u32) -> Result<(f32, f32)> {
+        let line_h = (style.size_px * 1.33).ceil();
+        if text.is_empty() { return Ok((0.0, 0.0)); }
+        if let Some(bar) = crate::privacy::bar_width(text, style.size_px) { return Ok((bar.min(rect.right - rect.left), line_h)); }
+        soft_text::extent(text, rect, style, style.shadow.unwrap_or(Rgba::TRANSPARENT), max_lines)
     }
 
     /// The bar Privacy mode shows in place of a text, vertically centred in `rect`.
@@ -547,10 +588,10 @@ impl Ctx<'_> {
         let (width, height) = (width.min(room), (style.size_px * 0.6).round().max(2.0));
         let left = rect.left + match style.align { Align::Left => 0.0, Align::Center => (room - width) / 2.0, Align::Right => room - width };
         let top = (rect.top + rect.bottom - height) / 2.0;
-        let bar = |dx: f32, dy: f32| RectF::new(left + dx, top + dy, left + width + dx, top + height + dy);
+        let bar = |dy: f32| RectF::new(left, top + dy, left + width, top + height + dy);
         let share = |c: Rgba| Rgba { a: (c.a as f32 * 0.45).round() as u8, ..c };
-        if let Some((shadow, dx, dy)) = style.shadow { self.fill_rounded_rect(bar(dx, dy), height / 2.0, share(shadow))?; }
-        self.fill_rounded_rect(bar(0.0, 0.0), height / 2.0, share(style.color))
+        if let Some(shadow) = style.shadow { self.fill_rounded_rect(bar(1.0), height / 2.0, share(shadow))?; }
+        self.fill_rounded_rect(bar(0.0), height / 2.0, share(style.color))
     }
 
     pub fn draw_text(&self, text: &str, rect: RectF, style: &TextStyle) -> Result<()> {
@@ -572,6 +613,7 @@ impl Ctx<'_> {
             return Ok(());
         }
         if let Some(bar) = crate::privacy::bar_width(text, style.size_px) { return self.draw_bar(bar, rect, style); }
+        if let Some(shadow) = style.shadow { return soft_text::draw(self, text, rect, style, shadow, soft_text::Flow::Line).map(|_| ()); }
         let layout = if cached { cached_layout(&self.factories.dwrite,text,style,width,height)? }
             else { make_layout_styled(&self.factories.dwrite,text,style.family,style.size_px,style.weight,italic,width,height)? };
         // SAFETY: layout is trimmed/aligned before use; drawing is inside Begin/End with a balanced clip.
@@ -589,15 +631,6 @@ impl Ctx<'_> {
             layout.SetTrimming(&trimming, &sign)?;
 
             self.rt.PushAxisAlignedClip(&rect.to_d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            if let Some((shadow, dx, dy)) = style.shadow {
-                let brush = self.brush(shadow)?;
-                self.rt.DrawTextLayout(
-                    D2D_POINT_2F { x: rect.left + dx, y: rect.top + dy },
-                    &layout,
-                    &brush,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
-            }
             let brush = self.brush(style.color)?;
             self.rt.DrawTextLayout(
                 D2D_POINT_2F { x: rect.left, y: rect.top },
@@ -878,7 +911,7 @@ mod tests {
             weight: 400,
             color: Rgba::new(255, 255, 255, 255),
             align: Align::Left,
-            shadow: Some((Rgba::new(0, 0, 0, 255), 1.0, 1.0)),
+            shadow: None,
         };
         s.draw(|c| {
             c.clear(Rgba::TRANSPARENT);

@@ -155,10 +155,10 @@ impl Item {
 
 pub fn column_menu(columns: &crate::view_state::DetailsColumns) -> Vec<Item> {
     use crate::view_state::ColumnKey;
-    vec![Item::check(id::COLUMN_SIZE, "Size", columns.contains(ColumnKey::Size)),
-        Item::check(id::COLUMN_TYPE, "Type", columns.contains(ColumnKey::Type)),
-        Item::check(id::COLUMN_DATE, "Date modified", columns.contains(ColumnKey::DateModified)),
-        Item::separator(), Item::command(id::COLUMN_RESET, "Reset columns")]
+    vec![Item::check(id::COLUMN_SIZE, crate::lang::tr("Size"), columns.contains(ColumnKey::Size)),
+        Item::check(id::COLUMN_TYPE, crate::lang::tr("Type"), columns.contains(ColumnKey::Type)),
+        Item::check(id::COLUMN_DATE, crate::lang::tr("Date modified"), columns.contains(ColumnKey::DateModified)),
+        Item::separator(), Item::command(id::COLUMN_RESET, crate::lang::tr("Reset columns"))]
 }
 
 /// Smart Gate Filter submenu (type + recency, read-only).
@@ -168,7 +168,7 @@ pub fn filter_menu(filter: Option<&crate::gate_filter::GateFilter>) -> Item {
     let days = filter.and_then(|f| f.recent_days).filter(|d| *d > 0);
     let active = filter.is_some_and(crate::gate_filter::GateFilter::is_active);
     let items = vec![
-        Item::radio(id::FILTER_KIND_ALL, "All file types", kind.is_none()),
+        Item::radio(id::FILTER_KIND_ALL, crate::lang::tr("All file types"), kind.is_none()),
         Item::radio(id::FILTER_KIND_FOLDERS, FilterKind::Folders.label(), kind == Some(FilterKind::Folders)),
         Item::radio(id::FILTER_KIND_DOCUMENTS, FilterKind::Documents.label(), kind == Some(FilterKind::Documents)),
         Item::radio(id::FILTER_KIND_IMAGES, FilterKind::Images.label(), kind == Some(FilterKind::Images)),
@@ -176,14 +176,14 @@ pub fn filter_menu(filter: Option<&crate::gate_filter::GateFilter>) -> Item {
         Item::radio(id::FILTER_KIND_ARCHIVES, FilterKind::Archives.label(), kind == Some(FilterKind::Archives)),
         Item::radio(id::FILTER_KIND_PROGRAMS, FilterKind::Programs.label(), kind == Some(FilterKind::Programs)),
         Item::separator(),
-        Item::radio(id::FILTER_RECENT_ANY, "Modified any time", days.is_none()),
-        Item::radio(id::FILTER_RECENT_1D, "Last 24 hours", days == Some(1)),
-        Item::radio(id::FILTER_RECENT_7D, "Last 7 days", days == Some(7)),
-        Item::radio(id::FILTER_RECENT_30D, "Last 30 days", days == Some(30)),
+        Item::radio(id::FILTER_RECENT_ANY, crate::lang::tr("Modified any time"), days.is_none()),
+        Item::radio(id::FILTER_RECENT_1D, crate::lang::tr("Last 24 hours"), days == Some(1)),
+        Item::radio(id::FILTER_RECENT_7D, crate::lang::tr("Last 7 days"), days == Some(7)),
+        Item::radio(id::FILTER_RECENT_30D, crate::lang::tr("Last 30 days"), days == Some(30)),
         Item::separator(),
-        Item::command(id::FILTER_CLEAR, "Clear filter").disabled(!active),
+        Item::command(id::FILTER_CLEAR, crate::lang::tr("Clear filter")).disabled(!active),
     ];
-    Item::submenu("Filter", items)
+    Item::submenu(crate::lang::tr("Filter"), items)
 }
 
 /// Compute the next normalized `Option<GateFilter>` for a Filter submenu command; `None` if `command`
@@ -216,23 +216,23 @@ pub fn apply_filter_command(
 pub fn icon_size_menu(view: crate::view_state::View, zoom: Option<u16>, first: u32) -> Item {
     let enabled = view == crate::view_state::View::Icons;
     let items = crate::icon_zoom::PRESETS.iter().enumerate().map(|(index, &(label, percent))| {
-        Item::radio(first + index as u32, label, crate::icon_zoom::percent(zoom) == percent).disabled(!enabled)
+        Item::radio(first + index as u32, crate::lang::tr(label), crate::icon_zoom::percent(zoom) == percent).disabled(!enabled)
     }).collect();
-    Item::submenu("Icon size", items).disabled(!enabled)
+    Item::submenu(crate::lang::tr("Icon size"), items).disabled(!enabled)
 }
 
 /// The commands on the Gate's folder, above the menu every Corral has.
 pub fn folder_items(s: &GateMenuState) -> Vec<Item> {
     vec![
-        Item::command(id::OPEN_FOLDER, "Open folder"),
-        Item::submenu("Folder", vec![
-            Item::command(id::NAVIGATE_UP, "Navigate up").hidden(!s.allow).disabled(s.at_root),
-            Item::command(id::NAVIGATE_ROOT, "Navigate to root").hidden(!s.allow).disabled(s.at_root),
-            Item::check(id::ALLOW_NAVIGATION, "Allow navigation", s.allow),
+        Item::command(id::OPEN_FOLDER, crate::lang::tr("Open folder")),
+        Item::submenu(crate::lang::tr("Folder"), vec![
+            Item::command(id::NAVIGATE_UP, crate::lang::tr("Navigate up")).hidden(!s.allow).disabled(s.at_root),
+            Item::command(id::NAVIGATE_ROOT, crate::lang::tr("Navigate to root")).hidden(!s.allow).disabled(s.at_root),
+            Item::check(id::ALLOW_NAVIGATION, crate::lang::tr("Allow navigation"), s.allow),
             Item::separator(),
-            Item::command(id::REFRESH, "Refresh"),
-            Item::command(id::CHOOSE_FOLDER, "Choose a different folder..."),
-            Item::command(id::CONFIGURE_FOLDER, "Configure folder"),
+            Item::command(id::REFRESH, crate::lang::tr("Refresh")),
+            Item::command(id::CHOOSE_FOLDER, crate::lang::tr("Choose a different folder...")),
+            Item::command(id::CONFIGURE_FOLDER, crate::lang::tr("Configure folder")),
         ]),
     ]
 }
@@ -241,19 +241,19 @@ pub fn folder_items(s: &GateMenuState) -> Vec<Item> {
 pub fn content_items(s: &GateMenuState, columns: &crate::view_state::DetailsColumns) -> Vec<Item> {
     let mode = crate::view_state::View::from_mode(s.mode);
     let mut view = vec![
-        Item::radio(id::CLASSIC, "Icons", mode == crate::view_state::View::Icons),
-        Item::radio(id::LIST, "List", mode == crate::view_state::View::List),
-        Item::radio(id::DETAILS, "Details", mode == crate::view_state::View::Details),
+        Item::radio(id::CLASSIC, crate::lang::tr("Icons"), mode == crate::view_state::View::Icons),
+        Item::radio(id::LIST, crate::lang::tr("List"), mode == crate::view_state::View::List),
+        Item::radio(id::DETAILS, crate::lang::tr("Details"), mode == crate::view_state::View::Details),
         Item::separator(),
         icon_size_menu(mode, s.icon_zoom, id::ICON_SIZE_SMALL),
-        Item::check(id::HIDE_ARROWS, "Hide shortcut arrows", s.hide_arrows),
+        Item::check(id::HIDE_ARROWS, crate::lang::tr("Hide shortcut arrows"), s.hide_arrows),
     ];
-    if mode == crate::view_state::View::Details { view.insert(5, Item::separator()); view.insert(6, Item::submenu("Columns", column_menu(columns))); }
+    if mode == crate::view_state::View::Details { view.insert(5, Item::separator()); view.insert(6, Item::submenu(crate::lang::tr("Columns"), column_menu(columns))); }
     let stored = (1..=4).contains(&s.sort.abs());
-    let mut sort: Vec<Item> = SORTS.iter().map(|&(id, label, column)| Item::radio(id, label, s.sort.abs() == column)).collect();
+    let mut sort: Vec<Item> = SORTS.iter().map(|&(id, label, column)| Item::radio(id, crate::lang::tr(label), s.sort.abs() == column)).collect();
     sort.push(Item::separator());
-    sort.push(Item::check(id::REVERSE, "Reverse order", stored && s.sort < 0).disabled(!stored));
-    vec![Item::submenu("View", view), Item::submenu("Sort by", sort)]
+    sort.push(Item::check(id::REVERSE, crate::lang::tr("Reverse order"), stored && s.sort < 0).disabled(!stored));
+    vec![Item::submenu(crate::lang::tr("View"), view), Item::submenu(crate::lang::tr("Sort by"), sort)]
 }
 
 /// Stored sort column (1..=4) of a Sort by command.

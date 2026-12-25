@@ -10,24 +10,24 @@ pub enum Answer {
 }
 pub fn question(desktop: bool) -> String {
     if desktop {
-        "You moved an icon on the desktop. Stop sorting on the desktop to arrange its icons by hand?".into()
+        crate::lang::tr("You moved an icon on the desktop. Stop sorting on the desktop to arrange its icons by hand?").into()
     } else {
-        "You moved an icon inside a sorted Corral. Stop sorting it so you can arrange its icons by hand?".into()
+        crate::lang::tr("You moved an icon inside a sorted Corral. Stop sorting it so you can arrange its icons by hand?").into()
     }
 }
 pub fn spec(desktop: bool) -> DialogSpec {
     let mut spec = DialogSpec::new(
         if desktop {
-            "Stop sorting the desktop?"
+            crate::lang::tr("Stop sorting the desktop?")
         } else {
-            "Stop sorting this Corral?"
+            crate::lang::tr("Stop sorting this Corral?")
         },
         question(desktop),
-        "Stop sorting",
+        crate::lang::tr("Stop sorting"),
     );
-    spec.secondary = Some("Keep sorting".into());
+    spec.secondary = Some(crate::lang::tr("Keep sorting").into());
     spec.checks
-        .push(Checkbox::new("Always use this answer", false));
+        .push(Checkbox::new(crate::lang::tr("Always use this answer"), false));
     spec
 }
 pub fn outcome(result: DialogResult) -> (Answer, bool) {

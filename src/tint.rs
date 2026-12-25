@@ -1,6 +1,6 @@
 //! Wallpaper blur (wallpaper-blur-spec): a blurred, icon-free copy of each monitor's wallpaper that
 //! Corral bodies draw as frosted glass and Camouflage samples. The picture comes from the wallpaper
-//! source Windows reports, never from a screen capture; blur runs on the CPU at a reduced working size
+//! source Windows reports, or from a live wallpaper's own window (`live.rs`); blur runs on the CPU at a reduced working size
 //! on one background worker. This file is the facade the rest of the app calls; the parts are in
 //! `tint/`.
 
@@ -11,6 +11,7 @@ mod crossfade;
 mod engine;
 mod host;
 mod level;
+mod live;
 mod mapping;
 mod monitors;
 mod noise;
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use host::live_wallpaper_host;
+pub use live::active as live_wallpaper_in_use;
 pub use monitors::primary_rect;
 
 /// A plain pixel image positioned on the virtual screen: the Personalization sample, the Camouflage

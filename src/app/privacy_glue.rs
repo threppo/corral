@@ -32,17 +32,17 @@ impl App {
             self.close_find_overlay();
         }
         let text = match (on, self.privacy_shortcut()) {
-            (true, Some(keys)) => format!("Privacy mode is on. {keys} turns it off."),
-            (true, None) => "Privacy mode is on".into(),
-            (false, _) => "Privacy mode is off".into(),
+            (true, Some(keys)) => crate::trf!("Privacy mode is on. {} turns it off.", keys),
+            (true, None) => crate::lang::tr("Privacy mode is on").into(),
+            (false, _) => crate::lang::tr("Privacy mode is off").into(),
         };
         self.pill_say(&text);
     }
 
-    /// True (and a word why) when Privacy mode keeps `what` closed.
-    pub(super) fn privacy_refuses(&mut self, what: &str) -> bool {
+    /// True, and `why` on screen, while Privacy mode is on.
+    pub(super) fn privacy_refuses(&mut self, why: &str) -> bool {
         if !self.settings.privacy_mode { return false; }
-        self.pill_say(&format!("Turn off Privacy mode to {what}"));
+        self.pill_say(crate::lang::tr(why));
         true
     }
 
@@ -54,8 +54,8 @@ impl App {
 
     pub(super) fn privacy_menu_text(&self) -> windows::core::HSTRING {
         match self.privacy_shortcut() {
-            Some(keys) => format!("Privacy mode\t{}", keys.replace(" + ", "+")).into(),
-            None => "Privacy mode".into(),
+            Some(keys) => crate::trf!("Privacy mode\t{}", keys.replace(" + ", "+")).into(),
+            None => crate::lang::tr("Privacy mode").into(),
         }
     }
 }

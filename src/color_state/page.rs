@@ -85,9 +85,9 @@ pub enum Caption {
 impl Caption {
     pub fn text(&self) -> String {
         match self {
-            Caption::SaveFailed => "Couldn't save. Your previous colors are back.".into(),
-            Caption::PreviewOnly => "This preview can't save colors. Run Corral on the desktop.".into(),
-            Caption::TargetRemoved(title) => format!("\"{title}\" was removed. Showing all Corrals."),
+            Caption::SaveFailed => crate::lang::tr("Couldn't save. Your previous colors are back.").into(),
+            Caption::PreviewOnly => crate::lang::tr("This preview can't save colors. Run Corral on the desktop.").into(),
+            Caption::TargetRemoved(title) => crate::trf!("\"{}\" was removed. Showing all Corrals.", title),
         }
     }
     pub fn is_error(&self) -> bool {
@@ -167,8 +167,8 @@ impl ColorPage {
 
     pub fn title(&self) -> String {
         match self.scope {
-            Scope::All => "All Corrals".into(),
-            Scope::Corral(id) => self.corral(id).map_or_else(|| "All Corrals".into(), |c| c.title.clone()),
+            Scope::All => crate::lang::tr("All Corrals").into(),
+            Scope::Corral(id) => self.corral(id).map_or_else(|| crate::lang::tr("All Corrals").into(), |c| c.title.clone()),
         }
     }
 

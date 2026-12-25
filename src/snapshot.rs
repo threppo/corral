@@ -1120,12 +1120,14 @@ mod tests {
     }
     #[test]
     fn junction_store_and_linked_snapshot_are_rejected() {
+        use std::os::windows::process::CommandExt;
         let scratch = Scratch::new();
         let target = scratch.directory.join("target");
         fs::create_dir(&target).unwrap();
         let junction = scratch.directory.join("junction");
         // Junction creation needs no symlink privilege. All paths are this test's scratch.
         let output = std::process::Command::new("cmd")
+            .creation_flags(0x0800_0000) // its own console: closing another test's ended this one
             .args(["/c", "mklink", "/J"])
             .arg(&junction)
             .arg(&target)
@@ -1144,12 +1146,13 @@ mod tests {
         let id = "00000000000000000000000000000000";
         let link = scratch.directory.join(Store::manual_name(id).unwrap());
         let output = std::process::Command::new("cmd")
+            .creation_flags(0x0800_0000) // its own console: closing another test's ended this one
             .args(["/c", "mklink", "/J"])
             .arg(&link)
             .arg(&target)
             .output()
             .unwrap();
-        assert!(output.status.success());
+        assert!(output.status.success(), "{:?} {}", output.status, String::from_utf8_lossy(&output.stderr));
         assert!(store.load(id).is_err());
         assert!(store.delete(id).is_err());
         assert!(store.list().unwrap().is_empty());

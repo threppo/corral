@@ -37,29 +37,29 @@ fn names(titles: &[String]) -> String {
 }
 fn spec(target: Option<(u64, String)>, own: &[String]) -> Spec {
     if let Some((id, title)) = target {
-        return Spec { title:format!("Reset \"{title}\"?"),
-        body:"Its own color, see-through, text color, tint and Camouflage choice are removed, so it uses the look all Corrals share. Other Corrals are not changed.".into(),
+        return Spec { title:crate::trf!("Reset \"{}\"?", title),
+        body:crate::lang::tr("Its own color, see-through, text color, tint and Camouflage choice are removed, so it uses the look all Corrals share. Other Corrals are not changed.").into(),
         caption:String::new(),choices:vec![],target:Some(id),width:440. };
     }
     let titles = names(own);
     Spec {
-        title: "Reset the look of all Corrals?".into(),
+        title: crate::lang::tr("Reset the look of all Corrals?").into(),
         body:
-            "The color, see-through and text color that all Corrals share go back to the defaults."
+            crate::lang::tr("The color, see-through and text color that all Corrals share go back to the defaults.")
                 .into(),
-        caption: "Blur, corners, outline, titlebar options and Advanced settings are not changed."
+        caption: crate::lang::tr("Blur, corners, outline, titlebar options and Advanced settings are not changed.")
             .into(),
         choices: if own.is_empty() {
             vec![]
         } else {
             vec![
                 (
-                    "Keep Corrals with their own look".into(),
-                    format!("{titles} keep their colors. Recommended."),
+                    crate::lang::tr("Keep Corrals with their own look").into(),
+                    crate::trf!("{} keep their colors. Recommended.", titles),
                 ),
                 (
-                    "Reset every Corral".into(),
-                    format!("{titles} lose their own look too. This cannot be undone."),
+                    crate::lang::tr("Reset every Corral").into(),
+                    crate::trf!("{} lose their own look too. This cannot be undone.", titles),
                 ),
             ]
         },
@@ -266,10 +266,10 @@ fn draw_view(
         s.width,
         height,
         &dialog::Button {
-            label: "Reset".into(),
+            label: crate::lang::tr("Reset").into(),
             danger: false,
         },
-        Some("Cancel"),
+        Some(crate::lang::tr("Cancel")),
         None,
         focus.and_then(|i| i.checked_sub(offset)),
         theme,
@@ -575,7 +575,7 @@ pub fn show(
         let hwnd = CreateWindowExW(
             WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW,
             w!("CorralAppearanceReset"),
-            w!("Reset appearance"),
+            &crate::lang::w("Reset appearance"),
             WS_POPUP,
             r.left,
             r.top,
