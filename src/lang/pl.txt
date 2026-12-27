@@ -1031,3 +1031,17 @@ The layout could not be read. ⇒ Nie udało się odczytać układu.
  The unreadable files were kept under new names in the Corral settings folder:\n\n{}\n\n{} ⇒  Nieczytelne pliki zostały pod nowymi nazwami w folderze ustawień Corrala:\n\n{}\n\n{}
 \n\nA file could not be renamed and was left in place. Layout saving is off until a backup is successfully restored or Corral restarts. ⇒ \n\nJednego pliku nie udało się przemianować i został na miejscu. Zapisywanie układu jest wyłączone, dopóki nie przywrócisz kopii albo nie uruchomisz Corrala ponownie.
 \n\nBackups can be restored from Settings. ⇒ \n\nKopie przywrócisz w ustawieniach.
+Folders shown here ⇒ Pokazywane foldery
+Add a folder... ⇒ Dodaj folder...
+Add a folder to this Gate ⇒ Dodaj folder do tej bramy
+{} (not available) ⇒ {} (niedostępny)
+The desktop is already here ⇒ Pulpit już tu jest
+Its icons lie around this Gate, so the Gate cannot show them a second time. ⇒ Jego ikony leżą wokół tej bramy, więc brama nie może pokazać ich drugi raz.
+Show in folder ⇒ Pokaż w folderze
+Screenshots ⇒ Zrzuty ekranu
+Pictures ⇒ Obrazy
+Group them ⇒ Zgrupuj
+Add to {} ⇒ Dodaj do: {}
+Suggest Corrals ⇒ Proponuj zagrody
+A small card offers to group loose icons when many of one kind pile up. ⇒ Mała karta zaproponuje zgrupowanie luźnych ikon, gdy uzbiera się dużo jednego rodzaju.
+Right-click its title to add more folders ⇒ Kliknij tytuł prawym, by dodać więcej folderów

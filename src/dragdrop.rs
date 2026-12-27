@@ -97,7 +97,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::Path;
 
-use crate::shell_items_pidl::{bind_items, parent_pidl, parse};
+use crate::shell_items_pidl::{bind_items, data_from_many_folders, many_folders, parent_pidl, parse};
 
 use windows::Win32::Foundation::{BOOL, GlobalFree,
     DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, E_FAIL, E_INVALIDARG, HGLOBAL, HWND, POINT,
@@ -385,10 +385,12 @@ pub fn read_source_names(data: &IDataObject) -> Vec<String> {
     }
 }
 
-/// The Shell data object (`CFSTR_SHELLIDLIST`, `CF_HDROP`, ...) for items that share one parent
-/// folder, exactly what Explorer drags. `Err` for an empty list, an unparsable name or items from
-/// different parents (user and public desktop items resolve to different parents).
+/// The Shell data object (`CFSTR_SHELLIDLIST`, `CF_HDROP`, ...), exactly what Explorer drags. `Err` for an
+/// empty list or an unparsable name.
 pub fn data_object_for(owner: HWND, parsing_names: &[String]) -> Result<IDataObject> {
+    if many_folders(parsing_names) {
+        return data_from_many_folders(parsing_names);
+    }
     let items = bind_items(parsing_names, "no items given to drag", "one data object is not possible")?;
     let children = items.children()?;
     unsafe { items.folder.GetUIObjectOf(owner, &children, None) }
@@ -2572,9 +2574,9 @@ mod tests {
         let sb1 = Sandbox::new("bad1");
         let sb2 = Sandbox::new("bad2");
         let (f1, f2) = (sb1.file_in_a("x.txt"), sb2.file_in_a("y.txt"));
-        let mixed = begin_drag_as(HWND::default(), &[f1, f2], None, true);
-        println!("  [begin_drag] mixed parents -> {:?}", mixed.as_ref().err().map(|e| e.message()));
-        assert!(mixed.is_err());
+        // files of two folders travel together (never dragged here: DoDragDrop would wait for the real mouse)
+        let mixed = data_object_for(HWND::default(), &[f1.clone(), f2.clone()]).unwrap();
+        assert_eq!(names_from_hdrop(&mixed).unwrap(), [f1, f2]);
         let missing = std::env::temp_dir().join("corral_dd_does_not_exist_77").join("nope.txt");
         assert!(begin_drag_as(HWND::default(), &[missing.to_string_lossy().into_owned()], None, true).is_err());
     }

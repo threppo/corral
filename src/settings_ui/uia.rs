@@ -336,6 +336,12 @@ fn measure_page(
                     RowKind::Toggle,
                     Pattern::Toggle(settings.always_apply_rules),
                 ),
+                A::Suggest => (
+                    "suggest-corrals".into(),
+                    crate::lang::tr("Suggest Corrals").into(),
+                    RowKind::Toggle,
+                    Pattern::Toggle(settings.suggest_corrals),
+                ),
                 A::ApplyNow => (
                     "apply-now".into(),
                     crate::lang::tr("Run now").into(),

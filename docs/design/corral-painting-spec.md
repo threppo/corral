@@ -315,3 +315,11 @@ Question 9: no Back/Forward buttons on Folder Gates; Up is the only navigation b
 
 ## Amendment 2 (2026-10-21, user decision)
 Section 3.3 and question 1 are reversed: the stored `TransparencyFactor` (0..2000) is how solid a Corral is, as Corral has always drawn it (higher = more opaque). `see_through_alpha` is two monotone straight segments: 0 gives the floor of 20, 1380 (default) gives 138 (about 54 %), 2000 and above give 255. The "See-through" slider shows 100 % minus the stored value / 20 (`see_through_percent(raw) = 100 - raw / 20`). A Corral whose strip is pinned above but whose body sits at the top of the work area draws the strip below (2.4).
+
+## Amendment 3 (v0.8, 2026-12-25)
+
+- Title and body are one rounded pane; the title sits at the left with a dim count. Tabs are pills inside the pane and the open one is the lit one.
+- Text and names have a soft shadow (`src/render/soft_text.rs`). Selected and pointed-at items get a rounded plate that fits the icon and its name.
+- Each Corral casts a shadow (`src/soft_shadow.rs`): a wide one (blur 13, drop 9 DIP, 42 %) and one at the edge (1.6, 1, 34 %). A nearly clear pane casts
+  a faint one, a dissolving one none. Settings > Personalization > Shadow turns it off.
+- Animations get one frame per picture the screen shows. The six Look presets are retuned; a look that is still exactly an old preset becomes the new one.

@@ -307,6 +307,9 @@ impl App {
             self.cancel_item_drag();
             return Some(LRESULT(0));
         }
+        if let Some(result) = self.suggestion_input(msg, lparam_point(lparam)) {
+            return Some(result);
+        }
         if let Some(result) = self.peek_surface_input(msg) {
             return Some(result); // Peek on: a press on the empty desktop ends it (swallowed)
         }
@@ -683,7 +686,9 @@ impl App {
     /// The selected items that fit one shell menu with `pressed`: they must share its parent folder
     /// (the user's and the public Desktop are different folders to the shell).
     pub(super) fn menu_names(&self, pressed: &str) -> Vec<String> {
-        let (kept, dropped) = selection::sharing_parent_with(pressed, &self.drag_set(pressed));
+        let all = self.drag_set(pressed);
+        if self.items.iter().any(|i| i.gate.is_some() && i.shell.parsing_name.eq_ignore_ascii_case(pressed)) { return all; }
+        let (kept, dropped) = selection::sharing_parent_with(pressed, &all);
         if dropped > 0 {
             log(&format!("item menu: {dropped} selected item(s) outside the folder of {pressed:?} left out"));
         }

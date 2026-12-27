@@ -168,6 +168,9 @@ pub struct Group {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rescued_home: Option<RescuedHome>,
     pub content: GroupContent,
+    /// Folders a Gate shows together with the one in `content`, its main folder (gather-suggest-spec 1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_folders: Vec<String>,
     #[serde(default)]
     pub roll: RollState,
     /// Corral top-dock latch, independent of fold state and automatic title placement.
@@ -517,6 +520,9 @@ pub struct Layout {
     /// Items whose Corral the user chose by hand, keyed by lower-case parsing name (round-up-spec 3).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub manual: std::collections::BTreeMap<String, ManualPlacement>,
+    /// Kinds of icons whose suggested Corral was turned down, with how many there were (gather-suggest-spec 2).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub quiet_suggestions: std::collections::BTreeMap<String, u32>,
     /// Saved desk setups (desk-setups-spec 5). Legacy keys are migration input only.
     #[serde(default)]
     pub desk_setups: crate::desk_setup::DeskSetups,
@@ -548,7 +554,7 @@ impl Layout {
             view_unparsed: Default::default(),
             folder_sections: Default::default(),
             seen: Default::default(),
-            manual: Default::default(),
+            manual: Default::default(), quiet_suggestions: Default::default(),
             // a brand-new layout has nothing to protect: its first items are evaluated as new
             seen_initialized: true,
             round_up_initialized: true,
@@ -711,7 +717,7 @@ impl Layout {
 
     pub fn add_group(&mut self, title: String, monitor: String, rect: Rect, content: GroupContent) -> u64 {
         let id = self.allocate_id();
-        self.groups.push(Group { id, tab: None, title, monitor, rect, preferred_size_dip: None, rescued_home: None, content, roll: RollState::Expanded, dock_top: false, dock_bottom: false, scroll: 0, nav_history: Vec::new(), view_flags: 0, hide_link_overlays: false, sort_method: 0, sort_flags: 0, swipe_index: 0, all_pages: false, opacity: 255, style: GroupStyle::default(), title_side: -1, title_side_last: -1, icon_zoom: None, gate_filter: None, icon_glyph: None, pinned_items: Vec::new(), sections: Default::default(), legacy_scroll: IgnoredKey, extra: Default::default() });
+        self.groups.push(Group { id, tab: None, title, monitor, rect, preferred_size_dip: None, rescued_home: None, content, more_folders: Vec::new(), roll: RollState::Expanded, dock_top: false, dock_bottom: false, scroll: 0, nav_history: Vec::new(), view_flags: 0, hide_link_overlays: false, sort_method: 0, sort_flags: 0, swipe_index: 0, all_pages: false, opacity: 255, style: GroupStyle::default(), title_side: -1, title_side_last: -1, icon_zoom: None, gate_filter: None, icon_glyph: None, pinned_items: Vec::new(), sections: Default::default(), legacy_scroll: IgnoredKey, extra: Default::default() });
         id
     }
 

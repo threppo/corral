@@ -232,7 +232,7 @@ fn paths_in(folder: &str, names: &[String]) -> Vec<String> {
     names.iter().filter_map(|n| std::path::Path::new(folder).join(std::path::Path::new(n).file_name()?).to_str().map(str::to_string)).collect()
 }
 
-fn is_desktop_folder(path: &str) -> bool {
+pub(super) fn is_desktop_folder(path: &str) -> bool {
     use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     let wanted = path.trim_end_matches('\\');
     [FOLDERID_Desktop, FOLDERID_PublicDesktop].iter().any(|id| unsafe {
@@ -343,6 +343,8 @@ impl App {
                                     if tab.is_none() && frame.body.contains(local.0, local.1) && app.gate_section_drag(g.id, info.keys) {
                                         return Some(DropHint::Internal(DROPEFFECT_MOVE));
                                     }
+                                    let over = tab.and_then(|i| members.get(i)).map_or(g.id, |m| m.id);
+                                    if app.gate_has_them_already(over, info.keys) { return Some(DropHint::Internal(DROPEFFECT_MOVE)); }
                                     // An untabbed portal is its own one-member list, so its frame also uses the
                                     // current (navigated) folder.
                                     let solo = [g];
@@ -787,10 +789,9 @@ impl App {
             return;
         }
         let image = self.ghost_drag_image(grab);
-        // The whole selection travels, but one data object needs one parent folder: when the
-        // selection also holds items of another folder (user vs public Desktop) only the items
-        // sharing the pressed item's parent are dragged.
-        let (names, dropped) = selection::sharing_parent_with(&name, &self.drag_set(&name));
+        // The whole selection travels, except that when it holds items of the user's and the public Desktop only the items
+        // sharing the pressed item's parent are dragged. A Gate can gather many folders: its files go together.
+        let (names, dropped) = if from_gate { (self.drag_set(&name), 0) } else { selection::sharing_parent_with(&name, &self.drag_set(&name)) };
         if dropped > 0 {
             log(&format!("ole drag: {dropped} selected item(s) outside the folder of {name:?} are not dragged"));
         }
@@ -1105,6 +1106,13 @@ impl App {
         self.ole_drag.as_ref().is_some_and(|d| !d.right && d.source == Some(id)) && keys & 0x2C == 0 // MK_SHIFT | MK_CONTROL | MK_ALT
             && !self.layout.desktop_locked && self.has_sections(id)
             && self.layout.groups.iter().any(|g| g.id == id && matches!(g.content, GroupContent::Portal { .. }))
+    }
+
+    /// Whether Gate `id` shows several folders and the files being dragged out of a Gate are all among them: a plain drop leaves
+    /// them where they are, instead of moving them to the Gate's main folder (gather-suggest-spec 1).
+    fn gate_has_them_already(&self, id: u64, keys: u32) -> bool {
+        self.gathers(id) && keys & 0x2C == 0 // MK_SHIFT | MK_CONTROL | MK_ALT
+            && self.ole_drag.as_ref().is_some_and(|d| !d.right && d.names.iter().all(|n| self.shows_item(id, n)))
     }
 
     /// The folder an icon dropped on group `id` moves into: the folder a Folder Gate shows now (its root

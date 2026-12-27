@@ -627,6 +627,7 @@ impl App {
             return;
         }
         if self.pages.moving() && !self.pages.snapshotting { return; }
+        self.refresh_suggestion();
         let covered = self.covered_loose_set();
         if !self.pages.snapshotting && !covered.is_empty() {
             // Selection does not survive becoming covered; later verbs also recheck eligibility.
@@ -676,7 +677,7 @@ impl App {
                 if qh_alpha == 0 || (!covered.is_empty() && covered.contains(&item.shell.parsing_name.to_lowercase())) {
                     continue;
                 }
-                if item.selected || super::item_drag::item_drop_highlight(&item.shell.parsing_name) {
+                if item.selected || super::item_drag::item_drop_highlight(&item.shell.parsing_name) || self.suggestion_means(&item.shell.parsing_name) {
                     let r = self.plate_rect(ctx, item, item.pos.0 as f32, item.pos.1 as f32, self.loose_cell(), self.dpi(), self.icon_px as f32, None)?;
                     let radius = style::PLATE_RADIUS * self.dpi() as f32 / 96.0;
                     ctx.fill_rounded_rect(r, radius, Self::qh_scaled(style::LOOSE_FILL, qh_alpha))?;
@@ -689,6 +690,7 @@ impl App {
                     self.draw_cell_alpha(ctx, item, item.pos.0 as f32, item.pos.1 as f32, self.loose_cell(), qh_alpha)?;
                 }
             }
+            self.draw_suggestion(ctx)?;
             if let Some(r) = band {
                 let rect = RectF::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
                 ctx.fill_rect(rect, style::BAND_FILL)?;

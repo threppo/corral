@@ -15,7 +15,7 @@ pub enum Scene {
     TabDrop, TabOut, TabSwap,
     RangePull, RangeCarry, RangeApp,
     SlideOff, Slide, Bounce,
-    GateMake, GateOpen, GateSize,
+    GateMake, GateOpen, GateSize, GateGather,
     GlancePress, GlanceHold, GlanceCorner,
     EachSetup, ScaleToFit, KeepPlace,
     // beside a row
@@ -230,7 +230,7 @@ impl Scene {
             TabDrop | TabOut => 3800.0, TabSwap => 3400.0,
             RangePull => 4300.0, RangeCarry => 4400.0, RangeApp => 4600.0,
             SlideOff | Slide | Bounce => 3000.0,
-            GateMake => 3800.0, GateOpen => 4200.0, GateSize => 3600.0,
+            GateMake => 3800.0, GateOpen => 4200.0, GateSize => 3600.0, GateGather => 4200.0,
             GlancePress | GlanceHold | GlanceCorner => 4200.0,
             EachSetup | ScaleToFit | KeepPlace => 4400.0,
             _ => 0.0,
@@ -247,7 +247,7 @@ impl Scene {
             TabDrop => 1350.0, TabOut => 1500.0, TabSwap => 1300.0,
             RangePull => 1150.0, RangeCarry => 1700.0, RangeApp => 2300.0,
             SlideOff => 0.0, Slide => 780.0, Bounce => 905.0,
-            GateMake => 1300.0, GateOpen => 930.0, GateSize => 1700.0,
+            GateMake => 1300.0, GateOpen => 930.0, GateSize => 1700.0, GateGather => 2300.0,
             GlancePress | GlanceHold => 1500.0, GlanceCorner => 1180.0,
             EachSetup | ScaleToFit | KeepPlace => 2000.0,
             _ => 0.0,
@@ -472,6 +472,29 @@ impl Scene {
                 p.line((110.0, side), (113.5, tip), 1.4, c)?;
                 p.line((113.5, tip), (117.0, side), 1.4, c)
             }
+            GateGather => {
+                // the files of two folders come together in one Gate
+                p.pane(70.0, 12.0, 76.0, 66.0, 0.01, 1.0)?;
+                p.folder(75.0, 15.5, 7.0, 1.0)?;
+                p.fill(85.0, 17.0, 28.0, 2.4, 1.2, WHITE)?;
+                for (n, y) in [(0, 16.0), (1, 50.0)] {
+                    let lit = stay(t, 300.0 + n as f32 * 900.0, 1300.0 + n as f32 * 900.0, 200.0);
+                    p.outline(12.0, y - 4.0, 32.0, 28.0, 3.0, 1.2, faded(ACCENT, lit))?;
+                    p.folder(18.0, y, 20.0, 1.0)?;
+                    p.fill(18.0, y + 19.0, 20.0, 2.2, 1.1, faded(WHITE, 0.8))?;
+                }
+                for i in 0..8 {
+                    // every other file is from the second folder; it lands between those of the first
+                    let second = i % 2 == 1;
+                    let from = 500.0 + if second { 900.0 } else { 0.0 } + i as f32 * 50.0;
+                    let go = ease(t, from, from + 420.0);
+                    let back = 1.0 - ease(t, 3700.0, 4000.0);
+                    let (x, y) = (77.0 + (i % 4) as f32 * 16.0, 29.0 + (i / 4) as f32 * 20.0);
+                    let start = (24.0, if second { 56.0 } else { 22.0 });
+                    p.icon(mix(start.0, x, go), mix(start.1, y, go), 11.0, if second { 4 } else { 1 }, go.min(back))?;
+                }
+                Ok(())
+            }
             GlancePress | GlanceHold | GlanceCorner => {
                 let up = stay(t, if self == GlanceCorner { 1000.0 } else { 800.0 }, 2900.0, 200.0);
                 p.glance(up)?;
@@ -648,10 +671,10 @@ pub fn stop() -> Vec<Again> {
 mod tests {
     use super::*;
 
-    const MOVING: [Scene; 27] = {
+    const MOVING: [Scene; 28] = {
         use Scene::*;
         [Draw, Rename, Move, FoldHover, FoldPause, FoldClick, HideAll, HideLoose, HideCorrals, TabDrop, TabOut, TabSwap, RangePull, RangeCarry, RangeApp,
-            SlideOff, Slide, Bounce, GateMake, GateOpen, GateSize, GlancePress, GlanceHold, GlanceCorner, EachSetup, ScaleToFit, KeepPlace]
+            SlideOff, Slide, Bounce, GateMake, GateOpen, GateSize, GateGather, GlancePress, GlanceHold, GlanceCorner, EachSetup, ScaleToFit, KeepPlace]
     };
     const SMALL: [Scene; 28] = {
         use Scene::*;

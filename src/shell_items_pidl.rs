@@ -73,6 +73,32 @@ impl ParentItems {
     }
 }
 
+/// The data object of items from several folders: Windows builds it through an item array.
+pub(super) fn data_from_many_folders(parsing_names: &[String]) -> Result<windows::Win32::System::Com::IDataObject> {
+    use windows::Win32::UI::Shell::SHCreateShellItemArrayFromIDLists;
+    let pidls = parsing_names.iter().map(|n| parse(n)).collect::<Result<Vec<_>>>()?;
+    let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| p.0 as *const ITEMIDLIST).collect();
+    unsafe { SHCreateShellItemArrayFromIDLists(&list)?.BindToHandler(None::<&IBindCtx>, &windows::Win32::UI::Shell::BHID_DataObject) }
+}
+
+/// One menu for items of several folders. Seen from the desktop, the root of everything, they are all below one folder, and
+/// Windows' default menu works on them as a set: open, copy, delete, properties.
+pub(super) fn menu_from_many_folders(owner: windows::Win32::Foundation::HWND, parsing_names: &[String]) -> Result<windows::Win32::UI::Shell::IContextMenu> {
+    use windows::Win32::UI::Shell::{DEFCONTEXTMENU, SHCreateDefaultContextMenu, SHGetDesktopFolder};
+    let pidls = parsing_names.iter().map(|n| parse(n)).collect::<Result<Vec<_>>>()?;
+    let mut list: Vec<*mut ITEMIDLIST> = pidls.iter().map(|p| p.0).collect();
+    let desktop = unsafe { SHGetDesktopFolder()? };
+    let spec = DEFCONTEXTMENU { hwnd: owner, psf: std::mem::ManuallyDrop::new(Some(desktop)), cidl: list.len() as u32, apidl: list.as_mut_ptr(), ..Default::default() };
+    let menu = unsafe { SHCreateDefaultContextMenu(&spec) };
+    drop(std::mem::ManuallyDrop::into_inner(spec.psf));
+    menu
+}
+
+/// Whether the items lie in more than one folder.
+pub(super) fn many_folders(parsing_names: &[String]) -> bool {
+    parsing_names.iter().skip(1).any(|n| crate::app::folder_of_item(n) != crate::app::folder_of_item(&parsing_names[0]))
+}
+
 /// Parse in selection order, reject different parents, then bind the first item's parent.
 /// The caller supplies its existing empty-selection message and mixed-parent explanation.
 pub(super) fn bind_items(

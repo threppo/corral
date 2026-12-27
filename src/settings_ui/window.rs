@@ -3919,6 +3919,7 @@ fn rules_action(hwnd: HWND, action: Action) {
             }
             commit_rules(hwnd, |s| s.apply_rules_now_requested = true);
         }
+        Action::Suggest => commit_rules(hwnd, |s| s.suggest_corrals = !s.suggest_corrals),
         Action::KeepApplied => commit_rules(hwnd, |s| s.always_apply_rules = !s.always_apply_rules),
     }
 }

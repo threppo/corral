@@ -138,7 +138,7 @@ pub(super) fn visual_order(items: &[(usize, (i32, i32))], cell: (i32, i32)) -> V
 /// namespace items such as This PC (children of the desktop root). Mirrors the "one parent folder"
 /// rule of `dragdrop::begin_drag` and `ShellMenu::for_items`, which compare the parent pidls (the
 /// user's and the public Desktop are different parents).
-pub(super) fn parent_key(parsing_name: &str) -> String {
+pub(crate) fn parent_key(parsing_name: &str) -> String {
     if parsing_name.starts_with("::") {
         return "::".to_string();
     }

@@ -120,6 +120,7 @@ pub enum Action {
     DismissReview(usize),
     ApplyNow,
     KeepApplied,
+    Suggest,
 }
 
 struct Row {
@@ -151,6 +152,7 @@ enum Kind {
     },
     Add,
     Keep(bool),
+    Suggest(bool),
     Run {
         control: RectF,
     },
@@ -563,8 +565,8 @@ fn running_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Res
     let _ = narrow;
     let (label_rect, top) = begin(c);
     let mut rows = Vec::new();
-    for n in 0..2 {
-        let desc = crate::lang::tr(if n == 0 { KEEP_DESC } else { RUN_DESC });
+    for n in 0..3 {
+        let desc = crate::lang::tr([KEEP_DESC, RUN_DESC, SUGGEST_DESC][n]);
         let text_w = (c.right - c.x - d(if n == 1 { 128. } else { 104. })).max(d(80.));
         let lines = super::wrap(desc, d(12.), 400, text_w)?.len().max(1);
         let h = (d(38.) + d(16.) * lines as f32 + d(4.)).max(d(58.));
@@ -572,6 +574,9 @@ fn running_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Res
         let kind = if n == 0 {
             c.hits.push((rect, Action::KeepApplied));
             Kind::Keep(settings.always_apply_rules)
+        } else if n == 2 {
+            c.hits.push((rect, Action::Suggest));
+            Kind::Suggest(settings.suggest_corrals)
         } else {
             let control = RectF::new(
                 c.right - d(97.),
@@ -590,6 +595,7 @@ fn running_section(c: &mut Cursor<'_>, settings: &Settings, narrow: bool) -> Res
 
 const KEEP_DESC: &str = "Icons are sorted again when they change. The ones you placed yourself stay put.";
 const RUN_DESC: &str = "You see what would move first.";
+const SUGGEST_DESC: &str = "A small card offers to group loose icons when many of one kind pile up.";
 
 pub fn content_height(
     settings: &Settings,
@@ -830,7 +836,7 @@ fn draw_row(
                     && !pointer_state(*up, false).hovered
                     && !pointer_state(*down, false).hovered
             }
-            Kind::Add | Kind::Keep(_) => true,
+            Kind::Add | Kind::Keep(_) | Kind::Suggest(_) => true,
             _ => false,
         };
     if row_hover {
@@ -1023,7 +1029,8 @@ fn draw_row(
                 dpi,
             )?;
         }
-        Kind::Keep(on) => {
+        Kind::Keep(on) | Kind::Suggest(on) => {
+            let keep = matches!(&row.kind, Kind::Keep(_));
             let toggle = RectF::new(
                 right - d(40.),
                 r.top + (r.bottom - r.top - d(20.)) / 2.,
@@ -1035,8 +1042,8 @@ fn draw_row(
                 r,
                 left,
                 toggle.left - d(16.),
-                crate::lang::tr("Keep Round-up active"),
-                crate::lang::tr(KEEP_DESC),
+                if keep { crate::lang::tr("Keep Round-up active") } else { crate::lang::tr("Suggest Corrals") },
+                crate::lang::tr(if keep { KEEP_DESC } else { SUGGEST_DESC }),
                 t,
                 dpi,
             )?;

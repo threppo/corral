@@ -219,7 +219,7 @@ impl App {
     }
 
     /// Title strip above the body of a new Corral at `dpi`; a hidden label takes no room.
-    fn title_strip_px(&self, dpi: u32) -> i32 {
+    pub(super) fn title_strip_px(&self, dpi: u32) -> i32 {
         if self.settings.label_mode >= 1 {
             let m = crate::group_paint::metrics(dpi);
             m.title_h + m.gap
@@ -388,7 +388,7 @@ impl App {
 }
 
 /// Default title of a Gate: the folder's name, else its whole path (a drive root).
-fn folder_title(path: &str) -> String {
+pub(super) fn folder_title(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
 }
 

@@ -27,6 +27,12 @@ pub fn in_root(root: &str, path: &str) -> bool {
     if r.ends_with('\\') { p.starts_with(&r) } else { p.starts_with(&format!("{r}\\")) }
 }
 
+/// Whether a Gate with this main folder and these further ones can show `path` on its own: inside the main folder, or below
+/// one of the others (whose own files are only ever shown together with the rest, gather-suggest-spec 1).
+fn holds(root: &str, more: &[String], path: &str) -> bool {
+    in_root(root, path) || more.iter().any(|m| in_root(m, path) && !same_folder(m, path))
+}
+
 /// Whether two paths name the same folder (key equality, folder-gate-views-spec 3.1).
 pub fn same_folder(a: &str, b: &str) -> bool {
     folder_key(a) == folder_key(b)
@@ -70,6 +76,8 @@ pub enum NavDecision {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateNav {
     root: String,
+    /// The folders shown together with the root (gather-suggest-spec 1).
+    more: Vec<String>,
     entries: Vec<String>,
     cursor: usize,
     allow: bool,
@@ -86,16 +94,16 @@ impl GateNav {
     #[cfg(test)]
     /// A new Gate: history `[root]`, navigation as given (new Gates default to on, 4.5).
     pub fn new(root: &str, allow: bool) -> GateNav {
-        GateNav { root: root.to_string(), entries: vec![root.to_string()], cursor: 0, allow }
+        GateNav { root: root.to_string(), more: Vec::new(), entries: vec![root.to_string()], cursor: 0, allow }
     }
 
     /// Read the stored shape: `nav_history`, newest first, entry 0 = the folder shown. Entries
     /// outside the root are dropped, repeats merged, a list over [`HISTORY_CAP`] keeps the entries
     /// ending at the cursor (the last one), an empty list means the root (folder-gate-host-spec 4.4).
-    pub fn from_stored(root: &str, stored: &[String], allow: bool) -> GateNav {
-        let mut nav = GateNav { root: root.to_string(), entries: Vec::new(), cursor: 0, allow };
+    pub fn from_stored(root: &str, more: &[String], stored: &[String], allow: bool) -> GateNav {
+        let mut nav = GateNav { root: root.to_string(), more: more.to_vec(), entries: Vec::new(), cursor: 0, allow };
         for entry in stored.iter().rev() {
-            if in_root(root, entry) && nav.entries.last().is_none_or(|last| !same_folder(last, entry)) {
+            if holds(root, more, entry) && nav.entries.last().is_none_or(|last| !same_folder(last, entry)) {
                 nav.entries.push(entry.clone());
             }
         }
@@ -123,6 +131,20 @@ impl GateNav {
     pub fn current(&self) -> &str {
         &self.entries[self.cursor]
     }
+    /// The further folders in view: all of them at the root, none in a subfolder.
+    pub fn gathered(&self) -> &[String] {
+        if self.at_root() { &self.more } else { &[] }
+    }
+    pub fn holds(&self, path: &str) -> bool {
+        holds(&self.root, &self.more, path)
+    }
+    /// The folder above `path` inside the Gate; above a subfolder of a further folder that is the gathered view.
+    fn above(&self, path: &str) -> Option<String> {
+        if same_folder(path, &self.root) || !self.holds(path) {
+            return None;
+        }
+        Some(parent(path).filter(|p| self.holds(p)).unwrap_or_else(|| self.root.clone()))
+    }
     pub fn allow(&self) -> bool {
         self.allow
     }
@@ -145,14 +167,14 @@ impl GateNav {
     }
     /// The Up button and command are available (folder-gate-host-spec 4.5).
     pub fn can_up(&self) -> bool {
-        self.allow && !self.at_root() && parent(self.current()).is_some()
+        self.allow && self.above(self.current()).is_some()
     }
 
     /// Record a successful navigation (`OnNavigationComplete`): nothing for the folder already
     /// shown, otherwise the entries after the cursor go, the folder is appended and the oldest
     /// entry drops past the cap. Returns whether the history changed.
     pub fn visit(&mut self, path: &str) -> bool {
-        if same_folder(self.current(), path) || !in_root(&self.root, path) {
+        if same_folder(self.current(), path) || !self.holds(path) {
             return false;
         }
         self.entries.truncate(self.cursor + 1);
@@ -214,7 +236,7 @@ impl GateNav {
         if !self.can_up() {
             return None;
         }
-        parent(self.current()).filter(|p| in_root(&self.root, p))
+        self.above(self.current())
     }
 
     #[cfg(test)]
@@ -254,6 +276,7 @@ impl GateNav {
     /// "Choose a different folder...": a new root with a fresh trail (the title is not touched).
     pub fn choose_root(&mut self, folder: &str) {
         self.root = folder.to_string();
+        self.more.retain(|m| !same_folder(m, folder));
         self.entries = vec![folder.to_string()];
         self.cursor = 0;
     }
@@ -267,7 +290,7 @@ pub fn decide_nav(nav: &GateNav, target: Option<&str>, origin: NavOrigin, closin
         return NavDecision::Cancel;
     }
     let Some(target) = target else { return NavDecision::OpenExternally };
-    if !in_root(nav.root(), target) {
+    if !nav.holds(target) {
         return NavDecision::OpenExternally;
     }
     if origin == NavOrigin::View && !nav.allow() && !same_folder(nav.current(), target) {
@@ -298,7 +321,7 @@ pub fn resolve_start(nav: &GateNav, exists: impl Fn(&str) -> bool) -> Start {
         if same_folder(&candidate, nav.root()) {
             return Start::Error;
         }
-        match parent(&candidate).filter(|p| in_root(nav.root(), p)) {
+        match nav.above(&candidate) {
             Some(above) => {
                 candidate = above;
                 replaced = true;
@@ -461,6 +484,26 @@ pub fn take_probe(lparam: LPARAM) -> Option<ProbeResult> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_gathering_gate_opens_subfolders_of_every_folder_and_comes_back_to_all_of_them() {
+        let more = vec![r"D:\Work".to_string(), r"D:\Work\Old".to_string()];
+        let mut nav = GateNav::from_stored(r"C:\Docs", &more, &[], true);
+        assert_eq!(nav.gathered(), more);
+        assert!(nav.holds(r"D:\work\2026") && nav.holds(r"C:\Docs\a") && nav.holds(r"D:\Work\Old"));
+        assert!(!nav.holds(r"D:\Work") && !nav.holds(r"D:\Worker\a") && !nav.holds(r"E:\"));
+        assert_eq!(decide_nav(&nav, Some(r"D:\Work\2026"), NavOrigin::View, false), NavDecision::Allow);
+        assert_eq!(decide_nav(&nav, Some(r"E:\x"), NavOrigin::View, false), NavDecision::OpenExternally);
+        assert!(nav.visit(r"D:\Work\2026\May"));
+        assert!(nav.gathered().is_empty(), "a subfolder shows on its own");
+        assert_eq!(nav.up().as_deref(), Some(r"D:\Work\2026"));
+        assert_eq!(nav.up().as_deref(), Some(r"C:\Docs"));
+        assert!(nav.at_root() && !nav.can_up());
+        // a stored subfolder that is gone climbs to the gathered view
+        let nav = GateNav::from_stored(r"C:\Docs", &more, &[r"D:\Work\gone\x".to_string()], true);
+        assert_eq!(resolve_start(&nav, |p| same_folder(p, r"C:\Docs")), Start::Browse { path: r"C:\Docs".into(), replaced: true });
+        // a folder that is no longer gathered is left out of the trail
+        assert!(GateNav::from_stored(r"C:\Docs", &[], &[r"D:\Work\2026".to_string()], true).at_root());
+    }
     use super::*;
 
     #[test]
@@ -752,7 +795,7 @@ mod tests {
         nav.visit(&sub(1));
         nav.visit(&sub(2));
         assert_eq!(nav.to_stored(), [sub(2), sub(1), ROOT.to_string()]);
-        let again = GateNav::from_stored(ROOT, &nav.to_stored(), true);
+        let again = GateNav::from_stored(ROOT, &[], &nav.to_stored(), true);
         assert_eq!(again.entries, nav.entries);
         assert_eq!(again.current(), sub(2));
         // forward entries are not stored: the trail restarts at the cursor
@@ -763,13 +806,13 @@ mod tests {
     #[test]
     fn from_stored_drops_outsiders_repeats_and_trims_around_the_cursor() {
         let stored = vec![sub(2), r"C:\Outside".to_string(), sub(2).to_lowercase(), sub(1), ROOT.to_string()];
-        let nav = GateNav::from_stored(ROOT, &stored, true);
+        let nav = GateNav::from_stored(ROOT, &[], &stored, true);
         let keys: Vec<String> = nav.entries.iter().map(|e| e.to_lowercase()).collect();
         assert_eq!(keys, [ROOT.to_lowercase(), sub(1).to_lowercase(), sub(2).to_lowercase()]);
-        assert_eq!(GateNav::from_stored(ROOT, &[], true).entries, [ROOT.to_string()]);
-        assert_eq!(GateNav::from_stored(ROOT, &[r"D:\Gone".to_string()], true).entries, [ROOT.to_string()]);
+        assert_eq!(GateNav::from_stored(ROOT, &[], &[], true).entries, [ROOT.to_string()]);
+        assert_eq!(GateNav::from_stored(ROOT, &[], &[r"D:\Gone".to_string()], true).entries, [ROOT.to_string()]);
         let long: Vec<String> = (1..=30).rev().map(sub).collect();
-        let nav = GateNav::from_stored(ROOT, &long, true);
+        let nav = GateNav::from_stored(ROOT, &[], &long, true);
         assert_eq!(nav.len(), HISTORY_CAP);
         assert_eq!(nav.current(), sub(30));
         assert_eq!(nav.entries[0], sub(11));

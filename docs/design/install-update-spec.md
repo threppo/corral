@@ -39,7 +39,8 @@ A program inside a `target` folder is a developer's build: it shows the release 
 
 ## 4. Report a problem (`src/report.rs`)
 
-- Shows the text first, then opens a new GitHub issue in the browser with it filled in. Posting is the user's click there.
+- Shows the text first, then opens a new GitHub issue in the browser with it filled in. Posting is the user's click there. **Copy text** puts it on the
+  clipboard instead, for people without a GitHub account.
 - The text: Corral's version, Windows' version, size and scale of each display, how many Corrals, Gates and Notes, and where the last crash was.
 - **The log itself is never included**: it holds file names. A crash gives its place in the source and the message only when it is one of Rust's own
   standard sentences, which cannot contain a name.
@@ -66,6 +67,14 @@ A program inside a `target` folder is a developer's build: it shows the release 
 - `scripts/package.ps1` makes the portable zip and the winget manifests from a finished program. The manifests forbid administrator rights: Corral would be
   restarted with them and could not take drops from File Explorer.
 
-## 7. Not in this step
+## 7. Back after a crash (`src/watchdog.rs`)
 
-Signing, a check in the background, Polish.
+- The watchdog that already gave the icons back when Corral died now also starts it again, but only after a crash: a Rust panic, or the code Windows gives a
+  program that broke. Not after closing Corral, ending it in Task Manager or signing out.
+- At most 3 times in a row. A run of 10 minutes counts as a good one and starts the count again. After the third, the icons stay with Windows and a message
+  offers **Report a problem**.
+- Starts made by an install or update are left alone for the first 20 seconds: those have their own way back.
+
+## 8. Not in this step
+
+Signing, a check in the background.

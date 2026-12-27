@@ -33,6 +33,7 @@ const MENU_FIND: u32 = 0x9009;
 const MENU_NEW_NOTE: u32 = 0x900A;
 const MENU_PRIVACY: u32 = 0x900B;
 const MENU_NEW_SECTION: u32 = 0x900C;
+const MENU_SHOW_IN_FOLDER: u32 = 0x900D;
 const MENU_PRESET_FIRST: u32 = 0x9010;
 const MENU_PRESET_REVERT: u32 = 0x901F;
 /// Ranges submenu (`range_menu.rs`), `RANGE_COMMANDS` ids.
@@ -490,6 +491,9 @@ impl App {
                 if single {
                     let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_QUICK_LOOK as usize, &crate::lang::w("Quick Look\tSpace"));
                 }
+                if single && home_group.is_some_and(|gid| self.gathers(gid)) {
+                    let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_SHOW_IN_FOLDER as usize, &crate::lang::w("Show in folder"));
+                }
                 if can_pin {
                     let label = if is_pinned { &crate::lang::w("Unpin from top\tCtrl+P") } else { &crate::lang::w("Pin to top\tCtrl+P") };
                     let _ = AppendMenuW(menu.hmenu(), MF_STRING, MENU_PIN_TO_TOP as usize, label);
@@ -509,6 +513,10 @@ impl App {
             if single && id == MENU_QUICK_LOOK {
                 let gate = self.gate_of_group(home_group);
                 self.open_quick_look(home_group, gate, &names[0]);
+                return;
+            }
+            if single && id == MENU_SHOW_IN_FOLDER {
+                if let Err(e) = shell::show_in_folder(&names[0]) { log(&format!("show in folder failed: {e}")); }
                 return;
             }
             if can_pin && id == MENU_PIN_TO_TOP {
@@ -682,8 +690,8 @@ impl App {
             let new_path = std::path::Path::new(&old_name).with_file_name(&target);
             if let Some(new_str) = new_path.to_str() {
                 let pinned = self.layout.group_mut(id).is_some_and(|g| g.rename_pin(&old_name, new_str));
-                let folder = std::path::Path::new(&old_name).parent().and_then(|p| p.to_str()).unwrap_or_default();
-                let in_section = self.layout.edit_folder_sections(folder, |s| s.rename_item(&old_name, new_str));
+                let folder = self.portal_current_path(id).unwrap_or_default().to_string();
+                let in_section = self.layout.edit_folder_sections(&folder, |s| s.rename_item(&old_name, new_str));
                 if pinned || in_section {
                     self.record_desk_edit();
                     self.save();

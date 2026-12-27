@@ -103,6 +103,7 @@ pub fn merge_restored(live: &Layout, mut restored: Layout) -> Layout {
     restored.desk_setups = live.desk_setups.clone();
     restored.profiles = live.profiles.clone();
     restored.active_profile = live.active_profile.clone();
+    restored.quiet_suggestions = live.quiet_suggestions.clone();
     restored
 }
 

@@ -123,6 +123,9 @@ settings_storage_schema! {
     /// Text that must survive a save byte for byte (round-up-spec 6); never serialized itself.
     #[serde(skip)]
     pub round_up_keep: RoundUpKeep,
+    /// Offer to group loose icons of one kind (gather-suggest-spec 2).
+    #[serde(rename = "SuggestCorrals")]
+    pub suggest_corrals: bool,
     /// "Keep Round-up active" (`AlwaysApplyRules`, round-up-spec 3).
     #[serde(rename = "AlwaysApplyRules")]
     pub always_apply_rules: bool,
@@ -448,6 +451,7 @@ impl Default for Settings {
             new_item_go_to_end: true,
             round_up: crate::round_up::RoundUp::default(),
             round_up_keep: RoundUpKeep::default(),
+            suggest_corrals: true,
             always_apply_rules: false,
             apply_rules_now_requested: false,
             snapshot_request: None,

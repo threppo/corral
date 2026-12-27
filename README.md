@@ -40,7 +40,10 @@ Corral keeps the desktop tidy with a set of building blocks you arrange yourself
   Corrals and add a Gate for your Downloads folder. Say no and it stays out of the way.
 - **Corrals**: movable, resizable containers that hold desktop items.
 - **Folder Gates**: a corral that shows a folder and lets you browse it without opening a window, with
-  optional read-only **Filter** presets (by file type and/or last 24 hours, 7 days, or 30 days).
+  optional read-only **Filter** presets (by file type and/or last 24 hours, 7 days, or 30 days). One Gate can show
+  several folders together: right-click its title, then **Folder > Add a folder**.
+- **Suggested Corrals**: when many loose icons of one kind pile up, a small card offers to group them. Nothing changes
+  before you click.
 - **Live search & Find Anything**: press `Ctrl+F` (or choose **Find…**) inside any Corral or Gate to
   filter it live in place. Press `Ctrl+Alt+F` anywhere on Windows — or start typing while Glance is
   open — to search across every Corral, Gate, Range, and loose desktop icon, then press `Enter` to

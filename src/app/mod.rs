@@ -16,6 +16,7 @@ mod find_overlay;
 mod quick_look;
 mod notes;
 pub(crate) use notes::copy_text_to_clipboard;
+pub(crate) use selection::parent_key as folder_of_item;
 mod first_run;
 pub(crate) mod frames;
 mod metrics;
@@ -39,6 +40,7 @@ mod quick_hide_glue;
 mod round_up_glue;
 mod section_glue;
 mod selection;
+mod suggest;
 mod shadow;
 mod showdesk;
 mod shell_items;
@@ -846,6 +848,7 @@ struct App {
     snap_lock: crate::snap::SnapLock,
     snap_guides: Vec<crate::snap::Guide>,
     creation_preview: Option<CreationPreview>,
+    suggest: suggest::Suggest,
     resize_undo: Option<ResizeUndo>,
     /// `CreateCorralWithMouseMode` (defaults to both buttons until the settings model exists).
     mouse_mode: creation::MouseMode,
@@ -951,6 +954,10 @@ struct App {
 /// A drawn Folder Gate's listing and navigation state (folder-gate-host-spec 4).
 struct PortalView {
     root: String,
+    /// Folders shown together with the root (gather-suggest-spec 1), those of them that could not be read, and those watched for changes.
+    more: Vec<String>,
+    missing: Vec<String>,
+    watched: Vec<String>,
     /// Folder shown (mirror of the core's current entry).
     current: String,
     /// Navigation and pending probe target.
@@ -1401,6 +1408,7 @@ impl App {
             snap_lock: Default::default(),
             snap_guides: Vec::new(),
             creation_preview: None,
+            suggest: Default::default(),
             resize_undo: None,
             mouse_mode: creation::MouseMode::default(),
             right_start: None,

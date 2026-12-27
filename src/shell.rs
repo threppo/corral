@@ -72,6 +72,12 @@ pub fn enumerate_folder(path: &str) -> windows::core::Result<Vec<ShellItem>> {
     enumerate_shell_folder(&folder)
 }
 
+/// Open the folder of a file in Explorer with the file selected.
+pub fn show_in_folder(parsing_name: &str) -> windows::core::Result<()> {
+    let item = crate::shell_items_pidl::parse(parsing_name)?;
+    unsafe { windows::Win32::UI::Shell::SHOpenFolderAndSelectItems(item.0, None, 0) }
+}
+
 /// Whether the user's Explorer setting shows hidden files (best effort; false on failure).
 fn show_hidden() -> bool {
     let mut state = SHELLSTATEA::default();

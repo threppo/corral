@@ -443,6 +443,7 @@ pub fn content(page: Page) -> PageContent {
                     scene(Scene::GateMake, "Hold Alt and drop a folder on the desktop"),
                     scene(Scene::GateOpen, "Double-click a folder to look inside"),
                     scene(Scene::GateSize, "Ctrl + mouse wheel changes the icon size"),
+                    scene(Scene::GateGather, "Right-click its title to add more folders"),
                 ]),
                 sec("", vec![toggle("Subfolders use the parent folder view", Field::InheritViewFromParent).pic(Scene::ParentView)]),
             ],

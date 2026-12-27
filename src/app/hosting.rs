@@ -241,20 +241,20 @@ pub(super) fn register_desktop_notifications(hwnd: HWND) {
 }
 
 /// The same notifications for the folder a Gate shows (corral-views-spec 2.2); 0 when it cannot be watched.
-pub(super) fn register_folder_notifications(hwnd: HWND, path: &str) -> u32 {
+pub(super) fn register_folder_notifications<'a>(hwnd: HWND, paths: impl Iterator<Item = &'a str>) -> u32 {
     use windows::Win32::UI::Shell::{
         ILCreateFromPathW, ILFree, SHCNE_CREATE, SHCNE_DELETE, SHCNE_MKDIR, SHCNE_RENAMEFOLDER, SHCNE_RENAMEITEM,
         SHCNE_RMDIR, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM, SHCNRF_InterruptLevel, SHCNRF_ShellLevel, SHChangeNotifyEntry,
         SHChangeNotifyRegister,
     };
     unsafe {
-        let pidl = ILCreateFromPathW(&windows::core::HSTRING::from(path));
-        if pidl.is_null() { return 0; }
-        let entry = SHChangeNotifyEntry { pidl, fRecursive: false.into() };
+        let entries: Vec<_> = paths.map(|path| ILCreateFromPathW(&windows::core::HSTRING::from(path)))
+            .filter(|pidl| !pidl.is_null()).map(|pidl| SHChangeNotifyEntry { pidl, fRecursive: false.into() }).collect();
+        if entries.is_empty() { return 0; }
         let events = SHCNE_CREATE.0 | SHCNE_DELETE.0 | SHCNE_MKDIR.0 | SHCNE_RMDIR.0 | SHCNE_RENAMEITEM.0
             | SHCNE_RENAMEFOLDER.0 | SHCNE_UPDATEDIR.0 | SHCNE_UPDATEITEM.0;
-        let id = SHChangeNotifyRegister(hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel, events as i32, WM_SHELL_CHANGE, 1, &entry);
-        ILFree(Some(pidl));
+        let id = SHChangeNotifyRegister(hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel, events as i32, WM_SHELL_CHANGE, entries.len() as i32, entries.as_ptr());
+        for entry in &entries { ILFree(Some(entry.pidl)); }
         id
     }
 }

@@ -21,7 +21,7 @@
 
 use std::mem::size_of;
 
-use crate::shell_items_pidl::bind_items;
+use crate::shell_items_pidl::{bind_items, many_folders, menu_from_many_folders};
 
 use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::IBindCtx;
@@ -119,11 +119,15 @@ impl ShellMenu {
 
     /// As [`ShellMenu::for_items`], with `shift` adding `CMF_EXTENDEDVERBS`.
     pub fn for_items_ex(owner: HWND, parsing_names: &[String], shift: bool) -> Result<ShellMenu> {
-        let items = bind_items(
-            parsing_names, "no items given for the context menu", "a combined menu is not possible",
-        )?;
-        let children = items.children()?;
-        let ctx: IContextMenu = unsafe { items.folder.GetUIObjectOf(owner, &children, None)? };
+        let ctx: IContextMenu = if many_folders(parsing_names) {
+            menu_from_many_folders(owner, parsing_names)?
+        } else {
+            let items = bind_items(
+                parsing_names, "no items given for the context menu", "a combined menu is not possible",
+            )?;
+            let children = items.children()?;
+            unsafe { items.folder.GetUIObjectOf(owner, &children, None)? }
+        };
 
         let menu = unsafe { CreatePopupMenu()? };
         let mut flags = CMF_NORMAL | CMF_CANRENAME;
@@ -418,6 +422,23 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_dir(&dir);
         assert!(outcome.expect("items menu"), "no delete/copy verb");
+    }
+
+    #[test]
+    fn files_from_two_folders_get_one_menu() {
+        init();
+        let base = std::env::temp_dir().join(format!("corral_two_folders_{}", std::process::id()));
+        let files: Vec<String> = ["a", "b"].iter().map(|d| {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+            let file = base.join(d).join(format!("{d}.txt"));
+            std::fs::write(&file, b"x").unwrap();
+            file.to_string_lossy().to_string()
+        }).collect();
+        let verbs: Result<Vec<String>> = ShellMenu::for_items(HWND::default(), &files)
+            .map(|menu| describe(&menu).into_iter().filter_map(|(_, v)| v.map(|v| v.to_lowercase())).collect());
+        let _ = std::fs::remove_dir_all(&base);
+        let verbs = verbs.expect("menu");
+        assert!(verbs.iter().any(|v| v == "copy") && verbs.iter().any(|v| v == "delete"), "{verbs:?}");
     }
 
     #[test]

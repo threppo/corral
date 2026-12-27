@@ -6,6 +6,15 @@ Newest first. Every version is an alpha; downloads and full notes are on the
 **In short:** since v0.2.0 Corral got search, previews, notes, undo, redesigned looks, named Ranges that can follow a game,
 sections, a privacy mode, its own updates and removal, and Polish.
 
+## Not released yet
+
+New:
+
+- **Gates that gather:** a Folder Gate can show up to 12 folders together. Right-click its title, then **Folder > Add a folder**.
+  New files go to the first folder, and no file moves between them by itself.
+- **Suggested Corrals:** when 6 or more loose screenshots, pictures, documents, music and video files or archives pile up on the
+  desktop, a small card offers to group them. Nothing changes before you click. Turn it off in **Settings > Round-up**.
+
 ## v0.8.0-alpha (2026-12-25)
 
 New:

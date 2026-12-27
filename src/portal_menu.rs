@@ -56,6 +56,11 @@ pub mod id {
     pub const FILTER_RECENT_30D: u32 = 0x615B;
     pub const FILTER_CLEAR: u32 = 0x615C;
 
+    /// The folders a Gate shows (gather-suggest-spec 1): add one, or stop showing the one at this place in the list.
+    pub const ADD_FOLDER: u32 = 0x6160;
+    pub const FOLDER_FIRST: u32 = 0x6161;
+    pub const FOLDER_LAST: u32 = FOLDER_FIRST + super::MAX_FOLDERS as u32 - 1;
+
     /// Whether `command` belongs to the Gate family.
     pub fn is_gate(command: u32) -> bool {
         (FIRST..=LAST).contains(&command)
@@ -66,6 +71,9 @@ pub mod id {
         (FILTER_KIND_ALL..=FILTER_CLEAR).contains(&command)
     }
 }
+
+/// Most folders one Gate shows together.
+pub const MAX_FOLDERS: usize = 12;
 
 /// Windows' view modes the Gate uses (`FOLDERVIEWMODE`).
 #[cfg(test)]

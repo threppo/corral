@@ -148,3 +148,13 @@ mixed-DPI pair, a Corral dragged over a seam, slider smoothness, banding on a da
    per-monitor `GetPosition`: is one fit mode always right on the user's setups?
 4. Noise strength 6/255 and the 400 ms cross-fade: confirm by eye.
 5. Is the 128-megapixel decode limit acceptable? Spotlight and theme wallpapers are assumed to behave like any picture path; verify live.
+
+## Amendment (v0.8, 2026-12-25): live wallpapers
+
+Section 3 said never to look at the screen. For a live wallpaper there is no file to read, so `src/tint/live.rs` looks at **the desktop's own window** (not the
+screen: other programs' windows are never in it) and keeps a quarter-size picture in memory only.
+
+- Only while a live wallpaper runs and the desktop shows. Not behind a window that fills the screen.
+- Every 5 seconds, stretched up to 60 while every look finds another picture. Panes are repainted only when the coarse picture really changed.
+- After 4 misses in a row it stops and keeps the still picture Windows reports.
+- Tried with Wallpaper Engine only.

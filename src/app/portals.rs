@@ -78,6 +78,41 @@ struct GateItems {
     seq: u64,
     path: String,
     result: Result<Vec<(shell::ShellItem, super::details::Text)>, u32>,
+    /// Gathered folders (gather-suggest-spec 1): the ones that could not be read, and the ones still being read, which
+    /// another message brings.
+    missing: Vec<String>,
+    late: Vec<String>,
+    /// No items: a folder that hung has answered, so the Gate is worth reading again.
+    again: bool,
+}
+
+/// Gathered folders being read, by Gate, and whether another read was wanted meanwhile. A folder on a sleeping share can
+/// hang for a minute: one thread waits for it, not one for each refresh.
+static READING: std::sync::Mutex<Vec<(u64, String, bool)>> = std::sync::Mutex::new(Vec::new());
+
+fn begin_read(id: u64, folder: &str) -> bool {
+    let mut reading = READING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = reading.iter_mut().find(|r| r.0 == id && r.1 == folder) { r.2 = true; return false; }
+    reading.push((id, folder.to_string(), false));
+    true
+}
+
+/// The read is over; true when another one is wanted.
+fn end_read(id: u64, folder: &str) -> bool {
+    let mut reading = READING.lock().unwrap_or_else(|e| e.into_inner());
+    reading.iter().position(|r| r.0 == id && r.1 == folder).is_some_and(|at| reading.remove(at).2)
+}
+
+/// How long the first answer of a gathering Gate waits for its slowest folder.
+const GATHER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+fn read_folder(path: &str) -> Result<Vec<shell::ShellItem>, u32> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    if initialized.is_err() { return Err(initialized.0 as u32); }
+    let result = shell::enumerate_folder(path).map_err(|e| e.code().0 as u32);
+    unsafe { CoUninitialize(); }
+    result
 }
 
 /// Global sequence numbers also reject results from a removed and recreated Gate with the same id.
@@ -114,27 +149,27 @@ impl App {
 
     /// Create Gates for new portal groups and drop those of removed groups.
     pub(super) fn sync_portals(&mut self) {
-        let wanted: Vec<(u64, String, Vec<String>, bool)> = self
+        let wanted: Vec<(u64, String, Vec<String>, Vec<String>, bool)> = self
             .layout
             .groups
             .iter()
             .filter_map(|g| match &g.content {
-                GroupContent::Portal { path } => Some((g.id, path.clone(), g.nav_history.clone(), g.view_flags & model::VIEW_FLAG_NO_NAVIGATION == 0)),
+                GroupContent::Portal { path } => Some((g.id, path.clone(), g.more_folders.clone(), g.nav_history.clone(), g.view_flags & model::VIEW_FLAG_NO_NAVIGATION == 0)),
                 GroupContent::Items { .. } | GroupContent::Notes { .. } => None,
             })
             .collect();
-        let removed: Vec<_> = self.portals.keys().copied().filter(|id| !wanted.iter().any(|(w, _, _, _)| w == id)).collect();
+        let removed: Vec<_> = self.portals.keys().copied().filter(|id| !wanted.iter().any(|(w, ..)| w == id)).collect();
         for id in removed { self.portals.remove(&id); }
-        for (id, root, history, allow) in wanted {
-            let stale_root = self.portals.get(&id).is_some_and(|v| !portal::same_folder(&v.root, &root));
+        for (id, root, more, history, allow) in wanted {
+            let stale_root = self.portals.get(&id).is_some_and(|v| !portal::same_folder(&v.root, &root) || v.more != more);
             if stale_root {
                 self.portals.remove(&id);
             }
             if !self.portals.contains_key(&id) {
-                let nav = portal::GateNav::from_stored(&root, &history, allow);
+                let nav = portal::GateNav::from_stored(&root, &more, &history, allow);
                 let current = nav.current().to_string();
                 self.portals.insert(id, PortalView {
-                    root, current, core: Rc::new(RefCell::new(Core::new(nav))), step: None, probe_seq: 0, probe_pending: false, read_seq: 0, error: None, loaded: false, notify: 0,
+                    root, more, missing: Vec::new(), watched: Vec::new(), current, core: Rc::new(RefCell::new(Core::new(nav))), step: None, probe_seq: 0, probe_pending: false, read_seq: 0, error: None, loaded: false, notify: 0,
                 });
                 // corral-views-spec 2.1: no Windows view; the Gate reads its folder and draws it as a Corral does.
                 self.start_portal(id);
@@ -161,29 +196,68 @@ impl App {
         let seq = portal::next_probe_seq();
         view.read_seq = seq;
         let path = view.current.clone();
+        let more = view.core.try_borrow().map(|c| c.nav.gathered().to_vec()).unwrap_or_default();
         let window = self.message_window.0 as isize;
         std::thread::spawn(move || {
             use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-            let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            let result = if initialized.is_ok() {
-                let result = shell::enumerate_folder(&path).map(|all| {
-                    let all: Vec<_> = all.into_iter().filter(|s| !desktop.contains(&s.parsing_name.to_lowercase())).collect();
-                    let (method, flags) = gate_sort(sort);
-                    let keys: Vec<_> = all.iter().map(|s| group_menu::sort_key(s, method)).collect();
-                    crate::sorting::order(&keys, method, flags, &crate::sorting::SystemCollator::user_default())
-                        .into_iter().map(|k| (all[k].clone(), super::details::Text::load(&all[k]))).collect()
-                }).map_err(|e| e.code().0 as u32);
-                unsafe { CoUninitialize(); }
-                result
-            } else { Err(initialized.0 as u32) };
-            let result = Box::into_raw(Box::new(GateItems { id, seq, path, result }));
-            if unsafe { PostMessageW(HWND(window as *mut _), WM_GATE_ITEMS, WPARAM(0), LPARAM(result as isize)) }.is_err() {
-                drop(unsafe { Box::from_raw(result) });
+            let send = move |batch: GateItems| {
+                let batch = Box::into_raw(Box::new(batch));
+                if unsafe { PostMessageW(HWND(window as *mut _), WM_GATE_ITEMS, WPARAM(0), LPARAM(batch as isize)) }.is_err() {
+                    drop(unsafe { Box::from_raw(batch) });
+                }
+            };
+            let post = |result, missing: &[String], late: Vec<String>| send(GateItems { id, seq, path: path.clone(), result, missing: missing.to_vec(), late, again: false });
+            let deadline = std::time::Instant::now() + GATHER_WAIT;
+            let (sender, answers) = std::sync::mpsc::channel();
+            let (late, hung): (Vec<String>, Vec<String>) = more.into_iter().partition(|folder| begin_read(id, folder));
+            for folder in late.clone() {
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    let result = read_folder(&folder);
+                    let again = end_read(id, &folder);
+                    let _ = sender.send((folder, result));
+                    if again { send(GateItems { id, seq, path: String::new(), result: Ok(Vec::new()), missing: Vec::new(), late: Vec::new(), again }); }
+                });
             }
+            drop(sender);
+            let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            if initialized.is_err() { post(Err(initialized.0 as u32), &[], Vec::new()); return; }
+            let arranged = |all: &[shell::ShellItem]| {
+                let (method, flags) = gate_sort(sort);
+                let keys: Vec<_> = all.iter().map(|s| group_menu::sort_key(s, method)).collect();
+                crate::sorting::order(&keys, method, flags, &crate::sorting::SystemCollator::user_default())
+                    .into_iter().map(|k| (all[k].clone(), super::details::Text::load(&all[k]))).collect::<Vec<_>>()
+            };
+            match shell::enumerate_folder(&path) {
+                Err(e) => post(Err(e.code().0 as u32), &[], Vec::new()),
+                Ok(mut all) => {
+                    let (mut late, mut missing) = (late, Vec::new());
+                    let take = |(folder, result): (String, Result<Vec<shell::ShellItem>, u32>), all: &mut Vec<shell::ShellItem>, late: &mut Vec<String>, missing: &mut Vec<String>| {
+                        late.retain(|l| *l != folder);
+                        match result {
+                            Ok(items) => all.extend(items),
+                            Err(code) => { log(&format!("portal {id}: {folder} is left out ({code:#x})")); missing.push(folder); }
+                        }
+                    };
+                    while !late.is_empty() {
+                        let Ok(answer) = answers.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) else { break };
+                        take(answer, &mut all, &mut late, &mut missing);
+                    }
+                    if !late.is_empty() {
+                        all.retain(|s| !desktop.contains(&s.parsing_name.to_lowercase()));
+                        post(Ok(arranged(&all)), &missing, late.iter().chain(&hung).cloned().collect());
+                    }
+                    while let Ok(answer) = answers.recv() { take(answer, &mut all, &mut late, &mut missing); }
+                    all.retain(|s| !desktop.contains(&s.parsing_name.to_lowercase()));
+                    post(Ok(arranged(&all)), &missing, hung);
+                }
+            }
+            unsafe { CoUninitialize(); }
         });
     }
 
     fn gate_items_done(&mut self, batch: GateItems) {
+        if batch.again { return self.reload_gate(batch.id); }
         let state = self.portals.get(&batch.id).map(|v| (v.read_seq, v.current.as_str()));
         if !gate_read_matches(state, batch.seq, &batch.path) { return; }
         let all = match batch.result {
@@ -199,7 +273,8 @@ impl App {
         };
         let selected: std::collections::HashSet<_> = self.items.iter().filter(|i| i.gate == Some(batch.id) && i.selected)
             .map(|i| i.shell.parsing_name.to_lowercase()).collect();
-        self.items.retain(|i| i.gate != Some(batch.id));
+        // files of a folder that is still being read stay until its answer comes
+        self.items.retain(|i| i.gate != Some(batch.id) || batch.late.iter().any(|f| in_folder(&i.shell.parsing_name, f)));
         self.drop_item_hover(batch.id); // the listing is replaced
         // Desktop membership may have changed while this batch was being read.
         let desktop: std::collections::HashSet<_> = self.items.iter().filter(|i| i.gate.is_none())
@@ -208,7 +283,18 @@ impl App {
             let selected = selected.contains(&shell.parsing_name.to_lowercase());
             super::Item { shell, details, icon: None, pos: (0, 0), placed: false, selected, gate: Some(batch.id) }
         }));
-        if let Some(view) = self.portals.get_mut(&batch.id) { view.loaded = true; }
+        let mut watch = false;
+        if let Some(view) = self.portals.get_mut(&batch.id) {
+            view.loaded = true;
+            view.missing = batch.missing;
+            view.missing.extend(batch.late);
+            // only folders that answered are asked for: naming one on a sleeping share would hold up this thread
+            let there: Vec<String> = view.core.try_borrow().map(|c| c.nav.gathered().to_vec()).unwrap_or_default()
+                .into_iter().filter(|f| !view.missing.contains(f)).collect();
+            watch = view.watched != there;
+            view.watched = there;
+        }
+        if watch { self.watch_gate(batch.id); }
         self.index_gate_items();
         self.retain_group_icon_rasters();
         self.gate_new_rename_done(batch.id);
@@ -242,7 +328,7 @@ impl App {
         let window = self.message_window;
         let Some(view) = self.portals.get_mut(&id) else { return };
         super::hosting::deregister_notifications(std::mem::take(&mut view.notify));
-        view.notify = super::hosting::register_folder_notifications(window, &view.current);
+        view.notify = super::hosting::register_folder_notifications(window, std::iter::once(view.current.as_str()).chain(view.watched.iter().map(String::as_str)));
     }
 
     /// Begin loading the stored folder: a worker climbs from it to the nearest existing folder
@@ -374,6 +460,7 @@ impl App {
                 view.error = None;
                 if !portal::same_folder(&view.current, &path) {
                     view.loaded = false;
+                    view.watched.clear();
                     self.items.retain(|i| i.gate != Some(id));
                 }
             }
@@ -666,6 +753,7 @@ impl App {
         let shared = self.view_menu_state(id, group);
         unsafe {
             append_gate_items(menu, &portal_menu::folder_items(&state));
+            self.append_gate_folders(GetSubMenu(menu, GetMenuItemCount(menu) - 1), id);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let tab_members = self.append_common_menu(menu, id, &shared, |menu| {
                 append_gate_items(menu, &portal_menu::content_items(&state, &self.group_columns(id)));
@@ -683,6 +771,11 @@ impl App {
         if self.handle_look_and_title_command(id, choice) || self.move_to_range_command(id, choice) { return; }
         if portal_menu::id::is_gate(choice as u32) {
             self.run_gate_command(id, choice as u32);
+        } else if (portal_menu::id::ADD_FOLDER..=portal_menu::id::FOLDER_LAST).contains(&(choice as u32)) {
+            match choice as u32 - portal_menu::id::ADD_FOLDER {
+                0 => self.add_gate_folder(id),
+                n => self.drop_gate_folder(id, n as usize - 1),
+            }
         } else if portal_menu::id::is_filter(choice as u32) {
             let current = self.layout.groups.iter().find(|g| g.id == id).and_then(|g| g.gate_filter.as_ref());
             if let Some(next) = portal_menu::apply_filter_command(current, choice as u32) {
@@ -701,6 +794,90 @@ impl App {
         } else if choice > group_menu::MENU_BASE {
             self.view_command(id, (choice - group_menu::MENU_BASE) as u32);
         }
+    }
+
+    /// Every folder Gate `id` shows, its main folder first (gather-suggest-spec 1).
+    pub(super) fn gate_folders(&self, id: u64) -> Vec<String> {
+        self.layout.groups.iter().find(|g| g.id == id).map_or_else(Vec::new, |g| match &g.content {
+            GroupContent::Portal { path } => std::iter::once(path).chain(&g.more_folders).cloned().collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// Whether Gate `id` shows files of several folders right now (not while it is in a subfolder).
+    pub(super) fn gathers(&self, id: u64) -> bool {
+        self.portals.get(&id).is_some_and(|v| v.core.try_borrow().is_ok_and(|c| !c.nav.gathered().is_empty()))
+    }
+
+    unsafe fn append_gate_folders(&self, menu: HMENU, id: u64) {
+        if menu.is_invalid() { return; }
+        let folders = self.gate_folders(id);
+        let missing = self.portals.get(&id).map_or(&[][..], |v| &v.missing);
+        unsafe {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            if folders.len() > 1 {
+                if let Ok(sub) = CreatePopupMenu() {
+                    for (n, folder) in folders.iter().enumerate() {
+                        let text = folder_line(&folders, n);
+                        let text = if missing.contains(folder) { crate::trf!("{} (not available)", text) } else { text };
+                        let _ = AppendMenuW(sub, MF_STRING | MF_CHECKED, portal_menu::id::FOLDER_FIRST as usize + n, &super::range_menu::menu_text(&self.private_text(&text)));
+                    }
+                    let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &crate::lang::w("Folders shown here"));
+                }
+            }
+            let state = if folders.len() < portal_menu::MAX_FOLDERS && !self.layout.desktop_locked { MF_STRING } else { MF_STRING | MF_GRAYED };
+            let _ = AppendMenuW(menu, state, portal_menu::id::ADD_FOLDER as usize, &crate::lang::w("Add a folder..."));
+        }
+    }
+
+    fn add_gate_folder(&mut self, id: u64) {
+        let mut folders = self.gate_folders(id);
+        let owner = self.groups.iter().find(|g| g.id == id).map_or(self.surface_hwnd, |g| g.hwnd);
+        let Some(path) = pick_folder_with(owner, Some(crate::lang::tr("Add a folder to this Gate")), folders.first().map(String::as_str)) else { return };
+        let light = crate::dialog::system_light();
+        if super::item_drag::is_desktop_folder(&path) {
+            crate::dialog::notice(owner, light, crate::lang::tr("The desktop is already here"),
+                crate::lang::tr("Its icons lie around this Gate, so the Gate cannot show them a second time."));
+            return;
+        }
+        if folders.is_empty() || folders.len() >= portal_menu::MAX_FOLDERS || folders.iter().any(|f| portal::same_folder(f, &path)) { return; }
+        folders.push(path);
+        self.set_gate_folders(id, folders);
+    }
+
+    fn drop_gate_folder(&mut self, id: u64, at: usize) {
+        let mut folders = self.gate_folders(id);
+        if folders.len() < 2 || at >= folders.len() { return; }
+        folders.remove(at);
+        self.set_gate_folders(id, folders);
+    }
+
+    fn set_gate_folders(&mut self, id: u64, mut folders: Vec<String>) {
+        if self.layout.desktop_locked || folders.is_empty() { return; }
+        self.push_undo_before("Change Gate folders");
+        let Some(group) = self.layout.group_mut(id) else { return };
+        let GroupContent::Portal { path: old } = &group.content else { return };
+        // a Gate that carries the name of its main folder takes that of the new one
+        if !portal::same_folder(old, &folders[0]) && group.title == super::creation_glue::folder_title(old) {
+            group.title = super::creation_glue::folder_title(&folders[0]);
+        }
+        log(&format!("portal {id}: shows {} folder(s)", folders.len()));
+        group.content = GroupContent::Portal { path: folders.remove(0) };
+        group.more_folders = folders;
+        group.nav_history.clear();
+        group.scroll = 0;
+        self.portals.remove(&id);
+        self.items.retain(|i| i.gate != Some(id));
+        self.scrollbars.remove(&id);
+        self.drop_item_hover(id);
+        self.group_search.close(id);
+        self.sync_portals();
+        self.index_gate_items();
+        self.record_desk_edit();
+        self.save();
+        self.refresh_all();
+        // the next key belongs to this Gate, Ctrl+Z for one
+        if let Some(hwnd) = self.groups.iter().find(|g| g.id == id).map(|g| g.hwnd) { self.peek_set_focus(hwnd); }
     }
 
     /// Update a Folder Gate's Smart Gate filter (read-only), reset scroll, save and repaint.
@@ -733,6 +910,7 @@ impl App {
         }
         if let Some(group) = self.layout.group_mut(id) {
             group.content = GroupContent::Portal { path: path.clone() };
+            group.more_folders.retain(|m| !portal::same_folder(m, &path));
             group.nav_history.clear();
             group.scroll = 0;
         }
@@ -741,6 +919,7 @@ impl App {
                 core.nav.choose_root(&path);
             }
             view.root = path.clone();
+            view.more.retain(|m| !portal::same_folder(m, &path));
             view.current = path.clone();
             view.step = None;
             view.loaded = false;
@@ -812,6 +991,19 @@ impl App {
         let target_name = shell::display_name_of(&view.current).unwrap_or_else(|| portal::last_component(&view.current).to_string());
         portal::navigated_title(&group.title, &root_name, &target_name).unwrap_or_else(|| group.title.clone())
     }
+}
+
+/// Whether the file `name` lies directly in `folder`.
+fn in_folder(name: &str, folder: &str) -> bool {
+    portal::parent(name).is_some_and(|p| portal::same_folder(&p, folder))
+}
+
+/// A folder in the list of a gathering Gate: its name, with the place when another one is called the same.
+fn folder_line(folders: &[String], at: usize) -> String {
+    use super::creation_glue::folder_title;
+    let name = folder_title(&folders[at]);
+    let twin = folders.iter().enumerate().any(|(n, f)| n != at && folder_title(f).eq_ignore_ascii_case(&name));
+    match portal::parent(&folders[at]).filter(|_| twin) { Some(place) => format!("{name} ({place})"), None => name }
 }
 
 /// Turn the shared content menu model into `HMENU` items: hidden items are left out, a disabled item is grayed,
@@ -886,6 +1078,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_folder_that_hangs_is_waited_for_once() {
+        let (gate, folder) = (u64::MAX, r"\sleeping\share");
+        assert!(begin_read(gate, folder));
+        assert!(!end_read(gate, folder), "nobody asked meanwhile");
+        assert!(begin_read(gate, folder));
+        assert!(!begin_read(gate, folder) && !begin_read(gate, folder));
+        assert!(begin_read(gate - 1, folder), "another Gate reads for itself");
+        assert!(end_read(gate, folder) && !end_read(gate - 1, folder));
+        assert!(begin_read(gate, folder) && !end_read(gate, folder));
+    }
+
+    #[test]
+    fn folders_of_the_same_name_are_told_apart() {
+        let folders = [r"C:\Work\Invoices", r"D:\Old\invoices", r"D:\Scans"].map(String::from);
+        assert_eq!(folder_line(&folders, 0), r"Invoices (C:\Work)");
+        assert_eq!(folder_line(&folders, 1), r"invoices (D:\Old)");
+        assert_eq!(folder_line(&folders, 2), "Scans");
+        assert!(in_folder(r"D:\Scans\a.pdf", r"d:\scans\") && !in_folder(r"D:\Scans\x\a.pdf", r"D:\Scans"));
     }
 
     #[test]

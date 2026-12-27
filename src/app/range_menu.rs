@@ -150,7 +150,7 @@ fn for_link(spec: &mut DialogSpec, app: &str, label: &str, new: bool, error: boo
 
 /// Shortest move that puts `me` on a free part of `work`, at least `gap` from the rectangles in its way.
 /// `None` = `me` is free already, or there is no room for it. Overlaps up to `slack` do not count.
-fn free_spot(me: Rect, work: Rect, others: &[Rect], gap: i32, slack: i32) -> Option<(i32, i32)> {
+pub(super) fn free_spot(me: Rect, work: Rect, others: &[Rect], gap: i32, slack: i32) -> Option<(i32, i32)> {
     let taken = |r: Rect| others.iter().any(|o| {
         r.right.min(o.right) - r.left.max(o.left) > slack && r.bottom.min(o.bottom) - r.top.max(o.top) > slack
     });
@@ -165,6 +165,11 @@ fn free_spot(me: Rect, work: Rect, others: &[Rect], gap: i32, slack: i32) -> Opt
     // on an axis that does not change, a Corral may stay as far over the edge as it was
     xs.retain(|&x| x == me.left || (x >= work.left && x + w <= work.right));
     ys.retain(|&y| y == me.top || (y >= work.top && y + h <= work.bottom));
+    // icons lie in rows and columns: most of these places are the same
+    let mut seen = std::collections::HashSet::new();
+    xs.retain(|&x| seen.insert(x));
+    seen.clear();
+    ys.retain(|&y| seen.insert(y));
     xs.iter().flat_map(|&x| ys.iter().map(move |&y| (x - me.left, y - me.top)))
         .filter(|&(dx, dy)| !taken(me.offset(dx, dy)))
         .min_by_key(|&(dx, dy)| (dx as i64).pow(2) + (dy as i64).pow(2))
@@ -314,7 +319,7 @@ impl App {
     }
 
     /// What Corral `g` covers when it is open: body and title strip, in parent-client pixels.
-    fn open_rect(&self, g: &crate::model::Group) -> Rect {
+    pub(super) fn open_rect(&self, g: &crate::model::Group) -> Rect {
         let geo = self.group_geometry(g);
         let strip = geo.metrics.title_h + geo.metrics.gap;
         let r = geo.full_body;

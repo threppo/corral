@@ -44,7 +44,8 @@ impl App {
         // the files are listed, so an entry without a file is one that went away
         let there: Vec<String> = self.items.iter().filter(|i| i.gate == Some(id)).map(|i| i.shell.parsing_name.clone()).collect();
         Some(self.layout.edit_folder_sections(&folder, |s| {
-            s.retain_items(|n| there.iter().any(|t| t.eq_ignore_ascii_case(n)));
+            // a Gate that gathers more folders around this one keeps their files in the same list
+            s.retain_items(|n| there.iter().any(|t| t.eq_ignore_ascii_case(n)) || crate::portal::parent(n).is_some_and(|p| !crate::portal::same_folder(&p, &folder)));
             edit(s)
         }))
     }
